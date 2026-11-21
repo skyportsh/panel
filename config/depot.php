@@ -67,7 +67,7 @@ return [
             ],
             'features' => ['eula'],
             'config_files' => '{"server.properties":{"parser":"properties","find":{"server-ip":"0.0.0.0","server-port":"{{server.build.default.port}}","query.port":"{{server.build.default.port}}"}}}',
-            'config_startup' => '{"done":") For help, type"}',
+            'config_startup' => '{"done":")! For help, type"}',
             'config_logs' => '{}',
             'config_stop' => 'stop',
             'install_container' => 'ghcr.io/skyportsh/installers:debian',
@@ -91,7 +91,7 @@ if [ -z "${MANIFEST_URL}" ] || [ "${MANIFEST_URL}" == "null" ]; then
 fi
 
 DOWNLOAD_URL=$(curl -sSL "${MANIFEST_URL}" | jq -r '.downloads.server.url')
-curl -o "${SERVER_JARFILE}" "${DOWNLOAD_URL}"
+curl -fsSL -o "${SERVER_JARFILE}" "${DOWNLOAD_URL}"
 echo "eula=true" > eula.txt
 BASH,
             'variables' => [
@@ -132,7 +132,7 @@ BASH,
             ],
             'features' => ['eula'],
             'config_files' => '{"server.properties":{"parser":"properties","find":{"server-ip":"0.0.0.0","server-port":"{{server.build.default.port}}","query.port":"{{server.build.default.port}}"}}}',
-            'config_startup' => '{"done":") For help, type"}',
+            'config_startup' => '{"done":")! For help, type"}',
             'config_logs' => '{}',
             'config_stop' => 'stop',
             'install_container' => 'ghcr.io/skyportsh/installers:debian',
@@ -144,16 +144,36 @@ apt install -y curl jq
 
 cd /mnt/server
 
+API="https://fill.papermc.io/v3/projects/paper"
+
 if [ -z "${MINECRAFT_VERSION}" ] || [ "${MINECRAFT_VERSION}" == "latest" ]; then
-    MINECRAFT_VERSION=$(curl -sSL https://api.papermc.io/v2/projects/paper | jq -r '.versions[-1]')
+    # Newest stable version (skip release candidates and pre-releases).
+    MINECRAFT_VERSION=$(curl -fsSL "${API}" | jq -r '[.versions[][] | select(test("-(rc|pre|snapshot)") | not)] | .[0]')
 fi
 
 if [ -z "${BUILD_NUMBER}" ] || [ "${BUILD_NUMBER}" == "latest" ]; then
-    BUILD_NUMBER=$(curl -sSL "https://api.papermc.io/v2/projects/paper/versions/${MINECRAFT_VERSION}/builds" | jq -r '.builds[-1].build')
+    # Newest stable build of that version.
+    BUILD_JSON=$(curl -fsSL "${API}/versions/${MINECRAFT_VERSION}/builds" | jq -c '[.[] | select(.channel == "STABLE")] | .[0]')
+else
+    BUILD_JSON=$(curl -fsSL "${API}/versions/${MINECRAFT_VERSION}/builds/${BUILD_NUMBER}")
 fi
 
-JAR_NAME="paper-${MINECRAFT_VERSION}-${BUILD_NUMBER}.jar"
-curl -o "${SERVER_JARFILE}" "https://api.papermc.io/v2/projects/paper/versions/${MINECRAFT_VERSION}/builds/${BUILD_NUMBER}/downloads/${JAR_NAME}"
+DOWNLOAD_URL=$(echo "${BUILD_JSON}" | jq -r '.downloads["server:default"].url')
+EXPECTED_SHA256=$(echo "${BUILD_JSON}" | jq -r '.downloads["server:default"].checksums.sha256')
+
+if [ -z "${DOWNLOAD_URL}" ] || [ "${DOWNLOAD_URL}" == "null" ]; then
+    echo "Could not resolve a Paper download for version ${MINECRAFT_VERSION} (build ${BUILD_NUMBER:-latest})."
+    exit 1
+fi
+
+curl -fsSL -o "${SERVER_JARFILE}" "${DOWNLOAD_URL}"
+
+if ! echo "${EXPECTED_SHA256}  ${SERVER_JARFILE}" | sha256sum -c -; then
+    echo "Checksum mismatch for the downloaded Paper jar."
+    rm -f "${SERVER_JARFILE}"
+    exit 1
+fi
+
 echo "eula=true" > eula.txt
 BASH,
             'variables' => [
@@ -204,7 +224,7 @@ BASH,
             ],
             'features' => ['eula'],
             'config_files' => '{"server.properties":{"parser":"properties","find":{"server-ip":"0.0.0.0","server-port":"{{server.build.default.port}}","query.port":"{{server.build.default.port}}"}}}',
-            'config_startup' => '{"done":") For help, type"}',
+            'config_startup' => '{"done":")! For help, type"}',
             'config_logs' => '{}',
             'config_stop' => 'stop',
             'install_container' => 'ghcr.io/skyportsh/installers:debian',
@@ -212,12 +232,12 @@ BASH,
             'install_script' => <<<'BASH'
 #!/bin/bash
 apt update
-apt install -y curl jq openjdk-17-jre-headless
+apt install -y curl jq openjdk-21-jre-headless
 
 cd /mnt/server
 
 INSTALLER_URL="https://maven.minecraftforge.net/net/minecraftforge/forge/${MINECRAFT_VERSION}-${FORGE_VERSION}/forge-${MINECRAFT_VERSION}-${FORGE_VERSION}-installer.jar"
-curl -o forge-installer.jar "${INSTALLER_URL}"
+curl -fsSL -o forge-installer.jar "${INSTALLER_URL}"
 java -jar forge-installer.jar --installServer
 rm -f forge-installer.jar forge-installer.jar.log
 echo "eula=true" > eula.txt
