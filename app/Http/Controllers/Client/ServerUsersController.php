@@ -54,7 +54,7 @@ class ServerUsersController extends Controller
     public function store(Request $request, Server $server): RedirectResponse
     {
         $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_USERS);
-        $this->authorizeOwnership($request, $server);
+        $this->authorizeOwnerOrAdmin($request, $server, 'Only the server owner or an admin can manage users.');
 
         $validated = $request->validate([
             'email' => ['required', 'email', 'exists:users,email'],
@@ -99,7 +99,7 @@ class ServerUsersController extends Controller
     public function update(Request $request, Server $server, ServerUser $serverUser): RedirectResponse
     {
         $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_USERS);
-        $this->authorizeOwnership($request, $server);
+        $this->authorizeOwnerOrAdmin($request, $server, 'Only the server owner or an admin can manage users.');
 
         abort_unless($serverUser->server_id === $server->id, 422, 'This user does not belong to this server.');
 
@@ -119,21 +119,12 @@ class ServerUsersController extends Controller
     public function destroy(Request $request, Server $server, ServerUser $serverUser): RedirectResponse
     {
         $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_USERS);
-        $this->authorizeOwnership($request, $server);
+        $this->authorizeOwnerOrAdmin($request, $server, 'Only the server owner or an admin can manage users.');
 
         abort_unless($serverUser->server_id === $server->id, 422, 'This user does not belong to this server.');
 
         $serverUser->delete();
 
         return Redirect::back()->with('success', 'User removed from this server.');
-    }
-
-    private function authorizeOwnership(Request $request, Server $server): void
-    {
-        abort_unless(
-            $request->user()?->id === $server->user_id || $request->user()?->is_admin,
-            403,
-            'Only the server owner or an admin can manage users.',
-        );
     }
 }

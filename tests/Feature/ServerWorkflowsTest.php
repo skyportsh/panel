@@ -90,6 +90,13 @@ test('subuser with settings permission cannot access workflows', function () {
 
     delete("/server/{$deps['server']->id}/workflows/{$workflow->id}")
         ->assertForbidden();
+
+    // Invalid payloads must still 403, not 422/redirect: authorization runs before validation.
+    post("/server/{$deps['server']->id}/workflows", [])
+        ->assertForbidden();
+
+    patch("/server/{$deps['server']->id}/workflows/{$workflow->id}", ['nodes' => 'not-an-array'])
+        ->assertForbidden();
 });
 
 test('subuser with console permission cannot access workflows', function () {
@@ -139,7 +146,7 @@ test('server owner can update workflow nodes and edges', function () {
 
     actingAs($deps['user']);
 
-    $nodes = [['id' => 'trigger-1', 'type' => 'trigger', 'position' => ['x' => 0, 'y' => 0], 'data' => ['triggerType' => 'schedule', 'interval' => '10']]];
+    $nodes = [['id' => 'trigger-1', 'type' => 'trigger', 'kind' => 'schedule', 'config' => ['interval' => '10']]];
     $edges = [];
 
     patch("/server/{$deps['server']->id}/workflows/{$workflow->id}", [
@@ -151,7 +158,8 @@ test('server owner can update workflow nodes and edges', function () {
 
     $workflow->refresh();
     expect($workflow->nodes)->toHaveCount(1);
-    expect($workflow->nodes[0]['data']['triggerType'])->toBe('schedule');
+    expect($workflow->nodes[0]['kind'])->toBe('schedule');
+    expect($workflow->nodes[0]['config']['interval'])->toBe('10');
 });
 
 test('server owner can toggle workflow enabled state', function () {

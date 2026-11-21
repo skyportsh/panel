@@ -35,4 +35,13 @@ trait AuthorizesServerAccess
             );
         }
     }
+
+    protected function authorizeOwnerOrAdmin(Request $request, Server $server, string $message = 'Only the server owner or an administrator can perform this action.'): void
+    {
+        abort_unless(
+            $request->user()?->id === $server->user_id || $request->user()?->is_admin,
+            Response::HTTP_FORBIDDEN,
+            $message,
+        );
+    }
 }

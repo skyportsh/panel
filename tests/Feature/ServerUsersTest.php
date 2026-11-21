@@ -224,3 +224,30 @@ test('must select at least one permission', function () {
         'permissions' => [],
     ])->assertSessionHasErrors('permissions');
 });
+
+test('subuser with users permission cannot manage subusers', function () {
+    $deps = serverUsersTestDependencies();
+    $subuser = User::factory()->create();
+    $target = User::factory()->create(['email' => 'target@example.com']);
+
+    $su = ServerUser::factory()->create([
+        'server_id' => $deps['server']->id,
+        'user_id' => $subuser->id,
+        'permissions' => [ServerUser::PERMISSION_USERS, ServerUser::PERMISSION_SETTINGS],
+    ]);
+
+    actingAs($subuser);
+
+    post("/server/{$deps['server']->id}/users", [
+        'email' => 'target@example.com',
+        'permissions' => ['console'],
+    ])->assertForbidden();
+
+    patch("/server/{$deps['server']->id}/users/{$su->id}", [
+        'permissions' => ['console'],
+    ])->assertForbidden();
+
+    delete("/server/{$deps['server']->id}/users/{$su->id}")->assertForbidden();
+
+    expect(ServerUser::query()->where('user_id', $target->id)->exists())->toBeFalse();
+});
