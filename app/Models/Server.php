@@ -95,6 +95,8 @@ class Server extends Model
     protected function casts(): array
     {
         return [
+            'user_id' => 'integer',
+            'node_id' => 'integer',
             'memory_mib' => 'integer',
             'cpu_limit' => 'integer',
             'disk_mib' => 'integer',

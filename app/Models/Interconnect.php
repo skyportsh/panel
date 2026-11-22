@@ -29,4 +29,12 @@ class Interconnect extends Model
     {
         return $this->belongsToMany(Server::class)->withTimestamps();
     }
+
+    protected function casts(): array
+    {
+        return [
+            'user_id' => 'integer',
+            'node_id' => 'integer',
+        ];
+    }
 }

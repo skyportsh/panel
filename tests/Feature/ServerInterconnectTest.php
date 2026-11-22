@@ -206,6 +206,59 @@ test('server owner can add another server to an interconnect', function () {
     expect($ic->servers()->count())->toBe(2);
 });
 
+test('cannot remove a server from a different node', function () {
+    $deps = interconnectTestDependencies();
+    $ic = Interconnect::factory()->create([
+        'user_id' => $deps['user']->id,
+        'node_id' => $deps['node']->id,
+        'name' => 'shared-net',
+    ]);
+    $ic->servers()->attach($deps['server']->id);
+
+    $otherNode = Node::factory()->create();
+    $otherServer = Server::factory()->create([
+        'allocation_id' => Allocation::factory()->create(['node_id' => $otherNode->id])->id,
+        'cargo_id' => Cargo::factory()->create()->id,
+        'node_id' => $otherNode->id,
+        'user_id' => $deps['user']->id,
+    ]);
+
+    actingAs($deps['user']);
+
+    post("/server/{$deps['server']->id}/networking/interconnect/{$ic->id}/remove-server", [
+        'server_id' => $otherServer->id,
+    ])->assertUnprocessable();
+
+    expect($ic->servers()->count())->toBe(1);
+});
+
+test('cannot remove a server owned by another user on the same node', function () {
+    $deps = interconnectTestDependencies();
+    $ic = Interconnect::factory()->create([
+        'user_id' => $deps['user']->id,
+        'node_id' => $deps['node']->id,
+        'name' => 'shared-net',
+    ]);
+    $ic->servers()->attach($deps['server']->id);
+
+    $otherOwner = User::factory()->create();
+    $otherServer = Server::factory()->create([
+        'allocation_id' => Allocation::factory()->create(['node_id' => $deps['node']->id])->id,
+        'cargo_id' => Cargo::factory()->create()->id,
+        'node_id' => $deps['node']->id,
+        'user_id' => $otherOwner->id,
+    ]);
+    $ic->servers()->attach($otherServer->id);
+
+    actingAs($deps['user']);
+
+    post("/server/{$deps['server']->id}/networking/interconnect/{$ic->id}/remove-server", [
+        'server_id' => $otherServer->id,
+    ])->assertUnprocessable();
+
+    expect($ic->servers()->count())->toBe(2);
+});
+
 test('cannot add a server from a different node', function () {
     $deps = interconnectTestDependencies();
     $ic = Interconnect::factory()->create([
@@ -287,7 +340,7 @@ test('admin can view and manage interconnects for any server', function () {
         ->assertSessionHas('success', 'Interconnect created.');
 });
 
-test('subuser can manage interconnects', function () {
+test('subuser cannot manage interconnects', function () {
     $deps = interconnectTestDependencies();
     $subuser = User::factory()->create();
 
@@ -302,13 +355,88 @@ test('subuser can manage interconnects', function () {
     get("/server/{$deps['server']->id}/networking/interconnect")
         ->assertOk()
         ->assertInertia(fn (Assert $page) => $page
-            ->where('canManage', true));
+            ->where('canManage', false)
+            ->has('eligibleServers', 0));
 
     post("/server/{$deps['server']->id}/networking/interconnect", [
         'name' => 'subuser-net',
-    ])
-        ->assertRedirect()
-        ->assertSessionHas('success', 'Interconnect created.');
+    ])->assertForbidden();
+
+    expect(Interconnect::query()->where('name', 'subuser-net')->exists())->toBeFalse();
+});
+
+test('subuser with settings permission cannot add a server to an interconnect', function () {
+    $deps = interconnectTestDependencies();
+    $ic = Interconnect::factory()->create([
+        'user_id' => $deps['user']->id,
+        'node_id' => $deps['node']->id,
+        'name' => 'shared-net',
+    ]);
+    $ic->servers()->attach($deps['server']->id);
+
+    $subuser = User::factory()->create();
+    ServerUser::factory()->create([
+        'server_id' => $deps['server']->id,
+        'user_id' => $subuser->id,
+        'permissions' => [ServerUser::PERMISSION_SETTINGS],
+    ]);
+
+    actingAs($subuser);
+
+    post("/server/{$deps['server']->id}/networking/interconnect/{$ic->id}/add-server", [
+        'server_id' => $deps['secondServer']->id,
+    ])->assertForbidden();
+
+    expect($ic->servers()->count())->toBe(1);
+});
+
+test('subuser with settings permission cannot remove a server from an interconnect', function () {
+    $deps = interconnectTestDependencies();
+    $ic = Interconnect::factory()->create([
+        'user_id' => $deps['user']->id,
+        'node_id' => $deps['node']->id,
+        'name' => 'shared-net',
+    ]);
+    $ic->servers()->attach([$deps['server']->id, $deps['secondServer']->id]);
+
+    $subuser = User::factory()->create();
+    ServerUser::factory()->create([
+        'server_id' => $deps['server']->id,
+        'user_id' => $subuser->id,
+        'permissions' => [ServerUser::PERMISSION_SETTINGS],
+    ]);
+
+    actingAs($subuser);
+
+    post("/server/{$deps['server']->id}/networking/interconnect/{$ic->id}/remove-server", [
+        'server_id' => $deps['secondServer']->id,
+    ])->assertForbidden();
+
+    expect($ic->servers()->count())->toBe(2);
+});
+
+test('subuser with settings permission cannot delete an interconnect', function () {
+    $deps = interconnectTestDependencies();
+    $ic = Interconnect::factory()->create([
+        'user_id' => $deps['user']->id,
+        'node_id' => $deps['node']->id,
+        'name' => 'shared-net',
+    ]);
+    $ic->servers()->attach([$deps['server']->id, $deps['secondServer']->id]);
+
+    $subuser = User::factory()->create();
+    ServerUser::factory()->create([
+        'server_id' => $deps['server']->id,
+        'user_id' => $subuser->id,
+        'permissions' => [ServerUser::PERMISSION_SETTINGS],
+    ]);
+
+    actingAs($subuser);
+
+    delete("/server/{$deps['server']->id}/networking/interconnect/{$ic->id}")
+        ->assertForbidden();
+
+    expect(Interconnect::query()->find($ic->id))->not->toBeNull();
 });
 
 test('unauthorized user cannot manage interconnects', function () {

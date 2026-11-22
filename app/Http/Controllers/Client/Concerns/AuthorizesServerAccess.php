@@ -36,10 +36,17 @@ trait AuthorizesServerAccess
         }
     }
 
+    protected function isOwnerOrAdmin(Request $request, Server $server): bool
+    {
+        $user = $request->user();
+
+        return $user !== null && ($user->is_admin || $user->id === $server->user_id);
+    }
+
     protected function authorizeOwnerOrAdmin(Request $request, Server $server, string $message = 'Only the server owner or an administrator can perform this action.'): void
     {
         abort_unless(
-            $request->user()?->id === $server->user_id || $request->user()?->is_admin,
+            $this->isOwnerOrAdmin($request, $server),
             Response::HTTP_FORBIDDEN,
             $message,
         );

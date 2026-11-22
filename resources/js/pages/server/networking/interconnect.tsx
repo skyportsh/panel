@@ -585,7 +585,7 @@ export default function ServerInterconnect({
                                 <p className="text-xs text-muted-foreground">
                                     {canManage
                                         ? 'Servers on the same interconnect can reach each other by hostname over a private link.'
-                                        : "You're viewing this server's interconnects. Only the server owner can manage them."}
+                                        : "You're viewing this server's interconnects. Only the server owner or an administrator can manage them."}
                                 </p>
                             </div>
                             {canManage && (

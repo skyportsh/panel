@@ -14,6 +14,13 @@ use Illuminate\Support\Facades\Redirect;
 use Inertia\Inertia;
 use Inertia\Response;
 
+/**
+ * Manages owner/node-scoped private networks that can span multiple servers.
+ *
+ * Mutations are restricted to the owner or an administrator. A previous revision
+ * granted SETTINGS subusers this right, which let a subuser on one server bridge,
+ * detach, or delete the network links of other servers on the same node.
+ */
 class ServerInterconnectController extends Controller
 {
     use AuthorizesServerAccess;
@@ -42,7 +49,7 @@ class ServerInterconnectController extends Controller
             ])
             ->all();
 
-        $canManage = $this->canManageInterconnects($request, $server);
+        $canManage = $this->isOwnerOrAdmin($request, $server);
 
         $eligibleServers = $canManage
             ? Server::query()
@@ -74,8 +81,7 @@ class ServerInterconnectController extends Controller
 
     public function store(StoreInterconnectRequest $request, Server $server): RedirectResponse
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_SETTINGS);
-        $this->authorizeManagement($request, $server);
+        $this->authorizeOwnerOrAdmin($request, $server, 'Only the server owner or an administrator can manage interconnects.');
 
         $existing = Interconnect::query()
             ->where('user_id', $server->user_id)
@@ -102,8 +108,7 @@ class ServerInterconnectController extends Controller
 
     public function join(Request $request, Server $server, Interconnect $interconnect): RedirectResponse
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_SETTINGS);
-        $this->authorizeManagement($request, $server);
+        $this->authorizeOwnerOrAdmin($request, $server, 'Only the server owner or an administrator can manage interconnects.');
         $this->authorizeInterconnectAccess($server, $interconnect);
 
         if ($interconnect->servers()->where('server_id', $server->id)->exists()) {
@@ -117,8 +122,7 @@ class ServerInterconnectController extends Controller
 
     public function leave(Request $request, Server $server, Interconnect $interconnect): RedirectResponse
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_SETTINGS);
-        $this->authorizeManagement($request, $server);
+        $this->authorizeOwnerOrAdmin($request, $server, 'Only the server owner or an administrator can manage interconnects.');
         $this->authorizeInterconnectAccess($server, $interconnect);
 
         $interconnect->servers()->detach($server->id);
@@ -134,8 +138,7 @@ class ServerInterconnectController extends Controller
 
     public function addServer(Request $request, Server $server, Interconnect $interconnect): RedirectResponse
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_SETTINGS);
-        $this->authorizeManagement($request, $server);
+        $this->authorizeOwnerOrAdmin($request, $server, 'Only the server owner or an administrator can manage interconnects.');
         $this->authorizeInterconnectAccess($server, $interconnect);
 
         $validated = $request->validate([
@@ -161,15 +164,22 @@ class ServerInterconnectController extends Controller
 
     public function removeServer(Request $request, Server $server, Interconnect $interconnect): RedirectResponse
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_SETTINGS);
-        $this->authorizeManagement($request, $server);
+        $this->authorizeOwnerOrAdmin($request, $server, 'Only the server owner or an administrator can manage interconnects.');
         $this->authorizeInterconnectAccess($server, $interconnect);
 
         $validated = $request->validate([
             'server_id' => ['required', 'integer', 'exists:servers,id'],
         ]);
 
-        $interconnect->servers()->detach($validated['server_id']);
+        $targetServer = Server::query()->findOrFail($validated['server_id']);
+
+        abort_unless(
+            $targetServer->user_id === $server->user_id && $targetServer->node_id === $server->node_id,
+            422,
+            'The server must belong to the same owner and be on the same node.',
+        );
+
+        $interconnect->servers()->detach($targetServer->id);
 
         if ($interconnect->servers()->count() === 0) {
             $interconnect->delete();
@@ -182,42 +192,12 @@ class ServerInterconnectController extends Controller
 
     public function destroy(Request $request, Server $server, Interconnect $interconnect): RedirectResponse
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_SETTINGS);
-        $this->authorizeManagement($request, $server);
+        $this->authorizeOwnerOrAdmin($request, $server, 'Only the server owner or an administrator can manage interconnects.');
         $this->authorizeInterconnectAccess($server, $interconnect);
 
         $interconnect->delete();
 
         return Redirect::back()->with('success', 'Interconnect deleted.');
-    }
-
-    private function canManageInterconnects(Request $request, Server $server): bool
-    {
-        $user = $request->user();
-
-        if (! $user) {
-            return false;
-        }
-
-        if ($user->is_admin || $user->id === $server->user_id) {
-            return true;
-        }
-
-        $serverUser = ServerUser::query()
-            ->where('server_id', $server->id)
-            ->where('user_id', $user->id)
-            ->first();
-
-        return $serverUser !== null && $serverUser->hasPermission(ServerUser::PERMISSION_SETTINGS);
-    }
-
-    private function authorizeManagement(Request $request, Server $server): void
-    {
-        abort_unless(
-            $this->canManageInterconnects($request, $server),
-            403,
-            'You do not have permission to manage interconnects on this server.',
-        );
     }
 
     private function authorizeInterconnectAccess(Server $server, Interconnect $interconnect): void
