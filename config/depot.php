@@ -62,6 +62,7 @@ return [
             'description' => 'Official Mojang Minecraft Java server. Latest release by default; pick any version.',
             'startup' => 'java -Xms128M -Xmx{{SERVER_MEMORY}}M -Dterminal.jline=false -Dterminal.ansi=true -jar {{SERVER_JARFILE}}',
             'docker_images' => [
+                'Java 25' => 'ghcr.io/skyportsh/images:java_25',
                 'Java 21' => 'ghcr.io/skyportsh/images:java_21',
                 'Java 17' => 'ghcr.io/skyportsh/images:java_17',
             ],
@@ -127,6 +128,7 @@ BASH,
             'description' => 'High-performance Spigot fork with plugin support and aggressive optimisations.',
             'startup' => 'java -Xms128M -Xmx{{SERVER_MEMORY}}M -Dterminal.jline=false -Dterminal.ansi=true -jar {{SERVER_JARFILE}}',
             'docker_images' => [
+                'Java 25' => 'ghcr.io/skyportsh/images:java_25',
                 'Java 21' => 'ghcr.io/skyportsh/images:java_21',
                 'Java 17' => 'ghcr.io/skyportsh/images:java_17',
             ],
