@@ -211,6 +211,7 @@ test('admin can create a server and push it to skyportd', function () {
     expect($server?->cargo_id)->toBe($dependencies['cargo']->id);
     expect($server?->allocation_id)->toBe($dependencies['allocation']->id);
     expect($server?->status)->toBe('installing');
+    expect($dependencies['allocation']->fresh()?->server_id)->toBe($server?->id);
 
     Http::assertSent(function ($request) use ($server) {
         return $request->url() === 'http://node.example.com:2800/api/daemon/servers/sync'
@@ -364,6 +365,8 @@ test('admin can update a server on the same node and sync new limits to skyportd
     expect($server->node_id)->toBe($dependencies['node']->id);
     expect($server->cargo_id)->toBe($dependencies['cargo']->id);
     expect($server->allocation_id)->toBe($newAllocation->id);
+    expect($newAllocation->fresh()?->server_id)->toBe($server->id);
+    expect($dependencies['allocation']->fresh()?->server_id)->toBeNull();
     expect($server->memory_mib)->toBe(8192);
     expect($server->cpu_limit)->toBe(0);
     expect($server->disk_mib)->toBe(40960);
@@ -479,4 +482,255 @@ test('admin can bulk delete servers', function () {
     ])->assertRedirect();
 
     expect(Server::query()->count())->toBe(0);
+});
+
+test('admin cannot assign an allocation already claimed via allocations.server_id on store or update', function () {
+    Http::fake();
+
+    $admin = User::factory()->create(['is_admin' => true]);
+    $dependencies = serverDependencies();
+    $dependencies['node']->forceFill([
+        'daemon_uuid' => '550e8400-e29b-41d4-a716-446655440010',
+        'daemon_port' => 2800,
+        'fqdn' => 'node.example.com',
+        'last_seen_at' => now(),
+        'status' => 'enrolled',
+        'use_ssl' => false,
+    ])->save();
+
+    $ownerServer = Server::factory()->create([
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $dependencies['allocation']->id,
+        'node_id' => $dependencies['node']->id,
+        'user_id' => $dependencies['user']->id,
+    ]);
+    $dependencies['allocation']->update(['server_id' => $ownerServer->id]);
+
+    $extraAllocation = Allocation::factory()->create([
+        'node_id' => $dependencies['node']->id,
+        'server_id' => $ownerServer->id,
+    ]);
+
+    $otherAllocation = Allocation::factory()->create([
+        'node_id' => $dependencies['node']->id,
+    ]);
+    $otherServer = Server::factory()->create([
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $otherAllocation->id,
+        'node_id' => $dependencies['node']->id,
+        'user_id' => $dependencies['user']->id,
+    ]);
+    $otherAllocation->update(['server_id' => $otherServer->id]);
+
+    actingAs($admin);
+
+    post('/admin/servers', [
+        'name' => 'Hijack Store',
+        'user_id' => $dependencies['user']->id,
+        'node_id' => $dependencies['node']->id,
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $extraAllocation->id,
+        'memory_mib' => 2048,
+        'cpu_limit' => 100,
+        'disk_mib' => 10240,
+    ])->assertUnprocessable();
+
+    patch("/admin/servers/{$otherServer->id}", [
+        'name' => $otherServer->name,
+        'user_id' => $otherServer->user_id,
+        'node_id' => $otherServer->node_id,
+        'cargo_id' => $otherServer->cargo_id,
+        'allocation_id' => $extraAllocation->id,
+        'memory_mib' => $otherServer->memory_mib,
+        'cpu_limit' => $otherServer->cpu_limit,
+        'disk_mib' => $otherServer->disk_mib,
+    ])->assertUnprocessable();
+
+    expect($otherServer->fresh()?->allocation_id)->toBe($otherAllocation->id);
+    expect($extraAllocation->fresh()?->server_id)->toBe($ownerServer->id);
+});
+
+test('admin cannot assign an allocation held via servers.allocation_id even when allocations.server_id is null', function () {
+    Http::fake();
+
+    $admin = User::factory()->create(['is_admin' => true]);
+    $dependencies = serverDependencies();
+    $dependencies['node']->forceFill([
+        'daemon_uuid' => '550e8400-e29b-41d4-a716-446655440011',
+        'daemon_port' => 2800,
+        'fqdn' => 'node.example.com',
+        'last_seen_at' => now(),
+        'status' => 'enrolled',
+        'use_ssl' => false,
+    ])->save();
+
+    Server::factory()->create([
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $dependencies['allocation']->id,
+        'node_id' => $dependencies['node']->id,
+        'user_id' => $dependencies['user']->id,
+    ]);
+    // Explicitly keep allocations.server_id null (pre-migration legacy state)
+    $dependencies['allocation']->update(['server_id' => null]);
+
+    actingAs($admin);
+
+    post('/admin/servers', [
+        'name' => 'Duplicate Primary',
+        'user_id' => $dependencies['user']->id,
+        'node_id' => $dependencies['node']->id,
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $dependencies['allocation']->id,
+        'memory_mib' => 2048,
+        'cpu_limit' => 100,
+        'disk_mib' => 10240,
+    ])->assertUnprocessable();
+});
+
+test('admin cannot transfer a server to an allocation already assigned via allocations.server_id', function () {
+    Http::fake();
+
+    $admin = User::factory()->create(['is_admin' => true]);
+    $sourceDeps = serverDependencies();
+    $targetDeps = serverDependencies();
+
+    $server = Server::factory()->create([
+        'cargo_id' => $sourceDeps['cargo']->id,
+        'allocation_id' => $sourceDeps['allocation']->id,
+        'node_id' => $sourceDeps['node']->id,
+        'user_id' => $sourceDeps['user']->id,
+        'status' => 'offline',
+    ]);
+
+    $targetOwner = Server::factory()->create([
+        'cargo_id' => $targetDeps['cargo']->id,
+        'allocation_id' => $targetDeps['allocation']->id,
+        'node_id' => $targetDeps['node']->id,
+        'user_id' => $targetDeps['user']->id,
+    ]);
+    $occupiedExtra = Allocation::factory()->create([
+        'node_id' => $targetDeps['node']->id,
+        'server_id' => $targetOwner->id,
+    ]);
+
+    actingAs($admin);
+
+    post("/admin/servers/{$server->id}/transfer", [
+        'target_node_id' => $targetDeps['node']->id,
+        'target_allocation_id' => $occupiedExtra->id,
+    ])->assertUnprocessable();
+});
+
+test('admin servers page reports server_id for extra allocations assigned via allocations.server_id', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $dependencies = serverDependencies();
+    $server = Server::factory()->create([
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $dependencies['allocation']->id,
+        'node_id' => $dependencies['node']->id,
+        'user_id' => $dependencies['user']->id,
+    ]);
+    $dependencies['allocation']->update(['server_id' => $server->id]);
+
+    $extra = Allocation::factory()->create([
+        'node_id' => $dependencies['node']->id,
+        'server_id' => $server->id,
+        'port' => $dependencies['allocation']->port + 1,
+    ]);
+
+    actingAs($admin);
+
+    get('/admin/servers')
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('allocations.1.id', $extra->id)
+            ->where('allocations.1.server_id', $server->id));
+});
+
+test('reconciliation migration resolves duplicate primary allocations deterministically and keeps servers editable', function () {
+    Http::fake();
+
+    $admin = User::factory()->create(['is_admin' => true]);
+    $dependencies = serverDependencies();
+
+    // Duplicate pair 1: allocation.server_id already matches higher-id server -> higher-id wins.
+    $sharedA = $dependencies['allocation'];
+    $serverA1 = Server::factory()->create([
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $sharedA->id,
+        'node_id' => $dependencies['node']->id,
+        'user_id' => $dependencies['user']->id,
+    ]);
+    $serverA2 = Server::factory()->create([
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $sharedA->id,
+        'node_id' => $dependencies['node']->id,
+        'user_id' => $dependencies['user']->id,
+    ]);
+    $sharedA->update(['server_id' => $serverA2->id]);
+
+    // Duplicate pair 2: allocation.server_id is null/stale -> lowest-id server wins.
+    $sharedB = Allocation::factory()->create([
+        'node_id' => $dependencies['node']->id,
+        'server_id' => null,
+    ]);
+    $serverB1 = Server::factory()->create([
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $sharedB->id,
+        'node_id' => $dependencies['node']->id,
+        'user_id' => $dependencies['user']->id,
+    ]);
+    $serverB2 = Server::factory()->create([
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $sharedB->id,
+        'node_id' => $dependencies['node']->id,
+        'user_id' => $dependencies['user']->id,
+    ]);
+
+    $migration = require database_path('migrations/2026_11_22_000000_sync_primary_allocation_server_ids.php');
+    $migration->up();
+
+    // Pair 1: serverA2 wins, serverA1 cleared.
+    expect($serverA2->fresh()?->allocation_id)->toBe($sharedA->id);
+    expect($serverA1->fresh()?->allocation_id)->toBeNull();
+    expect($sharedA->fresh()?->server_id)->toBe($serverA2->id);
+
+    // Pair 2: serverB1 wins, serverB2 cleared.
+    expect($serverB1->fresh()?->allocation_id)->toBe($sharedB->id);
+    expect($serverB2->fresh()?->allocation_id)->toBeNull();
+    expect($sharedB->fresh()?->server_id)->toBe($serverB1->id);
+
+    // Winner can be saved in admin UI keeping its allocation; loser can be reassigned a free allocation.
+    $freeAllocation = Allocation::factory()->create([
+        'node_id' => $dependencies['node']->id,
+        'server_id' => null,
+    ]);
+
+    actingAs($admin);
+
+    patch("/admin/servers/{$serverA2->id}", [
+        'name' => 'Winner Updated',
+        'user_id' => $serverA2->user_id,
+        'node_id' => $serverA2->node_id,
+        'cargo_id' => $serverA2->cargo_id,
+        'allocation_id' => $sharedA->id,
+        'memory_mib' => $serverA2->memory_mib,
+        'cpu_limit' => $serverA2->cpu_limit,
+        'disk_mib' => $serverA2->disk_mib,
+    ])->assertRedirect();
+
+    patch("/admin/servers/{$serverA1->id}", [
+        'name' => 'Loser Reassigned',
+        'user_id' => $serverA1->user_id,
+        'node_id' => $serverA1->node_id,
+        'cargo_id' => $serverA1->cargo_id,
+        'allocation_id' => $freeAllocation->id,
+        'memory_mib' => $serverA1->memory_mib,
+        'cpu_limit' => $serverA1->cpu_limit,
+        'disk_mib' => $serverA1->disk_mib,
+    ])->assertRedirect();
+
+    expect($serverA2->fresh()?->name)->toBe('Winner Updated');
+    expect($serverA1->fresh()?->allocation_id)->toBe($freeAllocation->id);
+    expect($freeAllocation->fresh()?->server_id)->toBe($serverA1->id);
 });

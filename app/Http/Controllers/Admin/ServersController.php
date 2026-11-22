@@ -16,6 +16,7 @@ use App\Services\ServerTransferService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redirect;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -207,7 +208,7 @@ class ServersController extends Controller
                     'ip_alias' => $allocation->ip_alias,
                     'node_id' => $allocation->node_id,
                     'port' => $allocation->port,
-                    'server_id' => $allocation->server?->id,
+                    'server_id' => $allocation->server?->id ?? $allocation->server_id,
                 ],
             )
             ->all();
@@ -216,14 +217,21 @@ class ServersController extends Controller
     public function store(StoreServerRequest $request): RedirectResponse
     {
         $validated = $request->validated();
-        $this->ensureAllocationIsAvailable(
-            (int) $validated['allocation_id'],
-            (int) $validated['node_id'],
-        );
-        $this->ensureNodeIsOnline((int) $validated['node_id']);
 
-        $server = Server::query()->create($validated + ['status' => 'installing']);
-        $server->loadMissing(['cargo', 'node.credential', 'user']);
+        $server = DB::transaction(function () use ($validated): Server {
+            $allocation = $this->ensureAllocationIsAvailable(
+                (int) $validated['allocation_id'],
+                (int) $validated['node_id'],
+            );
+            $this->ensureNodeIsOnline((int) $validated['node_id']);
+
+            $server = Server::query()->create($validated + ['status' => 'installing']);
+            $allocation->update(['server_id' => $server->id]);
+
+            return $server;
+        });
+
+        $server->loadMissing(['allocation', 'cargo', 'node.credential', 'user']);
 
         if ($this->serverRemoteUpdateService->push($server)) {
             return Redirect::back()->with(
@@ -247,14 +255,33 @@ class ServersController extends Controller
         $server->loadMissing(['cargo', 'node.credential', 'user']);
         $targetServer = clone $server;
         $validated = $request->validated();
-        $this->ensureAllocationIsAvailable(
-            (int) $validated['allocation_id'],
-            (int) $validated['node_id'],
-            $server,
-        );
 
-        $server->update($validated);
-        $server->refresh()->loadMissing(['cargo', 'node.credential', 'user']);
+        DB::transaction(function () use ($server, $validated): void {
+            $lockedServer = Server::query()->lockForUpdate()->findOrFail($server->id);
+            $previousAllocationId = $lockedServer->allocation_id;
+            $newAllocationId = (int) $validated['allocation_id'];
+
+            $newAllocation = $this->ensureAllocationIsAvailable(
+                $newAllocationId,
+                (int) $validated['node_id'],
+                $lockedServer,
+            );
+
+            $lockedServer->update($validated);
+
+            if ($previousAllocationId !== null && $previousAllocationId !== $newAllocationId) {
+                Allocation::query()
+                    ->whereKey($previousAllocationId)
+                    ->where('server_id', $lockedServer->id)
+                    ->update(['server_id' => null]);
+            }
+
+            if ($newAllocation->server_id !== $lockedServer->id) {
+                $newAllocation->update(['server_id' => $lockedServer->id]);
+            }
+        });
+
+        $server->refresh()->loadMissing(['allocation', 'cargo', 'node.credential', 'user']);
 
         $synced = $this->serverRemoteUpdateService->push(
             $targetServer,
@@ -325,12 +352,9 @@ class ServersController extends Controller
             'The target node must be different from the current node.',
         );
 
-        $allocation = Allocation::query()->find($validated['target_allocation_id']);
-
-        abort_if(
-            $allocation->node_id !== (int) $validated['target_node_id'],
-            422,
-            'The allocation must belong to the target node.',
+        $this->ensureAllocationIsAvailable(
+            (int) $validated['target_allocation_id'],
+            (int) $validated['target_node_id'],
         );
 
         $this->serverTransferService->initiate(
@@ -360,7 +384,13 @@ class ServersController extends Controller
         $server->loadMissing(['node.credential']);
         $deletedRemotely = $this->serverRemoteUpdateService->delete($server);
 
-        $server->delete();
+        DB::transaction(function () use ($server): void {
+            Allocation::query()
+                ->where('server_id', $server->id)
+                ->update(['server_id' => null]);
+
+            $server->delete();
+        });
 
         if ($deletedRemotely) {
             return Redirect::back()->with(
@@ -436,7 +466,13 @@ class ServersController extends Controller
                     $remoteFailures++;
                 }
 
-                $server->delete();
+                DB::transaction(function () use ($server): void {
+                    Allocation::query()
+                        ->where('server_id', $server->id)
+                        ->update(['server_id' => null]);
+
+                    $server->delete();
+                });
             });
 
         $response = Redirect::back()->with(
@@ -458,9 +494,9 @@ class ServersController extends Controller
         int $allocationId,
         int $nodeId,
         ?Server $server = null,
-    ): void {
+    ): Allocation {
         $allocation = Allocation::query()
-            ->with('server:id,allocation_id')
+            ->lockForUpdate()
             ->findOrFail($allocationId);
 
         abort_if(
@@ -468,11 +504,31 @@ class ServersController extends Controller
             422,
             'The selected allocation does not belong to the selected node.',
         );
+
+        $assignedViaServer = Server::query()
+            ->where('allocation_id', $allocationId)
+            ->when(
+                $server !== null,
+                fn ($query) => $query->where('id', '!=', $server->id),
+            )
+            ->exists();
+
+        $assignedViaAllocation = Allocation::query()
+            ->whereKey($allocationId)
+            ->whereNotNull('server_id')
+            ->when(
+                $server !== null,
+                fn ($query) => $query->where('server_id', '!=', $server->id),
+            )
+            ->exists();
+
         abort_if(
-            $allocation->server && $allocation->server->id !== $server?->id,
+            $assignedViaServer || $assignedViaAllocation,
             422,
             'The selected allocation is already assigned to another server.',
         );
+
+        return $allocation;
     }
 
     private function ensureNodeIsOnline(int $nodeId): void

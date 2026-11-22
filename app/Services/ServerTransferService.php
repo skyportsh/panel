@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Allocation;
 use App\Models\Server;
 use App\Models\ServerTransfer;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
@@ -90,31 +91,57 @@ class ServerTransferService
 
     private function finalizeTransfer(ServerTransfer $transfer): void
     {
-        $server = $transfer->server;
-        $targetAllocation = Allocation::query()->find($transfer->target_allocation_id);
+        $server = DB::transaction(function () use ($transfer): ?Server {
+            $server = Server::query()->lockForUpdate()->find($transfer->server_id);
+            $targetAllocation = Allocation::query()->lockForUpdate()->find($transfer->target_allocation_id);
 
-        if (! $targetAllocation) {
-            $transfer->update(['status' => 'failed', 'error' => 'Target allocation no longer exists.']);
-            $server->update(['status' => 'offline']);
+            if (! $server || ! $targetAllocation) {
+                $transfer->update(['status' => 'failed', 'error' => 'Target allocation no longer exists.']);
+                $server?->update(['status' => 'offline']);
 
+                return null;
+            }
+
+            $assignedViaServer = Server::query()
+                ->where('allocation_id', $targetAllocation->id)
+                ->where('id', '!=', $server->id)
+                ->exists();
+
+            $assignedViaAllocation = Allocation::query()
+                ->whereKey($targetAllocation->id)
+                ->whereNotNull('server_id')
+                ->where('server_id', '!=', $server->id)
+                ->exists();
+
+            if ($assignedViaServer || $assignedViaAllocation) {
+                $transfer->update(['status' => 'failed', 'error' => 'Target allocation is already assigned to another server.']);
+                $server->update(['status' => 'offline']);
+
+                return null;
+            }
+
+            // Update server to point to the new node and allocation.
+            $server->update([
+                'node_id' => $transfer->target_node_id,
+                'allocation_id' => $transfer->target_allocation_id,
+                'status' => 'offline',
+            ]);
+
+            // Update the allocation to point to this server.
+            $targetAllocation->update(['server_id' => $server->id]);
+
+            // Release the old allocations.
+            Allocation::query()
+                ->where('server_id', $server->id)
+                ->where('id', '!=', $transfer->target_allocation_id)
+                ->update(['server_id' => null]);
+
+            return $server;
+        });
+
+        if (! $server) {
             return;
         }
-
-        // Update server to point to the new node and allocation.
-        $server->update([
-            'node_id' => $transfer->target_node_id,
-            'allocation_id' => $transfer->target_allocation_id,
-            'status' => 'offline',
-        ]);
-
-        // Update the allocation to point to this server.
-        $targetAllocation->update(['server_id' => $server->id]);
-
-        // Release the old allocation.
-        Allocation::query()
-            ->where('server_id', $server->id)
-            ->where('id', '!=', $transfer->target_allocation_id)
-            ->update(['server_id' => null]);
 
         // Push the new configuration to the target daemon.
         $server->refresh()->loadMissing(['allocation', 'cargo', 'node.credential', 'user']);

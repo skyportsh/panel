@@ -28,7 +28,9 @@ class Allocation extends Model
     protected function casts(): array
     {
         return [
+            'node_id' => 'integer',
             'port' => 'integer',
+            'server_id' => 'integer',
         ];
     }
 }

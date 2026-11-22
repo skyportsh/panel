@@ -97,6 +97,7 @@ class Server extends Model
         return [
             'user_id' => 'integer',
             'node_id' => 'integer',
+            'allocation_id' => 'integer',
             'memory_mib' => 'integer',
             'cpu_limit' => 'integer',
             'disk_mib' => 'integer',

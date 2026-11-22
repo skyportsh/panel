@@ -122,3 +122,36 @@ it('bulk delete only deletes allocations belonging to the node', function () {
     expect(Allocation::find($a1->id))->toBeNull();
     expect(Allocation::find($a2->id))->not->toBeNull();
 });
+
+it('cannot delete an extra allocation assigned via allocations.server_id', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $location = Location::factory()->create();
+    $node = Node::factory()->create(['location_id' => $location->id]);
+    $primary = Allocation::factory()->create(['node_id' => $node->id]);
+    $user = User::factory()->create();
+
+    $server = Server::factory()->create([
+        'allocation_id' => $primary->id,
+        'node_id' => $node->id,
+        'user_id' => $user->id,
+    ]);
+
+    $extra = Allocation::factory()->create([
+        'node_id' => $node->id,
+        'server_id' => $server->id,
+    ]);
+
+    actingAs($admin);
+
+    delete("/admin/nodes/{$node->id}/allocations/".$extra->id)
+        ->assertRedirect()
+        ->assertSessionHasErrors(['allocation' => 'This allocation is assigned to a server and cannot be deleted.']);
+
+    expect(Allocation::find($extra->id))->not->toBeNull();
+
+    delete("/admin/nodes/{$node->id}/allocations/bulk-destroy", ['ids' => [$extra->id]])
+        ->assertRedirect()
+        ->assertSessionHasErrors('allocation');
+
+    expect(Allocation::find($extra->id))->not->toBeNull();
+});

@@ -282,3 +282,117 @@ test('cannot delete allocation belonging to another server', function () {
     delete("/server/{$deps['server']->id}/networking/allocations/{$otherAllocation->id}")
         ->assertUnprocessable();
 });
+
+test('old owner cannot reclaim reassigned allocation after admin changes server primary allocation', function () {
+    Http::fake([
+        'https://node.example.com:2800/api/daemon/servers/sync' => Http::response(['ok' => true]),
+    ]);
+
+    $deps = allocationTestDependencies();
+    $deps['node']->forceFill([
+        'last_seen_at' => now(),
+        'status' => 'enrolled',
+    ])->save();
+
+    $admin = User::factory()->create(['is_admin' => true]);
+    $victim = User::factory()->create();
+    $cargo = Cargo::factory()->create();
+
+    $attackerServer = $deps['server'];
+    $reassignedAllocation = $deps['primaryAllocation'];
+    $replacementAllocation = Allocation::factory()->create([
+        'node_id' => $deps['node']->id,
+        'port' => 25570,
+        'server_id' => null,
+    ]);
+
+    // Step 1: Admin moves attacker server from allocation X to allocation Y.
+    actingAs($admin);
+    patch("/admin/servers/{$attackerServer->id}", [
+        'name' => $attackerServer->name,
+        'user_id' => $attackerServer->user_id,
+        'node_id' => $attackerServer->node_id,
+        'cargo_id' => $attackerServer->cargo_id,
+        'allocation_id' => $replacementAllocation->id,
+        'memory_mib' => $attackerServer->memory_mib,
+        'cpu_limit' => $attackerServer->cpu_limit,
+        'disk_mib' => $attackerServer->disk_mib,
+    ])->assertRedirect();
+
+    expect($reassignedAllocation->fresh()?->server_id)->toBeNull();
+    expect($replacementAllocation->fresh()?->server_id)->toBe($attackerServer->id);
+
+    // Step 2: Admin assigns the freed allocation X to victim server B.
+    post('/admin/servers', [
+        'name' => 'Victim Server',
+        'user_id' => $victim->id,
+        'node_id' => $deps['node']->id,
+        'cargo_id' => $cargo->id,
+        'allocation_id' => $reassignedAllocation->id,
+        'memory_mib' => 2048,
+        'cpu_limit' => 100,
+        'disk_mib' => 10240,
+    ])->assertRedirect();
+
+    $victimServer = Server::query()->where('name', 'Victim Server')->firstOrFail();
+    expect($reassignedAllocation->fresh()?->server_id)->toBe($victimServer->id);
+
+    // Step 3: Attacker attempts to reclaim allocation X via updatePrimary.
+    Http::fake();
+    actingAs($deps['user']);
+
+    patch("/server/{$attackerServer->id}/networking/allocations/primary", [
+        'allocation_id' => $reassignedAllocation->id,
+    ])->assertUnprocessable();
+
+    expect($attackerServer->fresh()?->allocation_id)->toBe($replacementAllocation->id);
+    expect($victimServer->fresh()?->allocation_id)->toBe($reassignedAllocation->id);
+    expect($reassignedAllocation->fresh()?->server_id)->toBe($victimServer->id);
+    Http::assertNothingSent();
+});
+
+test('cannot hijack or release another servers primary allocation even with stale allocations.server_id', function () {
+    Http::fake();
+
+    $deps = allocationTestDependencies();
+    $attackerServer = $deps['server'];
+    $victim = User::factory()->create();
+
+    $stolenAllocation = Allocation::factory()->create([
+        'node_id' => $deps['node']->id,
+        'port' => 25580,
+        'server_id' => $attackerServer->id, // Stale split-brain pointer
+    ]);
+
+    $victimServer = Server::factory()->create([
+        'allocation_id' => $stolenAllocation->id,
+        'cargo_id' => $attackerServer->cargo_id,
+        'name' => 'Victim',
+        'node_id' => $deps['node']->id,
+        'status' => 'running',
+        'user_id' => $victim->id,
+    ]);
+
+    actingAs($deps['user']);
+
+    // Stale allocation is hidden from attacker's allocation list
+    get("/server/{$attackerServer->id}/networking/allocations")
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->has('allocations', 1)
+            ->where('allocations.0.id', $deps['primaryAllocation']->id));
+
+    // Attacker cannot reclaim it as primary
+    patch("/server/{$attackerServer->id}/networking/allocations/primary", [
+        'allocation_id' => $stolenAllocation->id,
+    ])->assertUnprocessable();
+
+    // Attacker cannot release it either
+    delete("/server/{$attackerServer->id}/networking/allocations/{$stolenAllocation->id}")
+        ->assertUnprocessable();
+
+    expect($attackerServer->fresh()?->allocation_id)->toBe($deps['primaryAllocation']->id);
+    expect($victimServer->fresh()?->allocation_id)->toBe($stolenAllocation->id);
+    expect($stolenAllocation->fresh()?->server_id)->toBe($attackerServer->id);
+    Http::assertNothingSent();
+});

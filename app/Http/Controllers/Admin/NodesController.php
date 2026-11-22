@@ -76,7 +76,7 @@ class NodesController extends Controller
                                 'bind_ip' => $allocation->bind_ip,
                                 'id' => $allocation->id,
                                 'ip_alias' => $allocation->ip_alias,
-                                'is_assigned' => $allocation->server !== null,
+                                'is_assigned' => $allocation->server !== null || $allocation->server_id !== null,
                                 'port' => $allocation->port,
                             ],
                         )
@@ -167,7 +167,7 @@ class NodesController extends Controller
             return Redirect::back()->withErrors(['allocation' => 'This allocation does not belong to this node.']);
         }
 
-        if ($allocation->server()->exists()) {
+        if ($allocation->server_id !== null || $allocation->server()->exists()) {
             return Redirect::back()->withErrors(['allocation' => 'This allocation is assigned to a server and cannot be deleted.']);
         }
 
@@ -188,7 +188,10 @@ class NodesController extends Controller
         $assignedCount = Allocation::query()
             ->whereIn('id', $ids)
             ->where('node_id', $node->id)
-            ->whereHas('server')
+            ->where(function ($query): void {
+                $query->whereNotNull('server_id')
+                    ->orWhereHas('server');
+            })
             ->count();
 
         if ($assignedCount > 0) {
@@ -200,6 +203,7 @@ class NodesController extends Controller
         $count = Allocation::query()
             ->whereIn('id', $ids)
             ->where('node_id', $node->id)
+            ->whereNull('server_id')
             ->doesntHave('server')
             ->delete();
 
