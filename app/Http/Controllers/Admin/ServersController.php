@@ -374,7 +374,9 @@ class ServersController extends Controller
             return Redirect::back()->with('warning', 'No active transfer found.');
         }
 
-        $this->serverTransferService->cancel($transfer);
+        if (! $this->serverTransferService->cancel($transfer)) {
+            return Redirect::back()->with('warning', 'Transfer is no longer active.');
+        }
 
         return Redirect::back()->with('success', 'Transfer cancelled.');
     }

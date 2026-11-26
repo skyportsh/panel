@@ -35,21 +35,182 @@ class ServerTransferService
         return $transfer;
     }
 
-    public function cancel(ServerTransfer $transfer): void
+    public function cancel(ServerTransfer $transfer): bool
     {
-        $transfer->update([
-            'status' => 'cancelled',
-            'error' => 'Transfer was cancelled by an administrator.',
-        ]);
+        $result = DB::transaction(function () use ($transfer): ?array {
+            $lockedTransfer = ServerTransfer::query()->lockForUpdate()->find($transfer->id);
 
-        $server = $transfer->server;
-        $server->update(['status' => 'offline']);
+            if (! $lockedTransfer || ! $lockedTransfer->isActive()) {
+                return null;
+            }
 
-        // Tell the source daemon to clean up.
-        $this->notifySourceDaemonCancel($server, $transfer);
+            $server = Server::query()->lockForUpdate()->find($lockedTransfer->server_id);
+
+            $lockedTransfer->update([
+                'status' => 'cancelled',
+                'error' => 'Transfer was cancelled by an administrator.',
+            ]);
+
+            if ($server && $server->status === 'transferring') {
+                $server->update(['status' => 'offline']);
+            }
+
+            return ['server' => $server];
+        });
+
+        if ($result === null) {
+            return false;
+        }
+
+        $transfer->refresh();
+
+        if ($result['server']) {
+            $this->notifySourceDaemonCancel($result['server'], $transfer);
+        }
+
+        return true;
     }
 
     public function handleProgress(ServerTransfer $transfer, array $payload): void
+    {
+        $status = $payload['transfer_status'] ?? null;
+
+        if ($status === 'completed') {
+            $this->finalizeTransfer($transfer, $payload);
+
+            return;
+        }
+
+        $updated = DB::transaction(function () use ($transfer, $payload, $status): bool {
+            $lockedTransfer = ServerTransfer::query()->lockForUpdate()->find($transfer->id);
+
+            if (! $lockedTransfer || ! $lockedTransfer->isActive()) {
+                return false;
+            }
+
+            $update = $this->progressUpdateAttributes($payload);
+
+            if (! empty($update)) {
+                $lockedTransfer->update($update);
+            }
+
+            if ($status === 'failed') {
+                $server = Server::query()->lockForUpdate()->find($lockedTransfer->server_id);
+
+                if ($server && $server->status === 'transferring') {
+                    $server->update(['status' => 'offline']);
+                }
+            }
+
+            return true;
+        });
+
+        if (! $updated) {
+            return;
+        }
+
+        $transfer->refresh();
+
+        if ($status === 'transferring') {
+            $this->initiateTransferToTarget($transfer);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function finalizeTransfer(ServerTransfer $transfer, array $payload = []): void
+    {
+        /** @var array{server: ?Server, mutated: bool} $result */
+        $result = DB::transaction(function () use ($transfer, $payload): array {
+            $lockedTransfer = ServerTransfer::query()->lockForUpdate()->find($transfer->id);
+
+            if (! $lockedTransfer || ! $lockedTransfer->isActive()) {
+                return ['server' => null, 'mutated' => false];
+            }
+
+            $server = Server::query()->lockForUpdate()->find($lockedTransfer->server_id);
+            $targetAllocation = Allocation::query()->lockForUpdate()->find($lockedTransfer->target_allocation_id);
+
+            $fail = function (string $error) use ($lockedTransfer, $server): array {
+                $lockedTransfer->update(['status' => 'failed', 'error' => $error]);
+
+                if ($server && $server->status === 'transferring') {
+                    $server->update(['status' => 'offline']);
+                }
+
+                return ['server' => null, 'mutated' => true];
+            };
+
+            if (! $server || ! $targetAllocation) {
+                return $fail('Target allocation no longer exists.');
+            }
+
+            if ($targetAllocation->node_id !== $lockedTransfer->target_node_id) {
+                return $fail('Target allocation does not belong to the target node.');
+            }
+
+            if ($server->node_id !== $lockedTransfer->source_node_id) {
+                return $fail('Server is no longer on the source node.');
+            }
+
+            $assignedViaServer = Server::query()
+                ->where('allocation_id', $targetAllocation->id)
+                ->where('id', '!=', $server->id)
+                ->exists();
+
+            $assignedViaAllocation = $targetAllocation->server_id !== null
+                && $targetAllocation->server_id !== $server->id;
+
+            if ($assignedViaServer || $assignedViaAllocation) {
+                return $fail('Target allocation is already assigned to another server.');
+            }
+
+            $transferUpdate = $this->progressUpdateAttributes($payload);
+            $transferUpdate['status'] = 'completed';
+            $transferUpdate['progress'] = 100;
+            $transferUpdate['error'] = null;
+
+            $lockedTransfer->update($transferUpdate);
+
+            $server->update([
+                'node_id' => $lockedTransfer->target_node_id,
+                'allocation_id' => $lockedTransfer->target_allocation_id,
+                'status' => 'offline',
+            ]);
+
+            $targetAllocation->update(['server_id' => $server->id]);
+
+            Allocation::query()
+                ->where('server_id', $server->id)
+                ->where('id', '!=', $lockedTransfer->target_allocation_id)
+                ->update(['server_id' => null]);
+
+            return ['server' => $server, 'mutated' => true];
+        });
+
+        if ($result['mutated']) {
+            $transfer->refresh();
+        }
+
+        $server = $result['server'];
+
+        if (! $server) {
+            return;
+        }
+
+        $server->refresh()->loadMissing(['allocation', 'cargo', 'node.credential', 'user']);
+
+        $this->pushToTargetDaemon($server);
+
+        $this->deleteFromSourceDaemon($transfer);
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function progressUpdateAttributes(array $payload): array
     {
         $update = [];
 
@@ -69,87 +230,7 @@ class ServerTransferService
             $update['error'] = $payload['transfer_error'];
         }
 
-        if (! empty($update)) {
-            $transfer->update($update);
-        }
-
-        // If archiving is complete, start the transfer to the target node.
-        if (($payload['transfer_status'] ?? '') === 'transferring') {
-            $this->initiateTransferToTarget($transfer);
-        }
-
-        // If the transfer completed on the target, finalize it.
-        if (($payload['transfer_status'] ?? '') === 'completed') {
-            $this->finalizeTransfer($transfer);
-        }
-
-        // If the transfer failed, restore the server.
-        if (($payload['transfer_status'] ?? '') === 'failed') {
-            $transfer->server->update(['status' => 'offline']);
-        }
-    }
-
-    private function finalizeTransfer(ServerTransfer $transfer): void
-    {
-        $server = DB::transaction(function () use ($transfer): ?Server {
-            $server = Server::query()->lockForUpdate()->find($transfer->server_id);
-            $targetAllocation = Allocation::query()->lockForUpdate()->find($transfer->target_allocation_id);
-
-            if (! $server || ! $targetAllocation) {
-                $transfer->update(['status' => 'failed', 'error' => 'Target allocation no longer exists.']);
-                $server?->update(['status' => 'offline']);
-
-                return null;
-            }
-
-            $assignedViaServer = Server::query()
-                ->where('allocation_id', $targetAllocation->id)
-                ->where('id', '!=', $server->id)
-                ->exists();
-
-            $assignedViaAllocation = Allocation::query()
-                ->whereKey($targetAllocation->id)
-                ->whereNotNull('server_id')
-                ->where('server_id', '!=', $server->id)
-                ->exists();
-
-            if ($assignedViaServer || $assignedViaAllocation) {
-                $transfer->update(['status' => 'failed', 'error' => 'Target allocation is already assigned to another server.']);
-                $server->update(['status' => 'offline']);
-
-                return null;
-            }
-
-            // Update server to point to the new node and allocation.
-            $server->update([
-                'node_id' => $transfer->target_node_id,
-                'allocation_id' => $transfer->target_allocation_id,
-                'status' => 'offline',
-            ]);
-
-            // Update the allocation to point to this server.
-            $targetAllocation->update(['server_id' => $server->id]);
-
-            // Release the old allocations.
-            Allocation::query()
-                ->where('server_id', $server->id)
-                ->where('id', '!=', $transfer->target_allocation_id)
-                ->update(['server_id' => null]);
-
-            return $server;
-        });
-
-        if (! $server) {
-            return;
-        }
-
-        // Push the new configuration to the target daemon.
-        $server->refresh()->loadMissing(['allocation', 'cargo', 'node.credential', 'user']);
-
-        $this->pushToTargetDaemon($server);
-
-        // Delete the server from the source daemon.
-        $this->deleteFromSourceDaemon($transfer);
+        return $update;
     }
 
     private function notifySourceDaemon(Server $server, ServerTransfer $transfer): void

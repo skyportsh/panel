@@ -57,7 +57,7 @@ class ServerRuntimeUpdateService
             }
 
             if (! isset($payload['status']) || $payload['status'] === null) {
-                return $server;
+                return $server->fresh() ?? $server;
             }
         }
 
@@ -78,7 +78,7 @@ class ServerRuntimeUpdateService
             }
 
             if (! isset($payload['status']) || $payload['status'] === null) {
-                return $server;
+                return $server->fresh() ?? $server;
             }
         }
 

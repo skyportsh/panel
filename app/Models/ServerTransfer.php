@@ -45,14 +45,25 @@ class ServerTransfer extends Model
         return $this->belongsTo(Allocation::class, 'target_allocation_id');
     }
 
+    public const array ACTIVE_STATUSES = [
+        'archiving',
+        'transferring',
+        'extracting',
+        'completing',
+    ];
+
     public function isActive(): bool
     {
-        return in_array($this->status, ['archiving', 'transferring', 'extracting', 'completing'], true);
+        return in_array($this->status, self::ACTIVE_STATUSES, true);
     }
 
     protected function casts(): array
     {
         return [
+            'server_id' => 'integer',
+            'source_node_id' => 'integer',
+            'target_node_id' => 'integer',
+            'target_allocation_id' => 'integer',
             'archive_size_bytes' => 'integer',
             'progress' => 'integer',
         ];

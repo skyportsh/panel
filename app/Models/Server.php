@@ -83,7 +83,7 @@ class Server extends Model
     public function activeTransfer(): HasOne
     {
         return $this->hasOne(ServerTransfer::class)
-            ->whereIn('status', ['archiving', 'transferring', 'extracting', 'completing'])
+            ->whereIn('status', ServerTransfer::ACTIVE_STATUSES)
             ->latest();
     }
 
