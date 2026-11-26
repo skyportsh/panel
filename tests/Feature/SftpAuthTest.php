@@ -157,3 +157,104 @@ test('invalid username format is rejected', function () {
         'Authorization' => 'Bearer sftp-daemon-secret',
     ])->assertForbidden();
 });
+
+test('suspended server owner is rejected', function () {
+    $deps = sftpAuthDependencies();
+    $deps['user']->update(['suspended_at' => now()]);
+
+    postJson('/api/daemon/sftp/auth', [
+        'username' => "player@example.com.{$deps['server']->id}",
+        'password' => 'secret123',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])
+        ->assertForbidden()
+        ->assertJson([
+            'message' => 'This account is suspended.',
+        ]);
+});
+
+test('suspended subuser with files permission is rejected', function () {
+    $deps = sftpAuthDependencies();
+    $subuser = User::factory()->create([
+        'email' => 'suspended-sub@example.com',
+        'password' => bcrypt('subpass'),
+        'suspended_at' => now(),
+    ]);
+
+    ServerUser::factory()->create([
+        'server_id' => $deps['server']->id,
+        'user_id' => $subuser->id,
+        'permissions' => ['console', 'files'],
+    ]);
+
+    postJson('/api/daemon/sftp/auth', [
+        'username' => "suspended-sub@example.com.{$deps['server']->id}",
+        'password' => 'subpass',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])
+        ->assertForbidden()
+        ->assertJson([
+            'message' => 'This account is suspended.',
+        ]);
+});
+
+test('suspended admin is rejected', function () {
+    $deps = sftpAuthDependencies();
+    User::factory()->create([
+        'email' => 'suspended-admin@example.com',
+        'password' => bcrypt('adminpass'),
+        'is_admin' => true,
+        'suspended_at' => now(),
+    ]);
+
+    postJson('/api/daemon/sftp/auth', [
+        'username' => "suspended-admin@example.com.{$deps['server']->id}",
+        'password' => 'adminpass',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])
+        ->assertForbidden()
+        ->assertJson([
+            'message' => 'This account is suspended.',
+        ]);
+});
+
+test('active admin returns wildcard permissions', function () {
+    $deps = sftpAuthDependencies();
+    $admin = User::factory()->create([
+        'email' => 'admin@example.com',
+        'password' => bcrypt('adminpass'),
+        'is_admin' => true,
+    ]);
+
+    postJson('/api/daemon/sftp/auth', [
+        'username' => "admin@example.com.{$deps['server']->id}",
+        'password' => 'adminpass',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])
+        ->assertOk()
+        ->assertJson([
+            'server_id' => $deps['server']->id,
+            'user_id' => $admin->id,
+            'permissions' => ['*'],
+        ]);
+});
+
+test('suspended user with wrong password receives invalid credentials message', function () {
+    $deps = sftpAuthDependencies();
+    $deps['user']->update(['suspended_at' => now()]);
+
+    postJson('/api/daemon/sftp/auth', [
+        'username' => "player@example.com.{$deps['server']->id}",
+        'password' => 'wrongpassword',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])
+        ->assertForbidden()
+        ->assertJson([
+            'message' => 'Invalid credentials.',
+        ]);
+});

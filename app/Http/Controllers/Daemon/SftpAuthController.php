@@ -74,6 +74,13 @@ class SftpAuthController extends Controller
             );
         }
 
+        if ($user->isSuspended()) {
+            return response()->json(
+                ['message' => 'This account is suspended.'],
+                Response::HTTP_FORBIDDEN,
+            );
+        }
+
         $server = Server::query()
             ->where('id', $serverId)
             ->where('node_id', $credential->node_id)
