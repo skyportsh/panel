@@ -59,6 +59,10 @@ sudo bash scripts/skyport-panel.sh install-command
 Add `--yes` to accept the default answers.
 
 - The panel is in maintenance mode during the update.
+- If server side rendering is used (a `bootstrap/ssr` folder or a `skyport-ssr` service), the
+  SSR bundle is rebuilt too. The server restarts by itself when its service has `Restart=always`;
+  otherwise the script shows the command to run. Set `SKYPORT_PANEL_SSR_SERVICE` if your service
+  has another name.
 - The update stops if panel files were modified locally.
 - If it fails before the database migration, the previous version is restored. If it fails during
   or after the migration, the panel stays in maintenance mode and the backup location is shown.

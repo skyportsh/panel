@@ -8,12 +8,14 @@
 set -Eeuo pipefail
 
 CLI_PATH="${SKYPORT_PANEL_CLI_PATH:-/usr/local/bin/skyport-panel}"
+SSR_SERVICE="${SKYPORT_PANEL_SSR_SERVICE:-skyport-ssr}"
 
 PANEL_DIR=""
 BACKUP_DIR=""
 PREVIOUS_COMMIT=""
 STAGE=""
 WAS_DOWN=false
+USES_SSR=false
 ASSUME_YES=false
 
 if [[ -t 1 ]]; then
@@ -116,6 +118,41 @@ panel_config() {
 
 code_version() {
     sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' composer.json | head -n 1
+}
+
+# ---------------------------------------------------------------------------
+# Server side rendering (optional)
+# ---------------------------------------------------------------------------
+
+# SSR is in use when its bundle was built before or its service exists.
+detect_ssr() {
+    [[ -d bootstrap/ssr ]] || { has systemctl && systemctl cat "$SSR_SERVICE" >/dev/null 2>&1; }
+}
+
+build_interface() {
+    if [[ "$USES_SSR" == true ]]; then
+        # build:ssr builds both the browser assets and the SSR bundle.
+        bun run build:ssr
+    else
+        bun run build
+    fi
+}
+
+# The SSR process keeps the old bundle in memory until it is restarted. This
+# script does not run as root, so it can only ask the process to exit and let
+# systemd start it again.
+restart_ssr() {
+    [[ "$USES_SSR" == true ]] || return 0
+
+    if has systemctl && systemctl is-active --quiet "$SSR_SERVICE" \
+        && [[ "$(systemctl show -p Restart --value "$SSR_SERVICE" 2>/dev/null)" == "always" ]] \
+        && artisan inertia:stop-ssr; then
+        ok "SSR server restarting with the new bundle"
+        return 0
+    fi
+
+    warn "Restart the SSR server so it loads the new bundle:"
+    info "sudo systemctl restart $SSR_SERVICE"
 }
 
 # ---------------------------------------------------------------------------
@@ -222,6 +259,7 @@ roll_back() {
         && install_dependencies \
         && rm -rf public/build \
         && { [[ ! -d "$BACKUP_DIR/build" ]] || cp -Rp "$BACKUP_DIR/build" public/build; } \
+        && { [[ ! -d "$BACKUP_DIR/ssr" ]] || { rm -rf bootstrap/ssr && cp -Rp "$BACKUP_DIR/ssr" bootstrap/ssr; }; } \
         && artisan optimize \
         && go_online
 }
@@ -287,7 +325,15 @@ cmd_update() {
 
     PREVIOUS_COMMIT="$(git rev-parse HEAD)"
     create_backup
-    [[ -d public/build ]] && cp -Rp public/build "$BACKUP_DIR/build"
+    if [[ -d public/build ]]; then
+        cp -Rp public/build "$BACKUP_DIR/build"
+    fi
+    if detect_ssr; then
+        USES_SSR=true
+    fi
+    if [[ -d bootstrap/ssr ]]; then
+        cp -Rp bootstrap/ssr "$BACKUP_DIR/ssr"
+    fi
 
     if [[ -f storage/framework/down ]]; then
         WAS_DOWN=true
@@ -308,7 +354,7 @@ cmd_update() {
     install_dependencies
 
     step "Building the interface"
-    bun run build
+    build_interface
 
     step "Updating the database"
     STAGE="database"
@@ -317,6 +363,7 @@ cmd_update() {
     step "Restarting"
     artisan optimize
     reload_workers
+    restart_ssr
     go_online
     STAGE=""
 
