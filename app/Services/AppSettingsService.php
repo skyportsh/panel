@@ -4,9 +4,14 @@ namespace App\Services;
 
 use App\Models\AppSetting;
 use Illuminate\Support\Facades\Schema;
+use InvalidArgumentException;
 
 class AppSettingsService
 {
+    public const DEFAULT_THEME = 'magma';
+
+    public const THEME_ID_PATTERN = '/\A[a-zA-Z0-9_-]{1,64}\z/';
+
     public const APP_NAME_KEY = 'app_name';
 
     public const ANNOUNCEMENT_KEY = 'announcement';
@@ -26,6 +31,10 @@ class AppSettingsService
     public const ALLOCATIONS_LIMIT_KEY = 'allocations_limit';
 
     public const THEME_KEY = 'theme';
+
+    public function __construct(
+        private ?string $themesPath = null,
+    ) {}
 
     /**
      * @return list<string>
@@ -237,20 +246,43 @@ class AppSettingsService
     public function theme(): string
     {
         if (! Schema::hasTable('app_settings')) {
-            return 'magma';
+            return self::DEFAULT_THEME;
         }
 
-        return AppSetting::query()
+        $value = AppSetting::query()
             ->where('key', self::THEME_KEY)
-            ->value('value') ?? 'magma';
+            ->value('value');
+
+        if (! is_string($value) || ! $this->isValidThemeId($value)) {
+            return self::DEFAULT_THEME;
+        }
+
+        return $value;
     }
 
     public function setTheme(string $theme): void
     {
+        if (! in_array($theme, $this->availableThemeIds(), true)) {
+            throw new InvalidArgumentException("Invalid theme [{$theme}].");
+        }
+
         AppSetting::query()->updateOrCreate(
             ['key' => self::THEME_KEY],
             ['value' => $theme],
         );
+    }
+
+    public function isValidThemeId(string $themeId): bool
+    {
+        return preg_match(self::THEME_ID_PATTERN, $themeId) === 1;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function availableThemeIds(): array
+    {
+        return array_values(array_column($this->availableThemes(), 'id'));
     }
 
     /**
@@ -258,26 +290,65 @@ class AppSettingsService
      */
     public function availableThemes(): array
     {
-        $themesPath = storage_path('themes');
+        $themesDir = realpath($this->themesDirectory());
 
-        if (! is_dir($themesPath)) {
+        if ($themesDir === false || ! is_dir($themesDir)) {
             return [];
         }
 
+        $files = glob($themesDir.DIRECTORY_SEPARATOR.'*.json');
+
+        if ($files === false) {
+            return [];
+        }
+
+        $prefix = rtrim($themesDir, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR;
         $themes = [];
 
-        foreach (glob("{$themesPath}/*.json") as $file) {
-            $data = json_decode((string) file_get_contents($file), true);
+        foreach ($files as $file) {
+            $resolved = realpath($file);
 
-            if (! is_array($data) || ! isset($data['name'])) {
+            if ($resolved === false || ! is_file($resolved) || ! str_starts_with($resolved, $prefix)) {
                 continue;
             }
 
+            $id = pathinfo($resolved, PATHINFO_FILENAME);
+
+            if (! $this->isValidThemeId($id)) {
+                continue;
+            }
+
+            $contents = @file_get_contents($resolved);
+
+            if ($contents === false) {
+                continue;
+            }
+
+            $data = json_decode($contents, true);
+
+            if (! is_array($data) || ! isset($data['name']) || ! is_string($data['name']) || trim($data['name']) === '') {
+                continue;
+            }
+
+            $description = isset($data['description']) && is_string($data['description'])
+                ? $data['description']
+                : '';
+
+            $swatches = [];
+
+            if (isset($data['swatches']) && is_array($data['swatches'])) {
+                foreach ($data['swatches'] as $swatch) {
+                    if (is_string($swatch) && $this->isValidCssVariableValue($swatch)) {
+                        $swatches[] = trim($swatch);
+                    }
+                }
+            }
+
             $themes[] = [
-                'id' => pathinfo($file, PATHINFO_FILENAME),
+                'id' => $id,
                 'name' => $data['name'],
-                'description' => $data['description'] ?? '',
-                'swatches' => $data['swatches'] ?? [],
+                'description' => $description,
+                'swatches' => $swatches,
             ];
         }
 
@@ -297,16 +368,15 @@ class AppSettingsService
      */
     public function themeVariables(?string $themeId = null): ?array
     {
-        $themeId ??= $this->theme();
-        $file = storage_path("themes/{$themeId}.json");
+        $data = $this->loadThemeData($themeId);
 
-        if (! file_exists($file)) {
+        if ($data === null || ! isset($data['variables']) || ! is_array($data['variables'])) {
             return null;
         }
 
-        $data = json_decode((string) file_get_contents($file), true);
+        $sanitized = $this->sanitizeCssVariables($data['variables']);
 
-        return $data['variables'] ?? null;
+        return $sanitized !== [] ? $sanitized : null;
     }
 
     /**
@@ -314,17 +384,27 @@ class AppSettingsService
      */
     public function themeFontLinks(?string $themeId = null): array
     {
-        $themeId ??= $this->theme();
-        $file = storage_path("themes/{$themeId}.json");
+        $data = $this->loadThemeData($themeId);
 
-        if (! file_exists($file)) {
+        if ($data === null || ! isset($data['fonts']) || ! is_array($data['fonts'])) {
             return [];
         }
 
-        $data = json_decode((string) file_get_contents($file), true);
-        $fonts = $data['fonts'] ?? [];
+        $validFonts = [];
 
-        if (empty($fonts)) {
+        foreach ($data['fonts'] as $font) {
+            if (! is_string($font)) {
+                continue;
+            }
+
+            $sanitized = $this->sanitizeCssFontFamily($font);
+
+            if ($sanitized !== null) {
+                $validFonts[] = $sanitized;
+            }
+        }
+
+        if ($validFonts === []) {
             return [];
         }
 
@@ -340,7 +420,7 @@ class AppSettingsService
         ];
 
         $links = [];
-        $fontString = implode(' ', $fonts);
+        $fontString = implode(' ', $validFonts);
 
         foreach ($fontMap as $fontName => $url) {
             if (str_contains($fontString, $fontName)) {
@@ -353,63 +433,215 @@ class AppSettingsService
 
     public function buildThemeCSS(?string $themeId = null): ?string
     {
-        $themeId ??= $this->theme();
-        $file = storage_path("themes/{$themeId}.json");
+        $data = $this->loadThemeData($themeId);
 
-        if (! file_exists($file)) {
+        if ($data === null) {
             return null;
         }
 
-        $data = json_decode((string) file_get_contents($file), true);
-        $variables = $data['variables'] ?? [];
-        $lightVariables = $data['light_variables'] ?? [];
-        $fonts = $data['fonts'] ?? [];
-        $radius = $data['radius'] ?? null;
+        $variables = isset($data['variables']) && is_array($data['variables'])
+            ? $this->sanitizeCssVariables($data['variables'])
+            : [];
+        $lightVariables = isset($data['light_variables']) && is_array($data['light_variables'])
+            ? $this->sanitizeCssVariables($data['light_variables'])
+            : [];
+        $fonts = isset($data['fonts']) && is_array($data['fonts'])
+            ? $data['fonts']
+            : [];
+        $radius = isset($data['radius']) && is_string($data['radius']) && $this->isValidCssLength($data['radius'])
+            ? trim($data['radius'])
+            : null;
 
-        if (empty($variables) && empty($fonts) && ! $radius) {
-            return null;
-        }
+        $parts = [];
 
-        $lines = [];
+        $darkLines = [];
 
         foreach ($variables as $key => $value) {
-            $lines[] = "--{$key}: {$value};";
+            $darkLines[] = "--{$key}: {$value};";
         }
 
-        if ($radius) {
-            $lines[] = '--radius: '.$radius.';';
+        if ($radius !== null) {
+            $darkLines[] = "--radius: {$radius};";
         }
 
-        $varBlock = implode(' ', $lines);
-        $css = '.dark { '.$varBlock.' }';
+        if ($darkLines !== []) {
+            $parts[] = '.dark { '.implode(' ', $darkLines).' }';
+        }
 
-        if (! empty($lightVariables)) {
+        if ($lightVariables !== []) {
             $lightLines = [];
 
             foreach ($lightVariables as $key => $value) {
                 $lightLines[] = "--{$key}: {$value};";
             }
 
-            if ($radius) {
-                $lightLines[] = '--radius: '.$radius.';';
+            if ($radius !== null) {
+                $lightLines[] = "--radius: {$radius};";
             }
 
-            $css .= ' :root { '.implode(' ', $lightLines).' }';
+            $parts[] = ':root { '.implode(' ', $lightLines).' }';
         }
 
-        if (! empty($fonts['sans'])) {
-            $css .= ' body, button, input, select, textarea { font-family: '.$fonts['sans'].'; }';
+        $sans = isset($fonts['sans']) && is_string($fonts['sans'])
+            ? $this->sanitizeCssFontFamily($fonts['sans'])
+            : null;
+
+        if ($sans !== null) {
+            $parts[] = "body, button, input, select, textarea { font-family: {$sans}; }";
         }
 
-        if (! empty($fonts['heading'])) {
-            $css .= ' h1,h2,h3,h4,h5,h6 { font-family: '.$fonts['heading'].'; }';
+        $heading = isset($fonts['heading']) && is_string($fonts['heading'])
+            ? $this->sanitizeCssFontFamily($fonts['heading'])
+            : null;
+
+        if ($heading !== null) {
+            $parts[] = "h1,h2,h3,h4,h5,h6 { font-family: {$heading}; }";
         }
 
-        if (! empty($fonts['mono'])) {
-            $css .= ' code,pre,kbd,.font-mono { font-family: '.$fonts['mono'].' !important; }';
+        $mono = isset($fonts['mono']) && is_string($fonts['mono'])
+            ? $this->sanitizeCssFontFamily($fonts['mono'])
+            : null;
+
+        if ($mono !== null) {
+            $parts[] = "code,pre,kbd,.font-mono { font-family: {$mono} !important; }";
         }
 
-        return $css;
+        if ($parts === []) {
+            return null;
+        }
+
+        return implode(' ', $parts);
+    }
+
+    protected function themesDirectory(): string
+    {
+        return $this->themesPath ?? storage_path('themes');
+    }
+
+    protected function resolveThemeFile(string $themeId): ?string
+    {
+        if (! $this->isValidThemeId($themeId)) {
+            return null;
+        }
+
+        $themesDir = realpath($this->themesDirectory());
+
+        if ($themesDir === false || ! is_dir($themesDir)) {
+            return null;
+        }
+
+        $resolved = realpath($themesDir.DIRECTORY_SEPARATOR.$themeId.'.json');
+        $prefix = rtrim($themesDir, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR;
+
+        if (
+            $resolved === false
+            || ! is_file($resolved)
+            || ! str_starts_with($resolved, $prefix)
+            || pathinfo($resolved, PATHINFO_FILENAME) !== $themeId
+        ) {
+            return null;
+        }
+
+        return $resolved;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    protected function loadThemeData(?string $themeId = null): ?array
+    {
+        $themeId ??= $this->theme();
+        $file = $this->resolveThemeFile($themeId);
+
+        if ($file === null) {
+            return null;
+        }
+
+        $contents = @file_get_contents($file);
+
+        if ($contents === false) {
+            return null;
+        }
+
+        $data = json_decode($contents, true);
+
+        return is_array($data) ? $data : null;
+    }
+
+    /**
+     * @param  array<mixed>  $variables
+     * @return array<string, string>
+     */
+    protected function sanitizeCssVariables(array $variables): array
+    {
+        $sanitized = [];
+
+        foreach ($variables as $key => $value) {
+            if (! is_string($key) || ! is_string($value)) {
+                continue;
+            }
+
+            $key = trim($key);
+            $value = trim($value);
+
+            if (preg_match('/\A[a-z0-9-]+\z/', $key) !== 1) {
+                continue;
+            }
+
+            if (! $this->isValidCssVariableValue($value)) {
+                continue;
+            }
+
+            $sanitized[$key] = $value;
+        }
+
+        return $sanitized;
+    }
+
+    protected function isValidCssVariableValue(string $value): bool
+    {
+        $value = trim($value);
+
+        if ($value === '' || strlen($value) > 128) {
+            return false;
+        }
+
+        if (preg_match('/\A#[0-9a-fA-F]{3,8}\z/', $value) === 1) {
+            return true;
+        }
+
+        if (preg_match('/\A(?:rgb|rgba|hsl|hsla|oklch|oklab|lab|lch)\( *[0-9.%deg, \/+-]+ *\)\z/i', $value) === 1) {
+            return true;
+        }
+
+        return preg_match('/\A(?:transparent|currentcolor|inherit|initial|unset|none|0|[0-9]+(?:\.[0-9]+)?(?:px|rem|em|%|vh|vw))\z/i', $value) === 1;
+    }
+
+    protected function isValidCssLength(string $value): bool
+    {
+        return preg_match('/\A(?:0|[0-9]+(?:\.[0-9]+)?(?:px|rem|em|%))\z/', trim($value)) === 1;
+    }
+
+    protected function sanitizeCssFontFamily(string $fontFamily): ?string
+    {
+        $tokens = explode(',', $fontFamily);
+        $valid = [];
+
+        foreach ($tokens as $token) {
+            $token = trim($token);
+
+            if ($token === '') {
+                return null;
+            }
+
+            if (preg_match("/\A'[A-Za-z0-9 _-]+'\z/", $token) === 1 || preg_match('/\A-?[A-Za-z][A-Za-z0-9-]*\z/', $token) === 1) {
+                $valid[] = $token;
+            } else {
+                return null;
+            }
+        }
+
+        return $valid !== [] ? implode(', ', $valid) : null;
     }
 
     protected function normalizeAnnouncementIcon(?string $icon): string

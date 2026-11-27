@@ -282,6 +282,7 @@ Wayfinder generates TypeScript functions for Laravel routes. Import from `@/acti
 The detailed project rules live in `.agents/rules/`. Read the relevant file before acting:
 
 - **Repo Boundaries** - [.agents/rules/repo-boundaries.md](.agents/rules/repo-boundaries.md) - Strict separation between `panel` and `skyportsh/installer`
+- **Theme & Path Security** - [.agents/rules/theme-and-path-security.md](.agents/rules/theme-and-path-security.md) - Strict allowlists, `realpath()` confinement, and CSS sanitization for file-backed themes
 
 ## Universal Rules
 
