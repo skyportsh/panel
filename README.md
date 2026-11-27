@@ -27,6 +27,48 @@ TODO
 
 TODO
 
+## Updating
+
+`scripts/skyport-panel.sh` updates a panel installed from Git. It needs `git`, `php`, `composer`
+and `bun`.
+
+From the panel directory, run it as the user who owns the panel files:
+
+```bash
+bash scripts/skyport-panel.sh update
+```
+
+If that user is not yours (for example `www-data`):
+
+```bash
+sudo -u www-data -H bash scripts/skyport-panel.sh update
+```
+
+To get a `skyport-panel` command available everywhere:
+
+```bash
+sudo bash scripts/skyport-panel.sh install-command
+```
+
+| Command | Effect |
+| --- | --- |
+| `skyport-panel update` | Back up, download, install dependencies, build, migrate and restart |
+| `skyport-panel backup` | Back up the database and the `.env` file |
+| `skyport-panel version` | Show the code version and `APP_VERSION` |
+
+Add `--yes` to accept the default answers.
+
+- The panel is in maintenance mode during the update.
+- The update stops if panel files were modified locally.
+- If it fails before the database migration, the previous version is restored. If it fails during
+  or after the migration, the panel stays in maintenance mode and the backup location is shown.
+- Backups are stored in `storage/app/private/update-backups` (SQLite, MySQL, MariaDB and
+  PostgreSQL). They contain secrets, and old ones are not deleted automatically.
+- Every node must run the `skyportd` version set in `APP_VERSION`. Update the nodes with
+  `sudo skyport update <version>`.
+
+This script is not meant for the Docker development setup.
+
 ## Contributing
 
 Contributions are welcome! Fork the repo and open a pull request.
