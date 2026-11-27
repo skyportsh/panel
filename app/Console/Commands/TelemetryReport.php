@@ -4,7 +4,6 @@ namespace App\Console\Commands;
 
 use App\Services\TelemetryService;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Log;
 
 class TelemetryReport extends Command
 {
@@ -17,6 +16,12 @@ class TelemetryReport extends Command
     {
         if (! $telemetry->isEnabled()) {
             $this->components->info('Telemetry is disabled — skipping.');
+
+            return self::SUCCESS;
+        }
+
+        if (! $telemetry->isConfigured()) {
+            $this->components->info('Telemetry endpoint is not configured — skipping.');
 
             return self::SUCCESS;
         }
@@ -47,10 +52,10 @@ class TelemetryReport extends Command
 
     private function reportHeartbeat(TelemetryService $telemetry): int
     {
-        $errors = $this->collectRecentErrors();
+        $errors = $this->collectRecentErrors($telemetry);
 
         if ($telemetry->reportHeartbeat($errors)) {
-            $this->components->info('Heartbeat reported with '.count($errors).' error type(s).');
+            $this->components->info('Heartbeat reported with '.min(count($errors), TelemetryService::MAX_ERRORS_PER_REPORT).' error type(s).');
 
             return self::SUCCESS;
         }
@@ -61,11 +66,11 @@ class TelemetryReport extends Command
     }
 
     /**
-     * Collect and aggregate recent errors from the log.
+     * Collect, sanitize, and aggregate recent errors from the log.
      *
      * @return list<array{type: string, message: string, count: int}>
      */
-    private function collectRecentErrors(): array
+    private function collectRecentErrors(TelemetryService $telemetry): array
     {
         $logPath = storage_path('logs/laravel.log');
 
@@ -80,6 +85,12 @@ class TelemetryReport extends Command
         }
 
         $fileSize = filesize($logPath);
+        if ($fileSize === false || $fileSize === 0) {
+            fclose($handle);
+
+            return [];
+        }
+
         $readSize = min($fileSize, 100 * 1024);
         fseek($handle, -$readSize, SEEK_END);
         $content = fread($handle, $readSize);
@@ -90,9 +101,8 @@ class TelemetryReport extends Command
         }
 
         // Extract error-level entries
-        $errors = [];
         preg_match_all(
-            '/\[\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}[^\]]*\]\s*\w+\.(ERROR|CRITICAL|EMERGENCY):\s*(.+?)(?=\n\[|\z)/s',
+            '/\[\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}[^\]]*\]\s*[\w.-]+\.(ERROR|CRITICAL|EMERGENCY):\s*(.+?)(?=\n\[|\z)/s',
             $content,
             $matches,
             PREG_SET_ORDER,
@@ -100,14 +110,20 @@ class TelemetryReport extends Command
 
         $grouped = [];
         foreach ($matches as $match) {
-            $type = $match[1];
-            // Take only the first line of the error message
-            $message = trim(explode("\n", $match[2])[0]);
+            $type = strtolower($match[1]);
+            // Take only the first line of the error message and sanitize before grouping
+            $rawMessage = trim(explode("\n", $match[2])[0]);
+            $message = $telemetry->sanitizeErrorMessage($rawMessage);
+
+            if ($message === '') {
+                continue;
+            }
+
             $key = $type.'|'.$message;
 
             if (! isset($grouped[$key])) {
                 $grouped[$key] = [
-                    'type' => strtolower($type),
+                    'type' => $type,
                     'message' => $message,
                     'count' => 0,
                 ];

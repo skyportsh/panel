@@ -177,10 +177,10 @@ class AppSettingsService
 
     public function telemetryEnabled(): bool
     {
-        // Environment variable takes precedence
-        $envValue = env('SKYPORT_TELEMETRY_ENABLED');
-        if ($envValue !== null) {
-            return filter_var($envValue, FILTER_VALIDATE_BOOLEAN);
+        // Environment/config override takes precedence
+        $configValue = config('telemetry.enabled');
+        if ($configValue !== null && $configValue !== '') {
+            return filter_var($configValue, FILTER_VALIDATE_BOOLEAN);
         }
 
         if (! Schema::hasTable('app_settings')) {
