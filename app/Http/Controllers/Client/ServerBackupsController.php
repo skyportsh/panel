@@ -122,32 +122,48 @@ class ServerBackupsController extends Controller
             return Redirect::back()->with('warning', 'Could not connect to the daemon.');
         }
 
-        $scheme = $server->node->use_ssl ? 'https' : 'http';
-        $url = sprintf(
-            '%s://%s:%d/api/daemon/servers/%d/backups/%s/download',
-            $scheme,
-            $server->node->fqdn,
-            $server->node->daemon_port,
-            $server->id,
-            $backup->uuid,
-        );
+        try {
+            $url = $server->node->daemonUrl(
+                sprintf(
+                    '/api/daemon/servers/%d/backups/%s/download',
+                    $server->id,
+                    rawurlencode($backup->uuid),
+                ),
+            );
+
+            $response = Http::timeout(300)
+                ->withoutRedirecting()
+                ->withToken($callbackToken)
+                ->withOptions(['stream' => true])
+                ->get($url);
+        } catch (Throwable) {
+            return Redirect::back()->with('warning', 'Could not connect to the daemon.');
+        }
+
+        if (! $response->successful()) {
+            $response->toPsrResponse()->getBody()->close();
+
+            return Redirect::back()->with('warning', 'Could not download the backup from the daemon.');
+        }
 
         return response()->streamDownload(
-            function () use ($url, $callbackToken) {
-                $response = Http::timeout(300)
-                    ->withToken($callbackToken)
-                    ->withOptions(['stream' => true])
-                    ->get($url);
-
+            function () use ($response): void {
                 $body = $response->toPsrResponse()->getBody();
 
-                while (! $body->eof()) {
-                    echo $body->read(8192);
-                    flush();
+                try {
+                    while (! $body->eof()) {
+                        echo $body->read(8192);
+                        flush();
+                    }
+                } finally {
+                    $body->close();
                 }
             },
             "{$backup->name}.tar.gz",
-            ['Content-Type' => 'application/gzip'],
+            [
+                'Content-Type' => 'application/gzip',
+                'X-Content-Type-Options' => 'nosniff',
+            ],
         );
     }
 
@@ -175,17 +191,13 @@ class ServerBackupsController extends Controller
             return;
         }
 
-        $scheme = $server->node->use_ssl ? 'https' : 'http';
-        $url = sprintf(
-            '%s://%s:%d/api/daemon/servers/%d/backups',
-            $scheme,
-            $server->node->fqdn,
-            $server->node->daemon_port,
-            $server->id,
-        );
-
         try {
+            $url = $server->node->daemonUrl(
+                sprintf('/api/daemon/servers/%d/backups', $server->id),
+            );
+
             Http::timeout(10)
+                ->withoutRedirecting()
                 ->acceptJson()
                 ->withToken($callbackToken)
                 ->post($url, [

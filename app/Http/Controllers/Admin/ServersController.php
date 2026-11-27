@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
+use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ServersController extends Controller
@@ -452,6 +453,7 @@ class ServersController extends Controller
             $payload['filename'],
             [
                 'Content-Type' => $payload['content_type'],
+                'X-Content-Type-Options' => 'nosniff',
             ],
         );
     }

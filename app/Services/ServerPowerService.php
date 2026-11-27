@@ -22,17 +22,13 @@ class ServerPowerService
             );
         }
 
-        $scheme = $server->node->use_ssl ? 'https' : 'http';
-        $url = sprintf(
-            '%s://%s:%d/api/daemon/servers/%d/power',
-            $scheme,
-            $server->node->fqdn,
-            $server->node->daemon_port,
-            $server->id,
+        $url = $server->node->daemonUrl(
+            sprintf('/api/daemon/servers/%d/power', $server->id),
         );
 
         try {
             $response = Http::timeout(10)
+                ->withoutRedirecting()
                 ->acceptJson()
                 ->withToken($callbackToken)
                 ->post($url, [

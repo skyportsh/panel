@@ -26,17 +26,13 @@ class ServerRemoteUpdateService
             return null;
         }
 
-        $scheme = $server->node->use_ssl ? 'https' : 'http';
-        $url = sprintf(
-            '%s://%s:%d/api/daemon/servers/%d/install-log',
-            $scheme,
-            $server->node->fqdn,
-            $server->node->daemon_port,
-            $server->id,
-        );
-
         try {
+            $url = $server->node->daemonUrl(
+                sprintf('/api/daemon/servers/%d/install-log', $server->id),
+            );
+
             $response = Http::timeout(10)
+                ->withoutRedirecting()
                 ->accept('text/plain')
                 ->withToken($callbackToken)
                 ->get($url, [
@@ -49,8 +45,7 @@ class ServerRemoteUpdateService
             }
 
             return [
-                'content_type' => (string) ($response->header('Content-Type') ?:
-                    'text/plain; charset=utf-8'),
+                'content_type' => 'text/plain; charset=utf-8',
                 'contents' => $response->body(),
                 'filename' => sprintf('server-%d-install.log', $server->id),
             ];
@@ -80,16 +75,11 @@ class ServerRemoteUpdateService
             return false;
         }
 
-        $scheme = $targetServer->node->use_ssl ? 'https' : 'http';
-        $url = sprintf(
-            '%s://%s:%d/api/daemon/servers/sync',
-            $scheme,
-            $targetServer->node->fqdn,
-            $targetServer->node->daemon_port,
-        );
-
         try {
+            $url = $targetServer->node->daemonUrl('/api/daemon/servers/sync');
+
             $response = Http::timeout(5)
+                ->withoutRedirecting()
                 ->acceptJson()
                 ->withToken($callbackToken)
                 ->post($url, [
@@ -117,17 +107,13 @@ class ServerRemoteUpdateService
             return false;
         }
 
-        $scheme = $server->node->use_ssl ? 'https' : 'http';
-        $url = sprintf(
-            '%s://%s:%d/api/daemon/servers/%d',
-            $scheme,
-            $server->node->fqdn,
-            $server->node->daemon_port,
-            $server->id,
-        );
-
         try {
+            $url = $server->node->daemonUrl(
+                sprintf('/api/daemon/servers/%d', $server->id),
+            );
+
             $response = Http::timeout(5)
+                ->withoutRedirecting()
                 ->acceptJson()
                 ->withToken($callbackToken)
                 ->send('DELETE', $url, [

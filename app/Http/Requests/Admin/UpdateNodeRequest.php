@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Admin;
 
+use App\Rules\ValidNodeFqdn;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -31,7 +32,8 @@ class UpdateNodeRequest extends FormRequest
             'fqdn' => [
                 'required',
                 'string',
-                'max:255',
+                'max:253',
+                new ValidNodeFqdn,
                 Rule::unique('nodes', 'fqdn')->ignore($nodeId),
             ],
             'daemon_port' => ['required', 'integer', 'between:1,65535'],

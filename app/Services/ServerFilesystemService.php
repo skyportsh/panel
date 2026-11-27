@@ -221,6 +221,7 @@ class ServerFilesystemService
 
         try {
             $response = Http::timeout(300)
+                ->withoutRedirecting()
                 ->connectTimeout(10)
                 ->withToken($callbackToken)
                 ->withBody(
@@ -240,6 +241,10 @@ class ServerFilesystemService
             throw new InvalidArgumentException($message, previous: $exception);
         }
 
+        if (! $response->successful()) {
+            throw new InvalidArgumentException('The file could not be uploaded to the server.');
+        }
+
         return $response->json() ?: ['message' => 'File uploaded successfully.', 'ok' => true];
     }
 
@@ -257,6 +262,7 @@ class ServerFilesystemService
         }
 
         return Http::timeout(60)
+            ->withoutRedirecting()
             ->connectTimeout(10)
             ->acceptJson()
             ->asJson()
@@ -295,20 +301,23 @@ class ServerFilesystemService
             );
         }
 
-        return $response->json();
+        if (! $response->successful()) {
+            throw new InvalidArgumentException('The daemon could not complete the filesystem request.');
+        }
+
+        $payload = $response->json();
+
+        if (! is_array($payload)) {
+            throw new InvalidArgumentException('The daemon returned an invalid filesystem response.');
+        }
+
+        return $payload;
     }
 
     protected function url(Server $server, string $path): string
     {
-        $scheme = $server->node->use_ssl ? 'https' : 'http';
-
-        return sprintf(
-            '%s://%s:%d/api/daemon/servers/%d%s',
-            $scheme,
-            $server->node->fqdn,
-            $server->node->daemon_port,
-            $server->id,
-            $path,
+        return $server->node->daemonUrl(
+            sprintf('/api/daemon/servers/%d%s', $server->id, $path),
         );
     }
 }

@@ -241,17 +241,13 @@ class ServerTransferService
             return;
         }
 
-        $scheme = $server->node->use_ssl ? 'https' : 'http';
-        $url = sprintf(
-            '%s://%s:%d/api/daemon/servers/%d/transfer',
-            $scheme,
-            $server->node->fqdn,
-            $server->node->daemon_port,
-            $server->id,
-        );
-
         try {
+            $url = $server->node->daemonUrl(
+                sprintf('/api/daemon/servers/%d/transfer', $server->id),
+            );
+
             Http::timeout(10)
+                ->withoutRedirecting()
                 ->withToken($callbackToken)
                 ->post($url, [
                     'action' => 'archive',
@@ -274,17 +270,13 @@ class ServerTransferService
             return;
         }
 
-        $scheme = $server->node->use_ssl ? 'https' : 'http';
-        $url = sprintf(
-            '%s://%s:%d/api/daemon/servers/%d/transfer',
-            $scheme,
-            $server->node->fqdn,
-            $server->node->daemon_port,
-            $server->id,
-        );
-
         try {
+            $url = $server->node->daemonUrl(
+                sprintf('/api/daemon/servers/%d/transfer', $server->id),
+            );
+
             Http::timeout(10)
+                ->withoutRedirecting()
                 ->withToken($callbackToken)
                 ->post($url, [
                     'action' => 'cancel',
@@ -312,16 +304,11 @@ class ServerTransferService
             return;
         }
 
-        $scheme = $server->node->use_ssl ? 'https' : 'http';
-        $url = sprintf(
-            '%s://%s:%d/api/daemon/servers/sync',
-            $scheme,
-            $server->node->fqdn,
-            $server->node->daemon_port,
-        );
-
         try {
+            $url = $server->node->daemonUrl('/api/daemon/servers/sync');
+
             Http::timeout(10)
+                ->withoutRedirecting()
                 ->withToken($callbackToken)
                 ->post($url, [
                     'panel_version' => config('app.version'),
@@ -345,17 +332,13 @@ class ServerTransferService
             return;
         }
 
-        $scheme = $sourceNode->use_ssl ? 'https' : 'http';
-        $url = sprintf(
-            '%s://%s:%d/api/daemon/servers/%d',
-            $scheme,
-            $sourceNode->fqdn,
-            $sourceNode->daemon_port,
-            $transfer->server_id,
-        );
-
         try {
+            $url = $sourceNode->daemonUrl(
+                sprintf('/api/daemon/servers/%d', $transfer->server_id),
+            );
+
             Http::timeout(10)
+                ->withoutRedirecting()
                 ->withToken($callbackToken)
                 ->send('DELETE', $url, [
                     'json' => [

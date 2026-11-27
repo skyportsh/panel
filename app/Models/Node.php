@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Rules\ValidNodeFqdn;
 use Database\Factories\NodeFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -9,6 +10,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use InvalidArgumentException;
 
 #[
     Fillable([
@@ -62,6 +64,51 @@ class Node extends Model
         }
 
         return $this->isOnline() ? 'online' : 'offline';
+    }
+
+    /**
+     * Build a validated daemon endpoint URL for this node.
+     *
+     * @throws InvalidArgumentException
+     */
+    public function daemonUrl(string $path, bool $websocket = false): string
+    {
+        if (! ValidNodeFqdn::isValid($this->fqdn)) {
+            throw new InvalidArgumentException('The node has an invalid FQDN.');
+        }
+
+        if ($this->daemon_port < 1 || $this->daemon_port > 65535) {
+            throw new InvalidArgumentException('The node has an invalid daemon port.');
+        }
+
+        if (
+            ! str_starts_with($path, '/')
+            || str_starts_with($path, '//')
+            || preg_match('/[\r\n\0]/', $path) === 1
+        ) {
+            throw new InvalidArgumentException('The daemon endpoint path is invalid.');
+        }
+
+        $scheme = $websocket
+            ? ($this->use_ssl ? 'wss' : 'ws')
+            : ($this->use_ssl ? 'https' : 'http');
+
+        $url = sprintf('%s://%s:%d%s', $scheme, $this->fqdn, $this->daemon_port, $path);
+        $parsed = parse_url($url);
+
+        if (
+            ! is_array($parsed)
+            || ($parsed['scheme'] ?? null) !== $scheme
+            || ($parsed['host'] ?? null) !== $this->fqdn
+            || ($parsed['port'] ?? null) !== $this->daemon_port
+            || isset($parsed['user'])
+            || isset($parsed['pass'])
+            || isset($parsed['fragment'])
+        ) {
+            throw new InvalidArgumentException('The constructed daemon URL failed validation.');
+        }
+
+        return $url;
     }
 
     protected function casts(): array

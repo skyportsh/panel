@@ -23,16 +23,11 @@ class NodeRemoteUpdateService
             return false;
         }
 
-        $scheme = $targetNode->use_ssl ? 'https' : 'http';
-        $url = sprintf(
-            '%s://%s:%d/api/daemon/configuration/sync',
-            $scheme,
-            $targetNode->fqdn,
-            $targetNode->daemon_port,
-        );
-
         try {
+            $url = $targetNode->daemonUrl('/api/daemon/configuration/sync');
+
             $response = Http::timeout(5)
+                ->withoutRedirecting()
                 ->acceptJson()
                 ->withToken($callbackToken)
                 ->post($url, [

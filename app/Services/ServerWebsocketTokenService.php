@@ -10,7 +10,7 @@ use JsonException;
 class ServerWebsocketTokenService
 {
     /**
-     * @param list<string> $permissions
+     * @param  list<string>  $permissions
      * @return array{expires_at: string, socket: string, token: string}
      */
     public function issue(Server $server, array $permissions = []): array
@@ -45,19 +45,19 @@ class ServerWebsocketTokenService
         }
 
         $signature = hash_hmac('sha256', $payloadHex, $callbackToken);
-        $scheme = $server->node->use_ssl ? 'wss' : 'ws';
-
-        return [
-            'expires_at' => $expiresAt->toIso8601String(),
-            'socket' => sprintf(
-                '%s://%s:%d/api/daemon/servers/%d/ws?uuid=%s&panel_version=%s',
-                $scheme,
-                $server->node->fqdn,
-                $server->node->daemon_port,
+        $socket = $server->node->daemonUrl(
+            sprintf(
+                '/api/daemon/servers/%d/ws?uuid=%s&panel_version=%s',
                 $server->id,
                 rawurlencode($daemonUuid),
                 rawurlencode((string) config('app.version')),
             ),
+            websocket: true,
+        );
+
+        return [
+            'expires_at' => $expiresAt->toIso8601String(),
+            'socket' => $socket,
             'token' => sprintf('%s.%s', $payloadHex, $signature),
         ];
     }
