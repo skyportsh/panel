@@ -7,6 +7,7 @@ use App\Models\Node;
 use App\Models\NodeCredential;
 use App\Models\Server;
 use App\Models\User;
+use App\Services\ServerConfigurationService;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -733,4 +734,108 @@ test('reconciliation migration resolves duplicate primary allocations determinis
     expect($serverA2->fresh()?->name)->toBe('Winner Updated');
     expect($serverA1->fresh()?->allocation_id)->toBe($freeAllocation->id);
     expect($freeAllocation->fresh()?->server_id)->toBe($serverA1->id);
+});
+
+function serverCargoPayload(array $dependencies, array $overrides = []): array
+{
+    $dependencies['cargo']->update([
+        'docker_images' => ['Java 21' => 'example/java:21', 'Java 17' => 'example/java:17'],
+        'variables' => [
+            [
+                'name' => 'Server Jar File',
+                'env_variable' => 'SERVER_JARFILE',
+                'default_value' => 'server.jar',
+                'rules' => 'required|regex:/^([\w._-]+)(\.jar|\.zip)$/',
+            ],
+            [
+                'name' => 'Minecraft Version',
+                'env_variable' => 'MINECRAFT_VERSION',
+                'default_value' => 'latest',
+                'rules' => 'nullable|string|max:32',
+            ],
+        ],
+    ]);
+
+    return [
+        'name' => 'Paper Survival',
+        'user_id' => $dependencies['user']->id,
+        'node_id' => $dependencies['node']->id,
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $dependencies['allocation']->id,
+        'memory_mib' => 2048,
+        'cpu_limit' => 100,
+        'disk_mib' => 10240,
+        ...$overrides,
+    ];
+}
+
+function onlineServerDependencies(): array
+{
+    $dependencies = serverDependencies();
+    $dependencies['node']->forceFill(['status' => 'online', 'last_seen_at' => now()])->save();
+
+    return $dependencies;
+}
+
+test('admin can choose the docker image and variables when creating a server', function () {
+    Http::fake();
+    $dependencies = onlineServerDependencies();
+    actingAs(User::factory()->create(['is_admin' => true]));
+
+    post('/admin/servers', serverCargoPayload($dependencies, [
+        'docker_image' => 'example/java:17',
+        'variables' => ['SERVER_JARFILE' => 'server.jar', 'MINECRAFT_VERSION' => '1.21.4', 'UNKNOWN' => 'x'],
+    ]))->assertSessionHasNoErrors();
+
+    $server = Server::query()->sole();
+
+    expect($server->docker_image)->toBe('example/java:17')
+        ->and($server->variables)->toBe(['MINECRAFT_VERSION' => '1.21.4']);
+
+    $variables = collect(app(ServerConfigurationService::class)->payload($server)['cargo']['variables'])
+        ->pluck('default_value', 'env_variable')
+        ->all();
+
+    expect($variables)->toBe(['SERVER_JARFILE' => 'server.jar', 'MINECRAFT_VERSION' => '1.21.4']);
+});
+
+test('server creation rejects invalid variables and foreign docker images', function () {
+    $dependencies = onlineServerDependencies();
+    actingAs(User::factory()->create(['is_admin' => true]));
+
+    post('/admin/servers', serverCargoPayload($dependencies, [
+        'docker_image' => 'example/other:1',
+        'variables' => ['SERVER_JARFILE' => 'not a jar'],
+    ]))->assertSessionHasErrors(['docker_image', 'variables.SERVER_JARFILE']);
+
+    expect(Server::query()->count())->toBe(0);
+});
+
+test('admin can change the variables of an existing server', function () {
+    Http::fake();
+    $dependencies = serverDependencies();
+    serverCargoPayload($dependencies);
+    $server = Server::factory()->create([
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $dependencies['allocation']->id,
+        'node_id' => $dependencies['node']->id,
+        'user_id' => $dependencies['user']->id,
+        'variables' => ['MINECRAFT_VERSION' => '1.20.1'],
+    ]);
+    actingAs(User::factory()->create(['is_admin' => true]));
+
+    patch("/admin/servers/{$server->id}/startup", [
+        'variables' => ['SERVER_JARFILE' => 'paper.jar'],
+    ])->assertSessionHasNoErrors();
+
+    expect($server->refresh()->variables)->toEqual([
+        'MINECRAFT_VERSION' => '1.20.1',
+        'SERVER_JARFILE' => 'paper.jar',
+    ]);
+
+    patch("/admin/servers/{$server->id}/startup", [
+        'variables' => ['MINECRAFT_VERSION' => ''],
+    ])->assertSessionHasNoErrors();
+
+    expect($server->refresh()->variables['MINECRAFT_VERSION'])->toBe('');
 });

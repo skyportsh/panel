@@ -3,6 +3,11 @@ import { Download, Ellipsis, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Column, PaginatedData } from "@/components/admin/data-table";
 import { ConfirmDeleteDialog, DataTable } from "@/components/admin/data-table";
+import {
+	type CargoVariable,
+	ServerVariableFields,
+	variableValues,
+} from "@/components/admin/server-variable-fields";
 import InputError from "@/components/input-error";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -66,6 +71,8 @@ type NodeOption = {
 type CargoOption = {
 	id: number;
 	name: string;
+	docker_images: Array<{ image: string; label: string }>;
+	variables: CargoVariable[];
 };
 
 type AllocationOption = {
@@ -96,6 +103,7 @@ type AdminServer = {
 	startup_command_override: string | null;
 	docker_image_override: string | null;
 	docker_image: string | null;
+	variables: Record<string, string>;
 	status: string;
 	last_error: string | null;
 	created_at: string;
@@ -103,7 +111,7 @@ type AdminServer = {
 	allocation: Omit<AllocationOption, "node_id" | "server_id"> | null;
 	user: UserOption;
 	node: NodeOption;
-	cargo: CargoOption;
+	cargo: Pick<CargoOption, "id" | "name">;
 };
 
 type Props = {
@@ -127,6 +135,18 @@ type ServerFormData = {
 	backup_limit: number;
 	allocation_limit: number | "";
 };
+
+type CreateServerFormData = ServerFormData & {
+	docker_image: string;
+	variables: Record<string, string>;
+};
+
+const automaticImage = "automatic";
+
+type ServerFieldSetter = (
+	key: keyof ServerFormData,
+	value: ServerFormData[keyof ServerFormData],
+) => void;
 
 const breadcrumbs: BreadcrumbItem[] = [
 	{ title: 'Admin', href: '/admin' },
@@ -432,7 +452,7 @@ function CreateServerModal({
 	cargo: CargoOption[];
 	onClose: () => void;
 }) {
-	const form = useForm<ServerFormData>({
+	const form = useForm<CreateServerFormData>({
 		name: "",
 		user_id: users[0]?.id ?? "",
 		node_id: nodes[0]?.id ?? "",
@@ -443,7 +463,10 @@ function CreateServerModal({
 		disk_mib: 10240,
 		backup_limit: 0,
 		allocation_limit: "",
+		docker_image: "",
+		variables: variableValues(cargo[0]?.variables ?? []),
 	});
+	const selectedCargo = cargo.find((item) => item.id === form.data.cargo_id);
 	const minimumMs = 500;
 	const submitStart = useRef(0);
 	const [submitting, setSubmitting] = useState(false);
@@ -474,7 +497,7 @@ function CreateServerModal({
 
 	return (
 		<Dialog open onOpenChange={(open) => !open && onClose()}>
-			<DialogContent className="sm:max-w-2xl">
+			<DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
 				<DialogHeader>
 					<DialogTitle>Create server</DialogTitle>
 				</DialogHeader>
@@ -482,12 +505,58 @@ function CreateServerModal({
 				<form onSubmit={submit} className="space-y-4">
 					<ServerFormFields
 						data={form.data}
-						setData={form.setData}
+						setData={(key, value) => {
+							(form.setData as ServerFieldSetter)(key, value);
+
+							if (key === "cargo_id") {
+								const next = cargo.find((item) => item.id === value);
+								form.setData("docker_image", "");
+								form.setData(
+									"variables",
+									variableValues(next?.variables ?? []),
+								);
+							}
+						}}
 						errors={form.errors}
 						users={users}
 						nodes={nodes}
 						allocations={allocations}
 						cargo={cargo}
+					/>
+
+					{selectedCargo && selectedCargo.docker_images.length > 0 ? (
+						<div className="grid gap-2">
+							<Label htmlFor="server-docker-image">Docker image</Label>
+							<Select
+								value={form.data.docker_image || automaticImage}
+								onValueChange={(value) =>
+									form.setData(
+										"docker_image",
+										value === automaticImage ? "" : value,
+									)
+								}
+							>
+								<SelectTrigger id="server-docker-image">
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value={automaticImage}>Automatic</SelectItem>
+									{selectedCargo.docker_images.map((option) => (
+										<SelectItem key={option.label} value={option.image}>
+											{option.label}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+							<InputError message={form.errors.docker_image} />
+						</div>
+					) : null}
+
+					<ServerVariableFields
+						variables={selectedCargo?.variables ?? []}
+						values={form.data.variables}
+						errors={form.errors}
+						onChange={(values) => form.setData("variables", values)}
 					/>
 
 					<div className="flex justify-end">
@@ -667,10 +736,17 @@ function TransferTab({
 	);
 }
 
-function StartupTab({ server }: { server: AdminServer }) {
+function StartupTab({
+	server,
+	variables,
+}: {
+	server: AdminServer;
+	variables: CargoVariable[];
+}) {
 	const startupForm = useForm({
 		startup_command_override: server.startup_command_override ?? "",
 		docker_image_override: server.docker_image_override ?? "",
+		variables: variableValues(variables, server.variables),
 	});
 	const minimumMs = 500;
 	const startupSubmitStart = useRef(0);
@@ -691,7 +767,7 @@ function StartupTab({ server }: { server: AdminServer }) {
 			},
 			onSuccess: () => {
 				startupForm.setDefaults();
-				toast.success("Startup overrides updated");
+				toast.success("Startup settings updated");
 			},
 			onError: (errors) => {
 				Object.values(errors).forEach((message) => {
@@ -754,6 +830,24 @@ function StartupTab({ server }: { server: AdminServer }) {
 				</div>
 			</div>
 
+			{variables.length > 0 ? (
+				<div className="space-y-4">
+					<div>
+						<h3 className="text-sm font-semibold text-foreground">Variables</h3>
+						<p className="mt-1 text-xs text-muted-foreground">
+							Changes apply on the next restart. Variables used by the install
+							script, such as a game version, also require a reinstall.
+						</p>
+					</div>
+					<ServerVariableFields
+						variables={variables}
+						values={startupForm.data.variables}
+						errors={startupForm.errors}
+						onChange={(values) => startupForm.setData("variables", values)}
+					/>
+				</div>
+			) : null}
+
 			<div className="flex items-center gap-4">
 				<Button
 					type="submit"
@@ -762,7 +856,7 @@ function StartupTab({ server }: { server: AdminServer }) {
 					}
 				>
 					{(savingStartup || startupForm.processing) && <Spinner />}
-					Save startup overrides
+					Save startup settings
 				</Button>
 			</div>
 		</form>
@@ -1024,7 +1118,15 @@ function ServerModal({
 						</div>
 					) : null}
 
-					{tab === "startup" ? <StartupTab server={server} /> : null}
+					{tab === "startup" ? (
+						<StartupTab
+							server={server}
+							variables={
+								cargo.find((item) => item.id === server.cargo.id)?.variables ??
+								[]
+							}
+						/>
+					) : null}
 
 					{tab === "transfer" ? (
 						<TransferTab

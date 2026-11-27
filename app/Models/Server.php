@@ -21,6 +21,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
         'docker_image',
         'startup_command_override',
         'docker_image_override',
+        'variables',
         'memory_mib',
         'cpu_limit',
         'disk_mib',
@@ -103,6 +104,7 @@ class Server extends Model
             'disk_mib' => 'integer',
             'backup_limit' => 'integer',
             'allocation_limit' => 'integer',
+            'variables' => 'array',
         ];
     }
 }

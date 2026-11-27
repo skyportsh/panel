@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Server;
+use App\Support\ServerVariables;
 use InvalidArgumentException;
 
 class ServerConfigurationService
@@ -84,7 +85,7 @@ class ServerConfigurationService
                 'slug' => $server->cargo->slug,
                 'source_type' => $server->cargo->source_type,
                 'startup_command' => $server->startup_command_override ?? $server->cargo->startup_command,
-                'variables' => $server->cargo->variables ?? [],
+                'variables' => ServerVariables::resolve($server->cargo, $server->variables),
             ],
             'created_at' => $server->created_at?->toIso8601String() ??
                 now()->toIso8601String(),

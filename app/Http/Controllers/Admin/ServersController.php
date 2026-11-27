@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreServerRequest;
 use App\Http\Requests\Admin\UpdateServerRequest;
+use App\Http\Requests\Admin\UpdateServerStartupRequest;
 use App\Models\Allocation;
 use App\Models\Cargo;
 use App\Models\Node;
@@ -13,6 +14,7 @@ use App\Models\User;
 use App\Services\ServerPowerService;
 use App\Services\ServerRemoteUpdateService;
 use App\Services\ServerTransferService;
+use App\Support\ServerVariables;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -66,13 +68,21 @@ class ServersController extends Controller
                 ->all(),
             'allocations' => $this->allocationOptions(),
             'cargo' => Cargo::query()
-                ->select('id', 'name')
+                ->select('id', 'name', 'docker_images', 'variables')
                 ->orderBy('name')
                 ->get()
                 ->map(
                     fn (Cargo $cargo): array => [
                         'id' => $cargo->id,
                         'name' => $cargo->name,
+                        'docker_images' => collect($cargo->docker_images ?? [])
+                            ->map(fn (string $image, string $label): array => [
+                                'image' => $image,
+                                'label' => $label,
+                            ])
+                            ->values()
+                            ->all(),
+                        'variables' => $cargo->variables ?? [],
                     ],
                 )
                 ->all(),
@@ -159,6 +169,7 @@ class ServersController extends Controller
                     'startup_command_override' => $server->startup_command_override,
                     'docker_image_override' => $server->docker_image_override,
                     'docker_image' => $server->docker_image,
+                    'variables' => (object) ($server->variables ?? []),
                     'status' => $server->status,
                     'transfer' => $server->activeTransfer ? [
                         'id' => $server->activeTransfer->id,
@@ -217,6 +228,10 @@ class ServersController extends Controller
     public function store(StoreServerRequest $request): RedirectResponse
     {
         $validated = $request->validated();
+        $validated['variables'] = ServerVariables::overrides(
+            Cargo::query()->find($validated['cargo_id']),
+            $validated['variables'] ?? [],
+        );
 
         $server = DB::transaction(function () use ($validated): Server {
             $allocation = $this->ensureAllocationIsAvailable(
@@ -304,32 +319,39 @@ class ServersController extends Controller
     }
 
     public function updateStartup(
-        Request $request,
+        UpdateServerStartupRequest $request,
         Server $server,
     ): RedirectResponse {
-        $validated = $request->validate([
-            'startup_command_override' => ['nullable', 'string', 'max:1000'],
-            'docker_image_override' => ['nullable', 'string', 'max:500'],
-        ]);
+        $validated = $request->validated();
 
         $server->loadMissing(['allocation', 'cargo', 'node.credential', 'user']);
         $targetServer = clone $server;
 
-        $server->update([
-            'startup_command_override' => $validated['startup_command_override'] ?: null,
-            'docker_image_override' => $validated['docker_image_override'] ?: null,
-        ]);
+        $attributes = [
+            'startup_command_override' => ($validated['startup_command_override'] ?? null) ?: null,
+            'docker_image_override' => ($validated['docker_image_override'] ?? null) ?: null,
+        ];
+
+        if ($request->has('variables')) {
+            $attributes['variables'] = [
+                ...($server->variables ?? []),
+                ...($validated['variables'] ?? []),
+            ];
+            $attributes['variables'] = ServerVariables::overrides($server->cargo, $attributes['variables']);
+        }
+
+        $server->update($attributes);
 
         $server->refresh()->loadMissing(['allocation', 'cargo', 'node.credential', 'user']);
 
         $synced = $this->serverRemoteUpdateService->push($targetServer, $server);
 
         if ($synced) {
-            return Redirect::back()->with('success', 'Startup overrides updated. skyportd saved the new server state.');
+            return Redirect::back()->with('success', 'Startup settings updated. skyportd saved the new server state.');
         }
 
         return Redirect::back()
-            ->with('success', 'Startup overrides updated.')
+            ->with('success', 'Startup settings updated.')
             ->with('warning', 'skyportd could not be updated automatically.');
     }
 

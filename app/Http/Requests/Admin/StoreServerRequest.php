@@ -2,8 +2,11 @@
 
 namespace App\Http\Requests\Admin;
 
+use App\Models\Cargo;
+use App\Support\ServerVariables;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StoreServerRequest extends FormRequest
 {
@@ -17,6 +20,8 @@ class StoreServerRequest extends FormRequest
      */
     public function rules(): array
     {
+        $cargo = $this->cargo();
+
         return [
             'name' => ['required', 'string', 'max:255'],
             'user_id' => ['required', 'integer', 'exists:users,id'],
@@ -26,7 +31,18 @@ class StoreServerRequest extends FormRequest
             'memory_mib' => ['required', 'integer', 'min:1'],
             'cpu_limit' => ['required', 'integer', 'min:0'],
             'disk_mib' => ['required', 'integer', 'min:1'],
+            'docker_image' => ['nullable', 'string', Rule::in(array_values($cargo?->docker_images ?? []))],
+            'variables' => ['sometimes', 'array'],
+            ...ServerVariables::rules($cargo),
         ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function attributes(): array
+    {
+        return ServerVariables::attributes($this->cargo());
     }
 
     /**
@@ -50,6 +66,12 @@ class StoreServerRequest extends FormRequest
             'cpu_limit.min' => 'The CPU limit must be 0 or greater.',
             'disk_mib.required' => 'Please enter a disk limit.',
             'disk_mib.min' => 'The disk limit must be at least 1 MiB.',
+            'docker_image.in' => 'Please choose a valid Docker image for this cargo.',
         ];
+    }
+
+    private function cargo(): ?Cargo
+    {
+        return Cargo::query()->find($this->integer('cargo_id'));
     }
 }
