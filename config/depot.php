@@ -24,7 +24,7 @@ return [
         [
             'key' => 'minecraft',
             'label' => 'Minecraft',
-            'description' => 'Vanilla and modded Java Minecraft servers.',
+            'description' => 'Vanilla, modded and proxy Java Minecraft servers.',
         ],
         [
             'key' => 'game',
@@ -263,6 +263,371 @@ BASH,
                     'user_viewable' => true,
                     'user_editable' => true,
                     'rules' => 'required|string|max:32',
+                    'field_type' => 'text',
+                ],
+            ],
+        ],
+
+        [
+            'key' => 'minecraft-fabric',
+            'category' => 'minecraft',
+            'icon' => 'puzzle',
+            'name' => 'Minecraft: Fabric',
+            'author' => 'skyport',
+            'description' => 'Lightweight Fabric mod-loader server. Drop mods into /mods after install.',
+            'startup' => 'java -Xms128M -Xmx{{SERVER_MEMORY}}M -Dterminal.jline=false -Dterminal.ansi=true -jar {{SERVER_JARFILE}} nogui',
+            'docker_images' => [
+                'Java 25' => 'ghcr.io/skyportsh/images:java_25',
+                'Java 21' => 'ghcr.io/skyportsh/images:java_21',
+                'Java 17' => 'ghcr.io/skyportsh/images:java_17',
+            ],
+            'features' => ['eula'],
+            'config_files' => '{"server.properties":{"parser":"properties","find":{"server-ip":"0.0.0.0","server-port":"{{server.build.default.port}}","query.port":"{{server.build.default.port}}"}}}',
+            'config_startup' => '{"done":")! For help, type"}',
+            'config_logs' => '{}',
+            'config_stop' => 'stop',
+            'install_container' => 'ghcr.io/skyportsh/installers:debian',
+            'install_entrypoint' => 'bash',
+            'install_script' => <<<'BASH'
+#!/bin/bash
+set -euo pipefail
+
+apt update
+apt install -y curl jq
+
+cd /mnt/server
+
+API="https://meta.fabricmc.net/v2/versions"
+MINECRAFT_VERSION="${MINECRAFT_VERSION:-latest}"
+LOADER_VERSION="${LOADER_VERSION:-latest}"
+
+# Newest stable entry of a Fabric meta listing.
+latest_stable() {
+    curl -fsSL "${API}/$1" | jq -r 'map(select(.stable))[0].version'
+}
+
+if [ "${MINECRAFT_VERSION}" == "latest" ]; then
+    MINECRAFT_VERSION=$(latest_stable game)
+fi
+
+if [ "${LOADER_VERSION}" == "latest" ]; then
+    LOADER_VERSION=$(latest_stable loader)
+fi
+
+INSTALLER_VERSION=$(latest_stable installer)
+
+echo "Installing Fabric ${LOADER_VERSION} for Minecraft ${MINECRAFT_VERSION}."
+curl -fsSL -o "${SERVER_JARFILE}" "${API}/loader/${MINECRAFT_VERSION}/${LOADER_VERSION}/${INSTALLER_VERSION}/server/jar"
+
+mkdir -p mods
+echo "eula=true" > eula.txt
+BASH,
+            'variables' => [
+                [
+                    'name' => 'Server Jar File',
+                    'description' => 'Filename the Fabric jar is saved to.',
+                    'env_variable' => 'SERVER_JARFILE',
+                    'default_value' => 'server.jar',
+                    'user_viewable' => true,
+                    'user_editable' => true,
+                    'rules' => 'required|regex:/^([\w\d._-]+)(\.jar)$/',
+                    'field_type' => 'text',
+                ],
+                [
+                    'name' => 'Minecraft Version',
+                    'description' => 'Minecraft version. Use "latest" for the newest release.',
+                    'env_variable' => 'MINECRAFT_VERSION',
+                    'default_value' => 'latest',
+                    'user_viewable' => true,
+                    'user_editable' => true,
+                    'rules' => 'required|regex:/^[\w.+-]+$/|max:32',
+                    'field_type' => 'text',
+                ],
+                [
+                    'name' => 'Loader Version',
+                    'description' => 'Fabric loader version, or "latest".',
+                    'env_variable' => 'LOADER_VERSION',
+                    'default_value' => 'latest',
+                    'user_viewable' => true,
+                    'user_editable' => true,
+                    'rules' => 'required|regex:/^[\w.+-]+$/|max:32',
+                    'field_type' => 'text',
+                ],
+            ],
+        ],
+
+        [
+            'key' => 'minecraft-neoforge',
+            'category' => 'minecraft',
+            'icon' => 'hammer',
+            'name' => 'Minecraft: NeoForge',
+            'author' => 'skyport',
+            'description' => 'NeoForge mod-loader server for Minecraft 1.20.2 and newer. Drop mods into /mods after install.',
+            'startup' => 'java -Xms128M -Xmx{{SERVER_MEMORY}}M -Dterminal.jline=false -Dterminal.ansi=true @user_jvm_args.txt @unix_args.txt nogui',
+            'docker_images' => [
+                'Java 25' => 'ghcr.io/skyportsh/images:java_25',
+                'Java 21' => 'ghcr.io/skyportsh/images:java_21',
+                'Java 17' => 'ghcr.io/skyportsh/images:java_17',
+            ],
+            'features' => ['eula'],
+            'config_files' => '{"server.properties":{"parser":"properties","find":{"server-ip":"0.0.0.0","server-port":"{{server.build.default.port}}","query.port":"{{server.build.default.port}}"}}}',
+            'config_startup' => '{"done":")! For help, type"}',
+            'config_logs' => '{}',
+            'config_stop' => 'stop',
+            'install_container' => 'ghcr.io/skyportsh/installers:debian',
+            'install_entrypoint' => 'bash',
+            'install_script' => <<<'BASH'
+#!/bin/bash
+set -euo pipefail
+
+apt update
+apt install -y curl jq tar
+
+cd /mnt/server
+
+MAVEN="https://maven.neoforged.net"
+MINECRAFT_VERSION="${MINECRAFT_VERSION:-latest}"
+NEOFORGE_VERSION="${NEOFORGE_VERSION:-latest}"
+
+if [ "${NEOFORGE_VERSION}" == "latest" ]; then
+    # NeoForge versions start with the Minecraft version they target:
+    # 1.21.1 -> 21.1.x, 1.21 -> 21.0.x, 26.3 -> 26.3.0.x, 26.1.2 -> 26.1.2.x.
+    PREFIX=""
+
+    if [ "${MINECRAFT_VERSION}" != "latest" ]; then
+        IFS=. read -r MAJOR MINOR PATCH <<< "${MINECRAFT_VERSION}"
+
+        if [ "${MAJOR}" == "1" ]; then
+            PREFIX="${MINOR}.${PATCH:-0}."
+        else
+            PREFIX="${MAJOR}.${MINOR}.${PATCH:-0}."
+        fi
+    fi
+
+    VERSIONS=$(curl -fsSL "${MAVEN}/api/maven/versions/releases/net/neoforged/neoforge" \
+        | jq -r --arg prefix "${PREFIX}" '.versions[] | select(startswith($prefix) and (startswith("0.") | not))')
+
+    # Newest release, or the newest beta when that version has no release yet.
+    NEOFORGE_VERSION=$(echo "${VERSIONS}" | grep -E '^[0-9.]+$' | sort -V | tail -n 1 || true)
+
+    if [ -z "${NEOFORGE_VERSION}" ]; then
+        NEOFORGE_VERSION=$(echo "${VERSIONS}" | grep -E '^[0-9.]+-beta$' | sort -V | tail -n 1 || true)
+    fi
+fi
+
+if [ -z "${NEOFORGE_VERSION}" ]; then
+    echo "No NeoForge release found for Minecraft ${MINECRAFT_VERSION}."
+    exit 1
+fi
+
+# The installer runs on a temporary JRE matching the newest Minecraft requirement.
+case "$(uname -m)" in
+    x86_64) JAVA_ARCH="x64" ;;
+    aarch64 | arm64) JAVA_ARCH="aarch64" ;;
+    *) echo "Unsupported architecture: $(uname -m)"; exit 1 ;;
+esac
+
+mkdir -p /tmp/jre
+curl -fsSL "https://api.adoptium.net/v3/binary/latest/25/ga/linux/${JAVA_ARCH}/jre/hotspot/normal/eclipse" \
+    | tar -xz -C /tmp/jre --strip-components=1
+
+echo "Installing NeoForge ${NEOFORGE_VERSION}."
+INSTALLER_URL="${MAVEN}/releases/net/neoforged/neoforge/${NEOFORGE_VERSION}/neoforge-${NEOFORGE_VERSION}-installer.jar"
+curl -fsSL -o neoforge-installer.jar "${INSTALLER_URL}"
+echo "$(curl -fsSL "${INSTALLER_URL}.sha256")  neoforge-installer.jar" | sha256sum -c -
+
+/tmp/jre/bin/java -jar neoforge-installer.jar --install-server .
+
+# A fixed path keeps the startup command independent from the installed version.
+cp "libraries/net/neoforged/neoforge/${NEOFORGE_VERSION}/unix_args.txt" unix_args.txt
+rm -f neoforge-installer.jar neoforge-installer.jar.log run.sh run.bat
+
+touch user_jvm_args.txt
+mkdir -p mods
+echo "eula=true" > eula.txt
+BASH,
+            'variables' => [
+                [
+                    'name' => 'Minecraft Version',
+                    'description' => 'Minecraft version (e.g. 1.21.1 or 26.3). Ignored when a NeoForge version is set.',
+                    'env_variable' => 'MINECRAFT_VERSION',
+                    'default_value' => 'latest',
+                    'user_viewable' => true,
+                    'user_editable' => true,
+                    'rules' => 'required|regex:/^[\w.+-]+$/|max:32',
+                    'field_type' => 'text',
+                ],
+                [
+                    'name' => 'NeoForge Version',
+                    'description' => 'Exact NeoForge version (e.g. 21.1.200), or "latest".',
+                    'env_variable' => 'NEOFORGE_VERSION',
+                    'default_value' => 'latest',
+                    'user_viewable' => true,
+                    'user_editable' => true,
+                    'rules' => 'required|regex:/^[\w.+-]+$/|max:32',
+                    'field_type' => 'text',
+                ],
+            ],
+        ],
+
+        [
+            'key' => 'minecraft-velocity',
+            'category' => 'minecraft',
+            'icon' => 'network',
+            'name' => 'Minecraft: Velocity',
+            'author' => 'skyport',
+            'description' => 'Modern, high-performance Minecraft proxy from PaperMC. Configure backends in velocity.toml.',
+            'startup' => 'java -Xms128M -Xmx{{SERVER_MEMORY}}M -XX:+UseG1GC -XX:G1HeapRegionSize=4M -XX:+UnlockExperimentalVMOptions -XX:+ParallelRefProcEnabled -XX:MaxInlineLevel=15 -Dterminal.jline=false -Dterminal.ansi=true -jar {{SERVER_JARFILE}} --port {{SERVER_PORT}}',
+            'docker_images' => [
+                'Java 25' => 'ghcr.io/skyportsh/images:java_25',
+                'Java 21' => 'ghcr.io/skyportsh/images:java_21',
+                'Java 17' => 'ghcr.io/skyportsh/images:java_17',
+            ],
+            'features' => [],
+            'config_files' => '{}',
+            'config_startup' => '{"done":"Done ("}',
+            'config_logs' => '{}',
+            'config_stop' => 'shutdown',
+            'install_container' => 'ghcr.io/skyportsh/installers:debian',
+            'install_entrypoint' => 'bash',
+            'install_script' => <<<'BASH'
+#!/bin/bash
+set -euo pipefail
+
+apt update
+apt install -y curl jq
+
+cd /mnt/server
+
+API="https://fill.papermc.io/v3/projects/velocity"
+VELOCITY_VERSION="${VELOCITY_VERSION:-latest}"
+BUILD_NUMBER="${BUILD_NUMBER:-latest}"
+
+if [ "${VELOCITY_VERSION}" == "latest" ]; then
+    # Newest version that is not a snapshot.
+    VELOCITY_VERSION=$(curl -fsSL "${API}" | jq -r '[.versions[][] | select(test("SNAPSHOT") | not)] | .[0]')
+fi
+
+if [ "${BUILD_NUMBER}" == "latest" ]; then
+    # Newest stable build, or the newest build for versions without one.
+    BUILD_JSON=$(curl -fsSL "${API}/versions/${VELOCITY_VERSION}/builds" | jq -c 'map(select(.channel == "STABLE"))[0] // .[0]')
+else
+    BUILD_JSON=$(curl -fsSL "${API}/versions/${VELOCITY_VERSION}/builds/${BUILD_NUMBER}")
+fi
+
+DOWNLOAD_URL=$(echo "${BUILD_JSON}" | jq -r '.downloads["server:default"].url // empty')
+EXPECTED_SHA256=$(echo "${BUILD_JSON}" | jq -r '.downloads["server:default"].checksums.sha256 // empty')
+
+if [ -z "${DOWNLOAD_URL}" ]; then
+    echo "Could not resolve a Velocity download for version ${VELOCITY_VERSION} (build ${BUILD_NUMBER})."
+    exit 1
+fi
+
+echo "Installing Velocity ${VELOCITY_VERSION}."
+curl -fsSL -o "${SERVER_JARFILE}" "${DOWNLOAD_URL}"
+echo "${EXPECTED_SHA256}  ${SERVER_JARFILE}" | sha256sum -c -
+BASH,
+            'variables' => [
+                [
+                    'name' => 'Server Jar File',
+                    'description' => 'Filename the Velocity jar is saved to.',
+                    'env_variable' => 'SERVER_JARFILE',
+                    'default_value' => 'velocity.jar',
+                    'user_viewable' => true,
+                    'user_editable' => true,
+                    'rules' => 'required|regex:/^([\w\d._-]+)(\.jar)$/',
+                    'field_type' => 'text',
+                ],
+                [
+                    'name' => 'Velocity Version',
+                    'description' => 'Velocity version, or "latest". Velocity 4 requires Java 25.',
+                    'env_variable' => 'VELOCITY_VERSION',
+                    'default_value' => 'latest',
+                    'user_viewable' => true,
+                    'user_editable' => true,
+                    'rules' => 'required|regex:/^[\w.+-]+$/|max:32',
+                    'field_type' => 'text',
+                ],
+                [
+                    'name' => 'Build Number',
+                    'description' => 'Specific Velocity build number, or "latest".',
+                    'env_variable' => 'BUILD_NUMBER',
+                    'default_value' => 'latest',
+                    'user_viewable' => true,
+                    'user_editable' => true,
+                    'rules' => 'required|regex:/^[\w.+-]+$/|max:32',
+                    'field_type' => 'text',
+                ],
+            ],
+        ],
+
+        [
+            'key' => 'minecraft-bungeecord',
+            'category' => 'minecraft',
+            'icon' => 'network',
+            'name' => 'Minecraft: BungeeCord',
+            'author' => 'skyport',
+            'description' => 'Classic SpigotMC proxy linking several Minecraft servers. Configure backends in config.yml.',
+            'startup' => 'java -Xms128M -Xmx{{SERVER_MEMORY}}M -Dterminal.jline=false -Dterminal.ansi=true -jar {{SERVER_JARFILE}}',
+            'docker_images' => [
+                'Java 25' => 'ghcr.io/skyportsh/images:java_25',
+                'Java 21' => 'ghcr.io/skyportsh/images:java_21',
+                'Java 17' => 'ghcr.io/skyportsh/images:java_17',
+            ],
+            'features' => [],
+            'config_files' => '{"config.yml":{"parser":"file","find":{"host:":"host: 0.0.0.0:{{server.build.default.port}}","query_port:":"query_port: {{server.build.default.port}}"}}}',
+            'config_startup' => '{"done":"Listening on "}',
+            'config_logs' => '{}',
+            'config_stop' => 'end',
+            'install_container' => 'ghcr.io/skyportsh/installers:debian',
+            'install_entrypoint' => 'bash',
+            'install_script' => <<<'BASH'
+#!/bin/bash
+set -euo pipefail
+
+apt update
+apt install -y curl
+
+cd /mnt/server
+
+BUNGEE_BUILD="${BUNGEE_BUILD:-latest}"
+
+if [ "${BUNGEE_BUILD}" == "latest" ]; then
+    BUNGEE_BUILD="lastStableBuild"
+fi
+
+echo "Installing BungeeCord (${BUNGEE_BUILD})."
+curl -fsSL -o "${SERVER_JARFILE}" "https://ci.md-5.net/job/BungeeCord/${BUNGEE_BUILD}/artifact/bootstrap/target/BungeeCord.jar"
+
+# Seed the listener so the panel can bind it to the allocated port on boot.
+# BungeeCord fills in every other setting on its first start.
+if [ ! -f config.yml ]; then
+    cat > config.yml <<'YAML'
+listeners:
+- host: 0.0.0.0:25577
+  query_port: 25577
+YAML
+fi
+BASH,
+            'variables' => [
+                [
+                    'name' => 'Server Jar File',
+                    'description' => 'Filename the BungeeCord jar is saved to.',
+                    'env_variable' => 'SERVER_JARFILE',
+                    'default_value' => 'bungeecord.jar',
+                    'user_viewable' => true,
+                    'user_editable' => true,
+                    'rules' => 'required|regex:/^([\w\d._-]+)(\.jar)$/',
+                    'field_type' => 'text',
+                ],
+                [
+                    'name' => 'BungeeCord Build',
+                    'description' => 'Jenkins build number, or "latest" for the last stable build.',
+                    'env_variable' => 'BUNGEE_BUILD',
+                    'default_value' => 'latest',
+                    'user_viewable' => true,
+                    'user_editable' => true,
+                    'rules' => 'required|regex:/^(latest|\d+)$/',
                     'field_type' => 'text',
                 ],
             ],

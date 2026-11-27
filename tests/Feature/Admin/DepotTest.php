@@ -128,3 +128,24 @@ test('depot installed map reflects already installed entries', function () {
             ),
         );
 });
+
+test('admin can install the proxy and mod loader depot entries', function (string $key, string $slug, string $stop, bool $needsEula) {
+    $admin = User::factory()->create(['is_admin' => true]);
+
+    actingAs($admin);
+
+    post("/admin/depot/{$key}/install")->assertRedirect();
+
+    $cargo = Cargo::query()->where('slug', $slug)->firstOrFail();
+
+    expect($cargo->config_stop)->toBe($stop);
+    expect(in_array('eula', $cargo->features, true))->toBe($needsEula);
+    expect($cargo->install_script)->toStartWith('#!/bin/bash');
+    expect(json_decode($cargo->config_files, true))->toBeArray();
+    expect(json_decode($cargo->config_startup, true))->toHaveKey('done');
+})->with([
+    'velocity' => ['minecraft-velocity', 'minecraft-velocity', 'shutdown', false],
+    'bungeecord' => ['minecraft-bungeecord', 'minecraft-bungeecord', 'end', false],
+    'fabric' => ['minecraft-fabric', 'minecraft-fabric', 'stop', true],
+    'neoforge' => ['minecraft-neoforge', 'minecraft-neoforge', 'stop', true],
+]);
