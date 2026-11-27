@@ -276,3 +276,13 @@ Wayfinder generates TypeScript functions for Laravel routes. Import from `@/acti
 - IMPORTANT: Activate `inertia-react-development` when working with Inertia React client-side patterns.
 
 </laravel-boost-guidelines>
+
+## Rules
+
+The detailed project rules live in `.agents/rules/`. Read the relevant file before acting:
+
+- **Repo Boundaries** - [.agents/rules/repo-boundaries.md](.agents/rules/repo-boundaries.md) - Strict separation between `panel` and `skyportsh/installer`
+
+## Universal Rules
+
+- **CRITICAL**: NEVER add installation, update, backup, migration, or server management shell scripts to this repository. All install/update/migration scripts belong exclusively in `skyportsh/installer` (`install-panel.sh`, `update-panel.sh`, `migrate-panel.sh`).
