@@ -38,6 +38,7 @@ import type { Tab } from "@/components/ui/sliding-tabs";
 import { SlidingTabs } from "@/components/ui/sliding-tabs";
 import { toast } from "@/components/ui/sonner";
 import { Spinner } from "@/components/ui/spinner";
+import { useFlashWarning } from "@/hooks/use-flash-warning";
 import AdminLayout from "@/layouts/admin/layout";
 import AppLayout from "@/layouts/app-layout";
 import { formatDate } from "@/lib/format";
@@ -571,14 +572,31 @@ function CreateServerModal({
 	);
 }
 
+function hasFailureWarning(props: {
+	flash?: { success?: string | null; warning?: string | null };
+}): boolean {
+	return Boolean(props.flash?.warning && !props.flash?.success);
+}
+
+function isServerMissing(
+	props: { servers?: PaginatedData<AdminServer> },
+	serverId: number,
+): boolean {
+	const list = props.servers?.data;
+
+	return !list || !list.some((item) => item.id === serverId);
+}
+
 function TransferTab({
 	server,
 	nodes,
 	allocations,
+	onClose,
 }: {
 	server: AdminServer;
 	nodes: NodeOption[];
 	allocations: AllocationOption[];
+	onClose: () => void;
 }) {
 	const [targetNodeId, setTargetNodeId] = useState<string>("");
 	const [targetAllocationId, setTargetAllocationId] = useState<string>("");
@@ -601,7 +619,13 @@ function TransferTab({
 			},
 			{
 				preserveScroll: true,
-				onSuccess: () => toast.success("Transfer initiated."),
+				onSuccess: (page) => {
+					if (hasFailureWarning(page.props)) {
+						onClose();
+						return;
+					}
+					toast.success("Transfer initiated.");
+				},
 				onError: (errors) =>
 					Object.values(errors).forEach((m) => {
 						toast.error(m);
@@ -618,7 +642,20 @@ function TransferTab({
 			{},
 			{
 				preserveScroll: true,
-				onSuccess: () => toast.success("Transfer cancelled."),
+				onSuccess: (page) => {
+					if (hasFailureWarning(page.props)) {
+						if (
+							isServerMissing(
+								page.props as { servers?: PaginatedData<AdminServer> },
+								server.id,
+							)
+						) {
+							onClose();
+						}
+						return;
+					}
+					toast.success("Transfer cancelled.");
+				},
 				onError: (errors) =>
 					Object.values(errors).forEach((m) => {
 						toast.error(m);
@@ -739,9 +776,11 @@ function TransferTab({
 function StartupTab({
 	server,
 	variables,
+	onClose,
 }: {
 	server: AdminServer;
 	variables: CargoVariable[];
+	onClose: () => void;
 }) {
 	const startupForm = useForm({
 		startup_command_override: server.startup_command_override ?? "",
@@ -765,7 +804,11 @@ function StartupTab({
 				const remaining = minimumMs - (Date.now() - startupSubmitStart.current);
 				setTimeout(() => setSavingStartup(false), Math.max(0, remaining));
 			},
-			onSuccess: () => {
+			onSuccess: (page) => {
+				if (hasFailureWarning(page.props)) {
+					onClose();
+					return;
+				}
 				startupForm.setDefaults();
 				toast.success("Startup settings updated");
 			},
@@ -911,7 +954,11 @@ function ServerModal({
 				const remaining = minimumMs - (Date.now() - submitStart.current);
 				setTimeout(() => setSubmitting(false), Math.max(0, remaining));
 			},
-			onSuccess: () => {
+			onSuccess: (page) => {
+				if (hasFailureWarning(page.props)) {
+					onClose();
+					return;
+				}
 				toast.success("Server updated");
 			},
 			onError: (errors) => {
@@ -1125,6 +1172,7 @@ function ServerModal({
 								cargo.find((item) => item.id === server.cargo.id)?.variables ??
 								[]
 							}
+							onClose={onClose}
 						/>
 					) : null}
 
@@ -1133,6 +1181,7 @@ function ServerModal({
 							server={server}
 							nodes={nodes}
 							allocations={allocations}
+							onClose={onClose}
 						/>
 					) : null}
 
@@ -1208,9 +1257,20 @@ function ServerModal({
 						{},
 						{
 							preserveScroll: true,
-							onSuccess: () => {
-								toast.success(`${server.name} reinstall requested`);
+							onSuccess: (page) => {
 								setConfirmingReinstall(false);
+								if (hasFailureWarning(page.props)) {
+									if (
+										isServerMissing(
+											page.props as { servers?: PaginatedData<AdminServer> },
+											server.id,
+										)
+									) {
+										onClose();
+									}
+									return;
+								}
+								toast.success(`${server.name} reinstall requested`);
 							},
 							onFinish: () => setReinstalling(false),
 						},
@@ -1229,6 +1289,8 @@ export default function Servers({
 	cargo,
 	filters,
 }: Props) {
+	useFlashWarning();
+
 	const [search, setSearch] = useState(filters.search);
 	const [creatingServer, setCreatingServer] = useState(false);
 	const [viewingServer, setViewingServer] = useState<AdminServer | null>(null);
@@ -1385,10 +1447,13 @@ export default function Servers({
 
 					setSingleDeleting(true);
 					router.delete(destroy.url(deletingServer.id), {
-						onSuccess: () => {
-							toast.success(`${deletingServer.name} deleted`);
+						onSuccess: (page) => {
 							setViewingServer(null);
 							setDeletingServer(null);
+							if (hasFailureWarning(page.props)) {
+								return;
+							}
+							toast.success(`${deletingServer.name} deleted`);
 						},
 						onFinish: () => setSingleDeleting(false),
 					});

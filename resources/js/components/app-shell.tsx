@@ -39,8 +39,8 @@ export function AppShell({ children, variant = 'sidebar' }: Props) {
         return (
             <div className="flex min-h-screen w-full flex-col">
                 <ThemeInjector />
-                {children}
                 <Toaster />
+                {children}
             </div>
         );
     }
@@ -48,8 +48,8 @@ export function AppShell({ children, variant = 'sidebar' }: Props) {
     return (
         <SidebarProvider open={isOpen} onOpenChange={setIsOpen}>
             <ThemeInjector />
-            {children}
             <Toaster />
+            {children}
         </SidebarProvider>
     );
 }

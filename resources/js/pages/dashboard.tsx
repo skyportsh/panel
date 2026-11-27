@@ -5,6 +5,7 @@ import type { Column, PaginatedData } from "@/components/admin/data-table";
 import { DataTable } from "@/components/admin/data-table";
 import ServerStatusIndicator from "@/components/server-status-indicator";
 import { Switch } from "@/components/ui/switch";
+import { useFlashWarning } from "@/hooks/use-flash-warning";
 import AppLayout from "@/layouts/app-layout";
 import { formatServerAddress } from "@/lib/server-runtime";
 import { home } from "@/routes";
@@ -125,6 +126,8 @@ async function fetchWebsocketCredentials(
 }
 
 export default function Home({ auth, filters, servers }: Props) {
+	useFlashWarning();
+
 	const [search, setSearch] = useState(filters.search);
 	const [stats, setStats] = useState<Record<number, ServerStats>>({});
 	const sockets = useRef<Map<number, WebSocket>>(new Map());

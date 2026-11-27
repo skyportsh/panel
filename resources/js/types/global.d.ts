@@ -5,6 +5,11 @@ declare module '@inertiajs/core' {
         sharedPageProps: {
             name: string;
             auth: Auth;
+            flash?: {
+                info?: string | null;
+                success?: string | null;
+                warning?: string | null;
+            };
             sidebarOpen: boolean;
             impersonating: boolean;
             [key: string]: unknown;
