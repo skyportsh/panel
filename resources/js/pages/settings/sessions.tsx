@@ -1,7 +1,11 @@
 import { Head, router } from '@inertiajs/react';
 import { Monitor, Smartphone, Tablet } from 'lucide-react';
 import { useState } from 'react';
-import { destroy, edit as editSessions } from '@/routes/sessions';
+import {
+    destroy,
+    destroyOthers,
+    edit as editSessions,
+} from '@/routes/sessions';
 import Heading from '@/components/heading';
 import {
     AlertDialog,
@@ -84,6 +88,14 @@ function browserName(userAgent: string | null): string {
 function osName(userAgent: string | null): string {
     const agent = userAgent?.toLowerCase() ?? '';
 
+    if (agent.includes('iphone') || agent.includes('ipad')) {
+        return 'iOS';
+    }
+
+    if (agent.includes('android')) {
+        return 'Android';
+    }
+
     if (agent.includes('windows')) {
         return 'Windows';
     }
@@ -96,14 +108,6 @@ function osName(userAgent: string | null): string {
         return 'Linux';
     }
 
-    if (agent.includes('android')) {
-        return 'Android';
-    }
-
-    if (agent.includes('iphone') || agent.includes('ipad')) {
-        return 'iOS';
-    }
-
     return 'Unknown OS';
 }
 
@@ -114,6 +118,8 @@ export default function Sessions({
 }: Props) {
     const [revoking, setRevoking] = useState<string | null>(null);
     const [confirmRevoke, setConfirmRevoke] = useState<string | null>(null);
+    const [revokingOthers, setRevokingOthers] = useState(false);
+    const [confirmRevokeOthers, setConfirmRevokeOthers] = useState(false);
 
     const handleRevoke = (sessionId: string) => {
         setRevoking(sessionId);
@@ -124,11 +130,30 @@ export default function Sessions({
                 setConfirmRevoke(null);
             },
             onError: (errors) => {
+                setConfirmRevoke(null);
                 Object.values(errors).forEach((message) => {
                     toast.error(message);
                 });
             },
             onFinish: () => setRevoking(null),
+        });
+    };
+
+    const handleRevokeOthers = () => {
+        setRevokingOthers(true);
+        router.delete(destroyOthers.url(), {
+            preserveScroll: true,
+            onSuccess: () => {
+                toast.success('All other sessions revoked');
+                setConfirmRevokeOthers(false);
+            },
+            onError: (errors) => {
+                setConfirmRevokeOthers(false);
+                Object.values(errors).forEach((message) => {
+                    toast.error(message);
+                });
+            },
+            onFinish: () => setRevokingOthers(false),
         });
     };
 
@@ -140,11 +165,25 @@ export default function Sessions({
 
             <SettingsLayout>
                 <div className="space-y-6">
-                    <Heading
-                        variant="small"
-                        title="Active sessions"
-                        description="Manage your active sessions across devices. Revoke any session you don't recognize."
-                    />
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                        <Heading
+                            variant="small"
+                            title="Active sessions"
+                            description="Manage your active sessions across devices. Revoke any session you don't recognize."
+                        />
+
+                        {canManageSessions && (
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                className="text-destructive hover:text-destructive"
+                                onClick={() => setConfirmRevokeOthers(true)}
+                                data-test="revoke-other-sessions-button"
+                            >
+                                Revoke other sessions
+                            </Button>
+                        )}
+                    </div>
 
                     {sessionManagementNotice ? (
                         <p className="rounded-lg border border-border/70 bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
@@ -200,7 +239,7 @@ export default function Sessions({
                 <AlertDialog
                     open={confirmRevoke !== null}
                     onOpenChange={(open) => {
-                        if (!open) {
+                        if (!open && revoking === null) {
                             setConfirmRevoke(null);
                         }
                     }}
@@ -212,7 +251,8 @@ export default function Sessions({
                             </AlertDialogTitle>
                             <AlertDialogDescription>
                                 This will log out the device associated with
-                                this session. They will need to sign in again.
+                                this session and invalidate remembered sign-in
+                                tokens. They will need to sign in again.
                             </AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter>
@@ -231,6 +271,44 @@ export default function Sessions({
                             >
                                 {revoking !== null && <Spinner />}
                                 Revoke session
+                            </AlertDialogAction>
+                        </AlertDialogFooter>
+                    </AlertDialogContent>
+                </AlertDialog>
+
+                <AlertDialog
+                    open={confirmRevokeOthers}
+                    onOpenChange={(open) => {
+                        if (!open && !revokingOthers) {
+                            setConfirmRevokeOthers(false);
+                        }
+                    }}
+                >
+                    <AlertDialogContent>
+                        <AlertDialogHeader>
+                            <AlertDialogTitle>
+                                Revoke all other sessions?
+                            </AlertDialogTitle>
+                            <AlertDialogDescription>
+                                This will sign out all other devices and
+                                invalidate all remembered sign-in tokens. Your
+                                current session will stay active.
+                            </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                            <AlertDialogCancel disabled={revokingOthers}>
+                                Cancel
+                            </AlertDialogCancel>
+                            <AlertDialogAction
+                                className="bg-destructive text-white hover:bg-destructive/90"
+                                disabled={revokingOthers}
+                                onClick={(e) => {
+                                    e.preventDefault();
+                                    handleRevokeOthers();
+                                }}
+                            >
+                                {revokingOthers && <Spinner />}
+                                Revoke all other sessions
                             </AlertDialogAction>
                         </AlertDialogFooter>
                     </AlertDialogContent>

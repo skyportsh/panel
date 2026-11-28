@@ -42,14 +42,24 @@ class RecordUserActivity
             return $response;
         }
 
+        $isSessionRevoke = $request->route()->named('sessions.destroy');
+        $routeParameters = Arr::where(
+            $request->route()->parameters(),
+            fn (mixed $value, string $key): bool => is_scalar($value)
+                && ! ($isSessionRevoke && $key === 'session'),
+        );
+
+        $path = $isSessionRevoke
+            ? '/settings/sessions/[redacted]'
+            : '/'.$request->path();
+
         $context = [
-            'full_url' => $request->fullUrl(),
+            'full_url' => $isSessionRevoke
+                ? $request->getSchemeAndHttpHost().$path
+                : $request->fullUrl(),
             'query' => $request->query(),
             'referer' => $request->headers->get('referer'),
-            'route_parameters' => Arr::where(
-                $request->route()->parameters(),
-                fn (mixed $value): bool => is_scalar($value),
-            ),
+            'route_parameters' => $routeParameters,
         ];
 
         if ($impersonatorId !== null) {
@@ -61,7 +71,7 @@ class RecordUserActivity
             'action' => $this->action($request),
             'route_name' => $request->route()->getName(),
             'method' => $request->method(),
-            'path' => '/'.$request->path(),
+            'path' => $path,
             'status_code' => $response->getStatusCode(),
             'user_agent' => $request->userAgent(),
             'context' => $context,
@@ -112,6 +122,8 @@ class RecordUserActivity
             'two-factor.login.store' => 'Completed two-factor login',
             'two-factor.regenerate-recovery-codes' => 'Regenerated recovery codes',
             'user-password.update' => 'Changed password',
+            'sessions.destroy' => 'Revoked session',
+            'sessions.destroy-others' => 'Revoked other sessions',
             'passkeys.store' => 'Registered a passkey',
             'passkeys.destroy' => 'Deleted a passkey',
 

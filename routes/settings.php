@@ -19,14 +19,18 @@ Route::middleware(['auth'])->group(function () {
     Route::patch('settings/profile', [
         ProfileController::class,
         'update',
-    ])->name('profile.update');
+    ])
+        ->middleware('throttle:6,1')
+        ->name('profile.update');
 });
 
 Route::middleware(['auth'])->group(function () {
     Route::delete('settings/profile', [
         ProfileController::class,
         'destroy',
-    ])->name('profile.destroy');
+    ])
+        ->middleware('throttle:6,1')
+        ->name('profile.destroy');
 
     Route::get('settings/security', [SecurityController::class, 'edit'])->name(
         'security.edit',
@@ -50,10 +54,18 @@ Route::middleware(['auth'])->group(function () {
     Route::get('settings/sessions', [SessionsController::class, 'edit'])->name(
         'sessions.edit',
     );
+    Route::delete('settings/sessions', [
+        SessionsController::class,
+        'destroyOthers',
+    ])
+        ->middleware('throttle:20,1')
+        ->name('sessions.destroy-others');
     Route::delete('settings/sessions/{session}', [
         SessionsController::class,
         'destroy',
-    ])->name('sessions.destroy');
+    ])
+        ->middleware('throttle:20,1')
+        ->name('sessions.destroy');
 
     Route::inertia('settings/preferences', 'settings/preferences')->name(
         'preferences.edit',

@@ -4,6 +4,7 @@ import { toast } from '@/components/ui/sonner';
 import DeleteUser from '@/components/delete-user';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
+import PasswordInput from '@/components/password-input';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -22,9 +23,16 @@ const breadcrumbs: BreadcrumbItem[] = [
 
 export default function Profile({ status }: { status?: string }) {
     const { auth } = usePage().props;
+    const [email, setEmail] = useState(auth.user.email);
     const [submitting, setSubmitting] = useState(false);
     const submitStart = useRef(0);
     const MIN_MS = 600;
+    const emailChanged =
+        email.trim().toLowerCase() !== auth.user.email.toLowerCase();
+
+    useEffect(() => {
+        setEmail(auth.user.email);
+    }, [auth.user.email]);
 
     useEffect(() => {
         if (status === 'verification-link-sent') {
@@ -49,6 +57,7 @@ export default function Profile({ status }: { status?: string }) {
                     <Form
                         {...updateProfile()}
                         options={{ preserveScroll: true }}
+                        resetOnSuccess={['current_password']}
                         onStart={() => {
                             submitStart.current = Date.now();
                             setSubmitting(true);
@@ -61,7 +70,10 @@ export default function Profile({ status }: { status?: string }) {
                                 Math.max(0, rem),
                             );
                         }}
-                        onSuccess={() => toast.success('Profile saved')}
+                        onSuccess={() => {
+                            setEmail((current) => current.trim().toLowerCase());
+                            toast.success('Profile saved');
+                        }}
                         className="space-y-6"
                     >
                         {({ errors }) => (
@@ -92,7 +104,10 @@ export default function Profile({ status }: { status?: string }) {
                                         id="email"
                                         type="email"
                                         className="mt-1 block w-full"
-                                        defaultValue={auth.user.email}
+                                        value={email}
+                                        onChange={(e) =>
+                                            setEmail(e.target.value)
+                                        }
                                         name="email"
                                         required
                                         autoComplete="username"
@@ -104,6 +119,41 @@ export default function Profile({ status }: { status?: string }) {
                                         message={errors.email}
                                     />
                                 </div>
+
+                                {(emailChanged ||
+                                    Boolean(errors.current_password)) && (
+                                    <div className="grid gap-2">
+                                        <Label htmlFor="current_password">
+                                            Current password
+                                        </Label>
+
+                                        <PasswordInput
+                                            id="current_password"
+                                            className="mt-1 block w-full"
+                                            name="current_password"
+                                            required={emailChanged}
+                                            autoComplete="current-password"
+                                            placeholder="Current password"
+                                            aria-invalid={Boolean(
+                                                errors.current_password,
+                                            )}
+                                            aria-describedby="current-password-help"
+                                        />
+
+                                        <p
+                                            id="current-password-help"
+                                            className="text-xs text-muted-foreground"
+                                        >
+                                            Confirm your current password to
+                                            change your email address.
+                                        </p>
+
+                                        <InputError
+                                            className="mt-2"
+                                            message={errors.current_password}
+                                        />
+                                    </div>
+                                )}
 
                                 <div className="flex items-center gap-4">
                                     <Button

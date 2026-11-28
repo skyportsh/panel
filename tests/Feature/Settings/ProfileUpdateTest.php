@@ -13,7 +13,68 @@ test('profile page is displayed', function () {
     $response->assertOk();
 });
 
-test('profile information can be updated', function () {
+test('profile name can be updated without password confirmation when email is unchanged', function () {
+    $user = User::factory()->create();
+    $originalVerifiedAt = $user->email_verified_at;
+
+    $response = $this
+        ->actingAs($user)
+        ->patch(route('profile.update'), [
+            'name' => 'Test User',
+            'email' => $user->email,
+        ]);
+
+    $response
+        ->assertSessionHasNoErrors()
+        ->assertRedirect(route('profile.edit'));
+
+    $user->refresh();
+
+    expect($user->name)->toBe('Test User');
+    expect($user->email_verified_at?->toIso8601String())
+        ->toBe($originalVerifiedAt?->toIso8601String());
+});
+
+test('email change requires current password confirmation', function () {
+    $user = User::factory()->create();
+    $originalEmail = $user->email;
+
+    $response = $this
+        ->actingAs($user)
+        ->from(route('profile.edit'))
+        ->patch(route('profile.update'), [
+            'name' => 'Test User',
+            'email' => 'new@example.com',
+        ]);
+
+    $response
+        ->assertSessionHasErrors('current_password')
+        ->assertRedirect(route('profile.edit'));
+
+    expect($user->refresh()->email)->toBe($originalEmail);
+});
+
+test('email change is rejected when current password is incorrect', function () {
+    $user = User::factory()->create();
+    $originalEmail = $user->email;
+
+    $response = $this
+        ->actingAs($user)
+        ->from(route('profile.edit'))
+        ->patch(route('profile.update'), [
+            'name' => 'Test User',
+            'email' => 'new@example.com',
+            'current_password' => 'wrong-password',
+        ]);
+
+    $response
+        ->assertSessionHasErrors('current_password')
+        ->assertRedirect(route('profile.edit'));
+
+    expect($user->refresh()->email)->toBe($originalEmail);
+});
+
+test('profile information and email can be updated with valid current password', function () {
     $user = User::factory()->create();
 
     $response = $this
@@ -21,6 +82,7 @@ test('profile information can be updated', function () {
         ->patch(route('profile.update'), [
             'name' => 'Test User',
             'email' => 'test@example.com',
+            'current_password' => 'password',
         ]);
 
     $response
@@ -31,6 +93,53 @@ test('profile information can be updated', function () {
 
     expect($user->name)->toBe('Test User');
     expect($user->email)->toBe('test@example.com');
+    expect($user->email_verified_at)->toBeNull();
+});
+
+test('case-only email normalization does not require password confirmation, stores lowercase, and preserves verification', function () {
+    $user = User::factory()->create(['email' => 'caseuser@example.com']);
+    $originalVerifiedAt = $user->email_verified_at;
+
+    $response = $this
+        ->actingAs($user)
+        ->patch(route('profile.update'), [
+            'name' => $user->name,
+            'email' => '  CASEUSER@EXAMPLE.COM  ',
+        ]);
+
+    $response
+        ->assertSessionHasNoErrors()
+        ->assertRedirect(route('profile.edit'));
+
+    $user->refresh();
+
+    expect($user->email)->toBe('caseuser@example.com');
+    expect($user->email_verified_at?->toIso8601String())
+        ->toBe($originalVerifiedAt?->toIso8601String());
+});
+
+test('profile update is rate limited to prevent password brute forcing', function () {
+    $user = User::factory()->create();
+
+    for ($i = 0; $i < 6; $i++) {
+        $this->actingAs($user)
+            ->from(route('profile.edit'))
+            ->patch(route('profile.update'), [
+                'name' => $user->name,
+                'email' => 'attacker@example.com',
+                'current_password' => 'wrong-password',
+            ])
+            ->assertSessionHasErrors('current_password');
+    }
+
+    $this->actingAs($user)
+        ->from(route('profile.edit'))
+        ->patch(route('profile.update'), [
+            'name' => $user->name,
+            'email' => 'attacker@example.com',
+            'current_password' => 'password',
+        ])
+        ->assertTooManyRequests();
 });
 
 test('user can delete their account', function () {
