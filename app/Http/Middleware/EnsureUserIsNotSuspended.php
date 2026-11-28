@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\User;
 use Closure;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,11 +22,36 @@ class EnsureUserIsNotSuspended
     ): Response|RedirectResponse {
         $user = $request->user();
 
-        if (! $user || ! $user->isSuspended()) {
+        if (! $user) {
             return $next($request);
         }
 
-        Auth::logout();
+        $isImpersonating = $request->hasSession() && $request->session()->has('impersonator_id');
+
+        if ($isImpersonating) {
+            $impersonator = User::query()->find($request->session()->get('impersonator_id'));
+
+            if (! $impersonator || ! $impersonator->is_admin || $impersonator->isSuspended()) {
+                Auth::logoutCurrentDevice();
+
+                $request->session()->invalidate();
+                $request->session()->regenerateToken();
+
+                return to_route('login')->withErrors([
+                    'email' => 'This account is suspended.',
+                ]);
+            }
+        }
+
+        if (! $user->isSuspended()) {
+            return $next($request);
+        }
+
+        if ($isImpersonating) {
+            Auth::logoutCurrentDevice();
+        } else {
+            Auth::logout();
+        }
 
         $request->session()->invalidate();
         $request->session()->regenerateToken();

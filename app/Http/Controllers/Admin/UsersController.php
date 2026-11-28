@@ -9,10 +9,12 @@ use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Redirect;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class UsersController extends Controller
 {
@@ -88,19 +90,42 @@ class UsersController extends Controller
         return Redirect::back()->with('success', "{$user->name} has been unsuspended.");
     }
 
-    public function impersonate(Request $request, User $user): RedirectResponse
+    public function impersonate(Request $request, User $user): SymfonyResponse
     {
+        if ($request->session()->has('impersonator_id')) {
+            return Redirect::back()->withErrors([
+                'impersonate' => 'You are already impersonating a user.',
+            ]);
+        }
+
         if ($user->is($request->user())) {
             return Redirect::back()->withErrors([
                 'impersonate' => 'You cannot impersonate yourself.',
             ]);
         }
 
-        $request->session()->put('impersonator_id', $request->user()->id);
+        if ($user->is_admin) {
+            return Redirect::back()->withErrors([
+                'impersonate' => 'You cannot impersonate another administrator.',
+            ]);
+        }
 
+        if ($user->isSuspended()) {
+            return Redirect::back()->withErrors([
+                'impersonate' => 'You cannot impersonate a suspended user.',
+            ]);
+        }
+
+        $impersonatorId = $request->user()->id;
+
+        Cookie::queue(Cookie::forget(Auth::guard('web')->getRecallerName()));
+
+        $request->session()->invalidate();
         Auth::login($user);
+        $request->session()->put('impersonator_id', $impersonatorId);
+        $request->session()->regenerateToken();
 
-        return Redirect::route('home');
+        return Inertia::location(route('home'));
     }
 
     public function destroy(Request $request, User $user): RedirectResponse
@@ -137,14 +162,28 @@ class UsersController extends Controller
         );
     }
 
-    public function stopImpersonating(Request $request): RedirectResponse
+    public function stopImpersonating(Request $request): SymfonyResponse
     {
         $adminId = $request->session()->pull('impersonator_id');
 
-        if ($adminId) {
-            Auth::loginUsingId($adminId);
+        if (! $adminId) {
+            return Redirect::route('home');
         }
 
-        return Redirect::route('admin.users.index');
+        $admin = User::query()->find($adminId);
+
+        if (! $admin || ! $admin->is_admin || $admin->isSuspended()) {
+            Auth::logoutCurrentDevice();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return Inertia::location(route('login'));
+        }
+
+        $request->session()->invalidate();
+        Auth::login($admin);
+        $request->session()->regenerateToken();
+
+        return Inertia::location(route('admin.users.index'));
     }
 }

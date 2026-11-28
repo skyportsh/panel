@@ -19,6 +19,9 @@ class RecordUserActivity
     public function handle(Request $request, Closure $next): Response
     {
         $user = $request->user();
+        $impersonatorId = $request->hasSession()
+            ? $request->session()->get('impersonator_id')
+            : null;
         $response = $next($request);
 
         if (
@@ -29,10 +32,28 @@ class RecordUserActivity
             return $response;
         }
 
+        if ($request->route()->named('admin.stop-impersonating') && $request->user()?->exists) {
+            $user = $request->user();
+        }
+
         $user ??= $request->user();
 
         if (! $user || ! $user->exists) {
             return $response;
+        }
+
+        $context = [
+            'full_url' => $request->fullUrl(),
+            'query' => $request->query(),
+            'referer' => $request->headers->get('referer'),
+            'route_parameters' => Arr::where(
+                $request->route()->parameters(),
+                fn (mixed $value): bool => is_scalar($value),
+            ),
+        ];
+
+        if ($impersonatorId !== null) {
+            $context['impersonator_id'] = $impersonatorId;
         }
 
         UserActivity::query()->create([
@@ -43,15 +64,7 @@ class RecordUserActivity
             'path' => '/'.$request->path(),
             'status_code' => $response->getStatusCode(),
             'user_agent' => $request->userAgent(),
-            'context' => [
-                'full_url' => $request->fullUrl(),
-                'query' => $request->query(),
-                'referer' => $request->headers->get('referer'),
-                'route_parameters' => Arr::where(
-                    $request->route()->parameters(),
-                    fn (mixed $value): bool => is_scalar($value),
-                ),
-            ],
+            'context' => $context,
         ]);
 
         return $response;

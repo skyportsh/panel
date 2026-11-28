@@ -26,12 +26,13 @@ export function AppSidebarHeader({
                             </span>
                         </span>
                     </div>
-                    <Form {...stopImpersonating()}>
-                        {() => (
+                    <Form {...stopImpersonating.form()}>
+                        {({ processing }) => (
                             <Button
                                 type="submit"
                                 size="sm"
                                 variant="ghost"
+                                disabled={processing}
                                 className="h-6 px-2 text-xs text-amber-800 hover:bg-amber-100 dark:text-amber-300 dark:hover:bg-amber-900/40"
                             >
                                 Stop impersonating

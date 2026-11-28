@@ -157,20 +157,216 @@ test('admin cannot impersonate themselves', function () {
     $this->actingAs($admin)
         ->post("/admin/users/{$admin->id}/impersonate")
         ->assertSessionHasErrors('impersonate');
+
+    expect(auth()->id())->toBe($admin->id);
+    expect(session()->has('impersonator_id'))->toBeFalse();
 });
 
-test('impersonating user can stop impersonating', function () {
+test('admin cannot impersonate another admin', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $otherAdmin = User::factory()->create(['is_admin' => true]);
+
+    $this->actingAs($admin)
+        ->post("/admin/users/{$otherAdmin->id}/impersonate")
+        ->assertSessionHasErrors('impersonate');
+
+    expect(auth()->id())->toBe($admin->id);
+    expect(session()->has('impersonator_id'))->toBeFalse();
+});
+
+test('admin cannot impersonate a suspended user', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $suspendedUser = User::factory()->create(['suspended_at' => now()]);
+
+    $this->actingAs($admin)
+        ->post("/admin/users/{$suspendedUser->id}/impersonate")
+        ->assertSessionHasErrors('impersonate');
+
+    expect(auth()->id())->toBe($admin->id);
+    expect(session()->has('impersonator_id'))->toBeFalse();
+});
+
+test('impersonating clears password confirmation timestamp and isolates session across principals', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $user = User::factory()->create();
+
+    $this->actingAs($admin)
+        ->withSession([
+            'auth.password_confirmed_at' => time(),
+            'url.intended' => '/admin/settings',
+            'recent_server_ids' => [1, 2],
+        ]);
+
+    $previousSessionId = session()->getId();
+    $previousToken = session()->token();
+
+    $this->post("/admin/users/{$user->id}/impersonate")
+        ->assertRedirect(route('home'));
+
+    expect(auth()->id())->toBe($user->id);
+    expect(session('impersonator_id'))->toBe($admin->id);
+    expect(session()->getId())->not->toBe($previousSessionId);
+    expect(session()->token())->not->toBe($previousToken);
+    expect(session()->has('auth.password_confirmed_at'))->toBeFalse();
+    expect(session()->has('url.intended'))->toBeFalse();
+    expect(session()->has('recent_server_ids'))->toBeFalse();
+
+    $this->getJson(route('password.confirmation'))
+        ->assertOk()
+        ->assertExactJson(['confirmed' => false]);
+});
+
+test('impersonating returns Inertia full-reload location header for Inertia requests', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $user = User::factory()->create();
+
+    $this->actingAs($admin)
+        ->withHeader('X-Inertia', 'true')
+        ->post("/admin/users/{$user->id}/impersonate")
+        ->assertStatus(409)
+        ->assertHeader('X-Inertia-Location', route('home'));
+});
+
+test('non-admin cannot impersonate a user', function () {
+    $nonAdmin = User::factory()->create(['is_admin' => false]);
+    $target = User::factory()->create();
+
+    $this->actingAs($nonAdmin)
+        ->post("/admin/users/{$target->id}/impersonate")
+        ->assertForbidden();
+
+    expect(auth()->id())->toBe($nonAdmin->id);
+    expect(session()->has('impersonator_id'))->toBeFalse();
+});
+
+test('impersonating user cannot start nested impersonation', function () {
+    $originalAdmin = User::factory()->create(['is_admin' => true]);
+    $promotedTarget = User::factory()->create(['is_admin' => true]);
+    $thirdUser = User::factory()->create();
+
+    $this->actingAs($promotedTarget)
+        ->withSession(['impersonator_id' => $originalAdmin->id])
+        ->post("/admin/users/{$thirdUser->id}/impersonate")
+        ->assertSessionHasErrors('impersonate');
+
+    expect(auth()->id())->toBe($promotedTarget->id);
+    expect(session('impersonator_id'))->toBe($originalAdmin->id);
+});
+
+test('impersonating user can stop impersonating and clears cross-principal session state', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->withSession([
+            'impersonator_id' => $admin->id,
+            'auth.password_confirmed_at' => time(),
+            'url.intended' => '/settings/security',
+            'recent_server_ids' => [9],
+        ]);
+
+    $previousSessionId = session()->getId();
+    $previousToken = session()->token();
+
+    $this->post('/admin/stop-impersonating')
+        ->assertRedirect(route('admin.users.index'));
+
+    expect(auth()->id())->toBe($admin->id);
+    expect(session()->getId())->not->toBe($previousSessionId);
+    expect(session()->token())->not->toBe($previousToken);
+    expect(session()->has('impersonator_id'))->toBeFalse();
+    expect(session()->has('auth.password_confirmed_at'))->toBeFalse();
+    expect(session()->has('url.intended'))->toBeFalse();
+    expect(session()->has('recent_server_ids'))->toBeFalse();
+
+    $this->getJson(route('password.confirmation'))
+        ->assertOk()
+        ->assertExactJson(['confirmed' => false]);
+});
+
+test('stopping impersonation returns Inertia full-reload location header for Inertia requests', function () {
     $admin = User::factory()->create(['is_admin' => true]);
     $user = User::factory()->create();
 
     $this->actingAs($user)
         ->withSession(['impersonator_id' => $admin->id])
+        ->withHeader('X-Inertia', 'true')
         ->post('/admin/stop-impersonating')
-        ->assertRedirect(route('admin.users.index'));
-
-    expect(auth()->id())->toBe($admin->id);
-    expect(session()->has('impersonator_id'))->toBeFalse();
+        ->assertStatus(409)
+        ->assertHeader('X-Inertia-Location', route('admin.users.index'));
 });
+
+test('stopping impersonation without impersonator session redirects home and preserves password confirmation', function () {
+    $user = User::factory()->create();
+    $confirmedAt = time();
+
+    $this->actingAs($user)
+        ->withSession(['auth.password_confirmed_at' => $confirmedAt])
+        ->post('/admin/stop-impersonating')
+        ->assertRedirect(route('home'));
+
+    expect(auth()->id())->toBe($user->id);
+    expect(session('auth.password_confirmed_at'))->toBe($confirmedAt);
+});
+
+test('stopping impersonation logs out without rotating target remember token if original admin was demoted or suspended', function (array $adminUpdates) {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $user = User::factory()->create(['remember_token' => 'target-remember-token']);
+
+    $admin->update($adminUpdates);
+
+    $this->actingAs($user)
+        ->withSession([
+            'impersonator_id' => $admin->id,
+            'auth.password_confirmed_at' => time(),
+        ])
+        ->post('/admin/stop-impersonating')
+        ->assertRedirect(route('login'));
+
+    $this->assertGuest();
+    expect(session()->has('impersonator_id'))->toBeFalse();
+    expect(session()->has('auth.password_confirmed_at'))->toBeFalse();
+    expect($user->fresh()->remember_token)->toBe('target-remember-token');
+})->with([
+    'demoted admin' => [['is_admin' => false]],
+    'suspended admin' => [['suspended_at' => now()]],
+]);
+
+test('stopping impersonation logs out if original admin no longer exists', function () {
+    $user = User::factory()->create(['remember_token' => 'target-remember-token']);
+
+    $this->actingAs($user)
+        ->withSession([
+            'impersonator_id' => 999999,
+            'auth.password_confirmed_at' => time(),
+        ])
+        ->post('/admin/stop-impersonating')
+        ->assertRedirect(route('login'));
+
+    $this->assertGuest();
+    expect(session()->has('impersonator_id'))->toBeFalse();
+    expect(session()->has('auth.password_confirmed_at'))->toBeFalse();
+    expect($user->fresh()->remember_token)->toBe('target-remember-token');
+});
+
+test('active impersonation session is terminated if original admin is demoted or suspended mid-session', function (array $adminUpdates) {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $user = User::factory()->create(['remember_token' => 'target-remember-token']);
+
+    $admin->update($adminUpdates);
+
+    $this->actingAs($user)
+        ->withSession(['impersonator_id' => $admin->id])
+        ->get(route('home'))
+        ->assertRedirect(route('login'));
+
+    $this->assertGuest();
+    expect(session()->has('impersonator_id'))->toBeFalse();
+    expect($user->fresh()->remember_token)->toBe('target-remember-token');
+})->with([
+    'demoted admin' => [['is_admin' => false]],
+    'suspended admin' => [['suspended_at' => now()]],
+]);
 
 test('admin can create a user', function () {
     $admin = User::factory()->create(['is_admin' => true]);

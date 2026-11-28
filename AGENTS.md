@@ -281,6 +281,7 @@ Wayfinder generates TypeScript functions for Laravel routes. Import from `@/acti
 
 The detailed project rules live in `.agents/rules/`. Read the relevant file before acting:
 
+- **Impersonation Security** - [.agents/rules/impersonation-security.md](.agents/rules/impersonation-security.md) - Strict admin-to-admin prohibition, full session invalidation (`auth.password_confirmed_at`), `Inertia::location()`, and fail-closed impersonator re-verification
 - **Node Endpoint Security** - [.agents/rules/node-endpoint-security.md](.agents/rules/node-endpoint-security.md) - Strict `ValidNodeFqdn` validation, `Node::daemonUrl()` centralization, and SSRF/redirect hardening
 - **Repo Boundaries** - [.agents/rules/repo-boundaries.md](.agents/rules/repo-boundaries.md) - Strict separation between `panel` and `skyportsh/installer`
 - **Telemetry Security** - [.agents/rules/telemetry-security.md](.agents/rules/telemetry-security.md) - Secret-free `config/telemetry.php` auth, redirect/HTTPS enforcement, and mandatory `laravel.log` sanitization

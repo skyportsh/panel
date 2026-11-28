@@ -457,7 +457,11 @@ function UserModal({
                                 </div>
                                 <div className="flex items-center justify-between rounded-lg border border-border/70 bg-background p-4">
                                     <p className="text-sm text-muted-foreground">
-                                        Log in as this user to debug issues.
+                                        {user.is_admin
+                                            ? 'Administrators cannot be impersonated.'
+                                            : isSuspended
+                                              ? 'Suspended users cannot be impersonated.'
+                                              : 'Log in as this user to debug issues.'}
                                     </p>
                                     <Form
                                         {...impersonate.form(user.id)}
@@ -477,7 +481,10 @@ function UserModal({
                                                 variant="outline"
                                                 size="sm"
                                                 disabled={
-                                                    actioning === 'impersonate'
+                                                    actioning ===
+                                                        'impersonate' ||
+                                                    user.is_admin ||
+                                                    isSuspended
                                                 }
                                             >
                                                 {actioning ===
@@ -848,6 +855,7 @@ export default function Users({ users, filters }: Props) {
                     </DropdownMenuItem>
                     <DropdownMenuItem
                         className="cursor-pointer"
+                        disabled={user.is_admin || Boolean(user.suspended_at)}
                         onSelect={(event) => {
                             event.preventDefault();
                             handleImpersonate(user);
