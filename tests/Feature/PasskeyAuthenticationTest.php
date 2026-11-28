@@ -47,6 +47,40 @@ test('users can authenticate with a registered passkey', function () {
     expect($passkey->fresh()->last_used_at)->not->toBeNull();
 });
 
+test('malicious CBOR in authentication authenticatorData is rejected cleanly', function () {
+    $user = User::factory()->create();
+    [$privateKey, $passkey] = storedPasskeyFor($user);
+    $origin = rtrim((string) config('app.url'), '/');
+    $rpId = parse_url((string) config('app.url'), PHP_URL_HOST) ?: 'localhost';
+
+    $this->getJson(route('passkeys.authentication.create'))->assertOk();
+
+    $challenge = session('passkeys.authentication.challenge');
+    $payload = makeAuthenticationPayload(
+        $challenge,
+        $origin,
+        $rpId,
+        $passkey,
+        $privateKey,
+    );
+
+    $maliciousAuthData = hash('sha256', $rpId, true)
+        .chr(0x41)
+        .pack('N', 1)
+        .str_repeat("\x00", 16)
+        .pack('n', 1)
+        .'x'
+        .str_repeat("\x81", 1000)."\x00";
+
+    $payload['credential']['response']['authenticatorData'] = Base64Url::encode($maliciousAuthData);
+
+    $this->postJson(route('passkeys.authentication.store'), $payload)
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['passkey']);
+
+    $this->assertGuest();
+});
+
 /**
  * @return array{0: string, 1: Passkey}
  */

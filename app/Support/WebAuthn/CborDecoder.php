@@ -4,13 +4,26 @@ namespace App\Support\WebAuthn;
 
 class CborDecoder
 {
+    public const MAX_PAYLOAD_BYTES = 65536;
+
+    public const MAX_DEPTH = 32;
+
+    public const MAX_ITEMS = 1024;
+
     /**
      * @return array{value: mixed, bytes: int}
      */
     public static function decodeFirst(string $payload): array
     {
+        if (strlen($payload) > self::MAX_PAYLOAD_BYTES) {
+            throw new \InvalidArgumentException(
+                'CBOR payload exceeds maximum allowed size.',
+            );
+        }
+
         $offset = 0;
-        $value = self::decodeItem($payload, $offset);
+        $itemCount = 0;
+        $value = self::decodeItem($payload, $offset, 0, $itemCount);
 
         return [
             'value' => $value,
@@ -18,8 +31,26 @@ class CborDecoder
         ];
     }
 
-    private static function decodeItem(string $payload, int &$offset): mixed
-    {
+    private static function decodeItem(
+        string $payload,
+        int &$offset,
+        int $depth,
+        int &$itemCount,
+    ): mixed {
+        if ($depth > self::MAX_DEPTH) {
+            throw new \InvalidArgumentException(
+                'CBOR payload exceeds maximum nesting depth.',
+            );
+        }
+
+        $itemCount++;
+
+        if ($itemCount > self::MAX_ITEMS) {
+            throw new \InvalidArgumentException(
+                'CBOR payload exceeds maximum item count.',
+            );
+        }
+
         if (! isset($payload[$offset])) {
             throw new \InvalidArgumentException(
                 'Unexpected end of CBOR payload.',
@@ -31,6 +62,11 @@ class CborDecoder
 
         $majorType = $initialByte >> 5;
         $additionalInformation = $initialByte & 0x1F;
+
+        if ($majorType === 7) {
+            return self::readSimpleValue($additionalInformation);
+        }
+
         $length = self::readLength($payload, $offset, $additionalInformation);
 
         return match ($majorType) {
@@ -38,10 +74,9 @@ class CborDecoder
             1 => -1 - $length,
             2 => self::readBytes($payload, $offset, $length),
             3 => self::readText($payload, $offset, $length),
-            4 => self::readArray($payload, $offset, $length),
-            5 => self::readMap($payload, $offset, $length),
-            6 => self::decodeItem($payload, $offset),
-            7 => self::readSimpleValue($additionalInformation),
+            4 => self::readArray($payload, $offset, $length, $depth, $itemCount),
+            5 => self::readMap($payload, $offset, $length, $depth, $itemCount),
+            6 => self::decodeItem($payload, $offset, $depth + 1, $itemCount),
             default => throw new \InvalidArgumentException(
                 'Unsupported CBOR major type.',
             ),
@@ -87,6 +122,13 @@ class CborDecoder
         int $length,
     ): int {
         $bytes = self::readBytes($payload, $offset, $length);
+
+        if ($length === 8 && (ord($bytes[0]) & 0x80) !== 0) {
+            throw new \InvalidArgumentException(
+                'CBOR integer exceeds supported range.',
+            );
+        }
+
         $value = 0;
 
         foreach (unpack('C*', $bytes) as $byte) {
@@ -101,14 +143,15 @@ class CborDecoder
         int &$offset,
         int $length,
     ): string {
-        $value = substr($payload, $offset, $length);
+        $remaining = strlen($payload) - $offset;
 
-        if (strlen($value) !== $length) {
+        if ($length < 0 || $length > $remaining) {
             throw new \InvalidArgumentException(
                 'Unexpected end of CBOR byte string.',
             );
         }
 
+        $value = substr($payload, $offset, $length);
         $offset += $length;
 
         return $value;
@@ -129,11 +172,32 @@ class CborDecoder
         string $payload,
         int &$offset,
         int $length,
+        int $depth,
+        int &$itemCount,
     ): array {
+        $remaining = strlen($payload) - $offset;
+
+        if ($length < 0 || $length > $remaining) {
+            throw new \InvalidArgumentException(
+                'Unexpected end of CBOR array.',
+            );
+        }
+
+        if ($length > self::MAX_ITEMS - $itemCount) {
+            throw new \InvalidArgumentException(
+                'CBOR payload exceeds maximum item count.',
+            );
+        }
+
         $items = [];
 
         for ($index = 0; $index < $length; $index++) {
-            $items[] = self::decodeItem($payload, $offset);
+            $items[] = self::decodeItem(
+                $payload,
+                $offset,
+                $depth + 1,
+                $itemCount,
+            );
         }
 
         return $items;
@@ -146,12 +210,51 @@ class CborDecoder
         string $payload,
         int &$offset,
         int $length,
+        int $depth,
+        int &$itemCount,
     ): array {
+        $remaining = strlen($payload) - $offset;
+
+        if ($length < 0 || $length > intdiv($remaining, 2)) {
+            throw new \InvalidArgumentException(
+                'Unexpected end of CBOR map.',
+            );
+        }
+
+        if ($length > intdiv(self::MAX_ITEMS - $itemCount, 2)) {
+            throw new \InvalidArgumentException(
+                'CBOR payload exceeds maximum item count.',
+            );
+        }
+
         $items = [];
 
         for ($index = 0; $index < $length; $index++) {
-            $key = self::decodeItem($payload, $offset);
-            $items[$key] = self::decodeItem($payload, $offset);
+            $key = self::decodeItem(
+                $payload,
+                $offset,
+                $depth + 1,
+                $itemCount,
+            );
+
+            if (! is_int($key) && ! is_string($key)) {
+                throw new \InvalidArgumentException(
+                    'Unsupported CBOR map key type.',
+                );
+            }
+
+            if (array_key_exists($key, $items)) {
+                throw new \InvalidArgumentException(
+                    'Duplicate CBOR map key.',
+                );
+            }
+
+            $items[$key] = self::decodeItem(
+                $payload,
+                $offset,
+                $depth + 1,
+                $itemCount,
+            );
         }
 
         return $items;

@@ -22,12 +22,12 @@ class StorePasskeyRequest extends FormRequest
         return [
             'name' => ['nullable', 'string', 'max:100'],
             'credential' => ['required', 'array'],
-            'credential.id' => ['required', 'string'],
-            'credential.rawId' => ['required', 'string'],
+            'credential.id' => ['required', 'string', 'max:2048'],
+            'credential.rawId' => ['required', 'string', 'max:2048'],
             'credential.type' => ['required', 'string', 'in:public-key'],
             'credential.response' => ['required', 'array'],
-            'credential.response.attestationObject' => ['required', 'string'],
-            'credential.response.clientDataJSON' => ['required', 'string'],
+            'credential.response.attestationObject' => ['required', 'string', 'max:87384'],
+            'credential.response.clientDataJSON' => ['required', 'string', 'max:16384'],
             'credential.response.transports' => ['nullable', 'array'],
             'credential.response.transports.*' => ['string'],
         ];

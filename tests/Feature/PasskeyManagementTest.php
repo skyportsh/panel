@@ -150,6 +150,55 @@ test('passkey deletion requires password confirmation when enabled', function ()
     ]);
 });
 
+test('malicious CBOR attestation payloads are rejected cleanly with validation errors', function (string $attestationBytes) {
+    Features::twoFactorAuthentication([
+        'confirm' => true,
+        'confirmPassword' => false,
+    ]);
+
+    $user = User::factory()->create();
+    $origin = rtrim((string) config('app.url'), '/');
+    $rpId = parse_url((string) config('app.url'), PHP_URL_HOST) ?: 'localhost';
+
+    $this->actingAs($user)->getJson(route('passkeys.create'))->assertOk();
+
+    $challenge = session('passkeys.registration.challenge');
+    $payload = makeRegistrationPayload($challenge, $origin, $rpId);
+    $payload['credential']['response']['attestationObject'] = Base64Url::encode($attestationBytes);
+
+    $this->actingAs($user)
+        ->postJson(route('passkeys.store'), $payload)
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['passkey']);
+})->with([
+    'deeply nested arrays' => fn () => str_repeat("\x81", 1000)."\x00",
+    'deeply nested tags' => fn () => str_repeat("\xc0", 1000)."\x00",
+    'memory amplification array' => fn () => "\x99".pack('n', 2000).str_repeat("\x00", 2000),
+    'illegal array map key' => fn () => "\xa1\x80\x00",
+]);
+
+test('oversized attestation payloads are rejected by request validation', function () {
+    Features::twoFactorAuthentication([
+        'confirm' => true,
+        'confirmPassword' => false,
+    ]);
+
+    $user = User::factory()->create();
+    $origin = rtrim((string) config('app.url'), '/');
+    $rpId = parse_url((string) config('app.url'), PHP_URL_HOST) ?: 'localhost';
+
+    $this->actingAs($user)->getJson(route('passkeys.create'))->assertOk();
+
+    $challenge = session('passkeys.registration.challenge');
+    $payload = makeRegistrationPayload($challenge, $origin, $rpId);
+    $payload['credential']['response']['attestationObject'] = str_repeat('A', 90000);
+
+    $this->actingAs($user)
+        ->postJson(route('passkeys.store'), $payload)
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['credential.response.attestationObject']);
+});
+
 /**
  * @return array{name: string, credential: array<string, mixed>}
  */

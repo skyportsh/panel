@@ -22,14 +22,14 @@ class PasskeyAuthenticationRequest extends FormRequest
         return [
             'remember' => ['nullable', 'boolean'],
             'credential' => ['required', 'array'],
-            'credential.id' => ['required', 'string'],
-            'credential.rawId' => ['required', 'string'],
+            'credential.id' => ['required', 'string', 'max:2048'],
+            'credential.rawId' => ['required', 'string', 'max:2048'],
             'credential.type' => ['required', 'string', 'in:public-key'],
             'credential.response' => ['required', 'array'],
-            'credential.response.authenticatorData' => ['required', 'string'],
-            'credential.response.clientDataJSON' => ['required', 'string'],
-            'credential.response.signature' => ['required', 'string'],
-            'credential.response.userHandle' => ['nullable', 'string'],
+            'credential.response.authenticatorData' => ['required', 'string', 'max:87384'],
+            'credential.response.clientDataJSON' => ['required', 'string', 'max:16384'],
+            'credential.response.signature' => ['required', 'string', 'max:2048'],
+            'credential.response.userHandle' => ['nullable', 'string', 'max:2048'],
         ];
     }
 }

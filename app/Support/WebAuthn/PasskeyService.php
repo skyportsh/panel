@@ -89,9 +89,18 @@ class PasskeyService
         }
 
         $credential = $payload['credential'];
-        $clientDataJson = Base64Url::decode(
-            $credential['response']['clientDataJSON'],
-        );
+
+        try {
+            $clientDataJson = Base64Url::decode(
+                $credential['response']['clientDataJSON'],
+            );
+        } catch (\InvalidArgumentException) {
+            throw $this->validationException(
+                'passkey',
+                'The passkey response was invalid.',
+            );
+        }
+
         $clientData = json_decode($clientDataJson, true);
 
         if (! is_array($clientData)) {
@@ -108,10 +117,17 @@ class PasskeyService
             $origin,
         );
 
-        $attestationObject = Base64Url::decode(
-            $credential['response']['attestationObject'],
-        );
-        $attestation = CborDecoder::decodeFirst($attestationObject)['value'];
+        try {
+            $attestationObject = Base64Url::decode(
+                $credential['response']['attestationObject'],
+            );
+            $attestation = CborDecoder::decodeFirst($attestationObject)['value'];
+        } catch (\InvalidArgumentException) {
+            throw $this->validationException(
+                'passkey',
+                'The passkey attestation was invalid.',
+            );
+        }
 
         if (
             ! is_array($attestation) ||
@@ -131,7 +147,15 @@ class PasskeyService
         $this->assertRpIdHash($authenticatorData['rpIdHash'], $rpId);
 
         $credentialId = Base64Url::encode($authenticatorData['credentialId']);
-        $rawId = Base64Url::encode(Base64Url::decode($credential['rawId']));
+
+        try {
+            $rawId = Base64Url::encode(Base64Url::decode($credential['rawId']));
+        } catch (\InvalidArgumentException) {
+            throw $this->validationException(
+                'passkey',
+                'The passkey identifier did not match the attestation.',
+            );
+        }
 
         if (! hash_equals($credentialId, $rawId)) {
             throw $this->validationException(
@@ -147,14 +171,23 @@ class PasskeyService
             );
         }
 
+        try {
+            $publicKey = CoseKey::toPem(
+                $authenticatorData['credentialPublicKey'],
+            );
+        } catch (\InvalidArgumentException) {
+            throw $this->validationException(
+                'passkey',
+                'The credential public key was invalid.',
+            );
+        }
+
         return $user->passkeys()->create([
             'aaguid' => $this->formatAaguid($authenticatorData['aaguid']),
             'counter' => $authenticatorData['signCount'],
             'credential_id' => $credentialId,
             'name' => $this->passkeyName($user, $payload['name'] ?? null),
-            'public_key' => CoseKey::toPem(
-                $authenticatorData['credentialPublicKey'],
-            ),
+            'public_key' => $publicKey,
             'transports' => $credential['response']['transports'] ?? [],
         ]);
     }
@@ -202,9 +235,25 @@ class PasskeyService
         }
 
         $credential = $payload['credential'];
-        $credentialId = Base64Url::encode(
-            Base64Url::decode($credential['rawId']),
-        );
+
+        try {
+            $credentialId = Base64Url::encode(
+                Base64Url::decode($credential['rawId']),
+            );
+            $clientDataJson = Base64Url::decode(
+                $credential['response']['clientDataJSON'],
+            );
+            $authenticatorDataBinary = Base64Url::decode(
+                $credential['response']['authenticatorData'],
+            );
+            $signature = Base64Url::decode($credential['response']['signature']);
+        } catch (\InvalidArgumentException) {
+            throw $this->validationException(
+                'passkey',
+                'The passkey response was invalid.',
+            );
+        }
+
         $passkey = Passkey::query()
             ->with('user')
             ->where('credential_id', $credentialId)
@@ -217,9 +266,6 @@ class PasskeyService
             );
         }
 
-        $clientDataJson = Base64Url::decode(
-            $credential['response']['clientDataJSON'],
-        );
         $clientData = json_decode($clientDataJson, true);
 
         if (! is_array($clientData)) {
@@ -236,9 +282,6 @@ class PasskeyService
             $origin,
         );
 
-        $authenticatorDataBinary = Base64Url::decode(
-            $credential['response']['authenticatorData'],
-        );
         $authenticatorData = $this->parseAuthenticatorData(
             $authenticatorDataBinary,
             false,
@@ -252,7 +295,6 @@ class PasskeyService
             );
         }
 
-        $signature = Base64Url::decode($credential['response']['signature']);
         $signedBytes =
             $authenticatorDataBinary.hash('sha256', $clientDataJson, true);
         $verification = openssl_verify(
@@ -376,9 +418,16 @@ class PasskeyService
             );
         }
 
-        $credentialPublicKey = CborDecoder::decodeFirst(
-            substr($payload, $offset),
-        )['value'];
+        try {
+            $credentialPublicKey = CborDecoder::decodeFirst(
+                substr($payload, $offset),
+            )['value'];
+        } catch (\InvalidArgumentException) {
+            throw $this->validationException(
+                'passkey',
+                'The credential public key was invalid.',
+            );
+        }
 
         if (! is_array($credentialPublicKey)) {
             throw $this->validationException(
