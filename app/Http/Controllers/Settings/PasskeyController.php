@@ -34,7 +34,6 @@ class PasskeyController extends Controller implements HasMiddleware
             $this->passkeyService->registrationOptions(
                 $request->user(),
                 $request->session(),
-                $request->getHost(),
             ),
         );
     }
@@ -45,8 +44,6 @@ class PasskeyController extends Controller implements HasMiddleware
             $request->user(),
             $request->session(),
             $request->validated(),
-            $request->getSchemeAndHttpHost(),
-            $request->getHost(),
         );
 
         return response()->json(

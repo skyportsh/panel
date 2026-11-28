@@ -20,12 +20,13 @@ class PasskeyService
     public function registrationOptions(
         User $user,
         Session $session,
-        string $rpId,
     ): array {
+        $rpId = $this->configuredRpId();
         $challenge = Base64Url::encode(random_bytes(32));
 
         $session->put(self::REGISTRATION_SESSION_KEY, [
             'challenge' => $challenge,
+            'rp_id' => $rpId,
             'user_id' => $user->getKey(),
         ]);
 
@@ -34,7 +35,7 @@ class PasskeyService
                 'attestation' => 'none',
                 'authenticatorSelection' => [
                     'residentKey' => 'required',
-                    'userVerification' => 'preferred',
+                    'userVerification' => 'required',
                 ],
                 'challenge' => $challenge,
                 'excludeCredentials' => $user
@@ -74,14 +75,17 @@ class PasskeyService
         User $user,
         Session $session,
         array $payload,
-        string $origin,
-        string $rpId,
     ): Passkey {
         $registrationSession = $session->pull(self::REGISTRATION_SESSION_KEY);
+        $rpId = $this->configuredRpId();
+        $allowedOrigins = $this->allowedOrigins();
 
         if (
             ! is_array($registrationSession) ||
-            ($registrationSession['user_id'] ?? null) !== $user->getKey()
+            ($registrationSession['user_id'] ?? null) !== $user->getKey() ||
+            ! is_string($registrationSession['challenge'] ?? null) ||
+            ! is_string($registrationSession['rp_id'] ?? null) ||
+            ! hash_equals($rpId, $registrationSession['rp_id'])
         ) {
             throw ValidationException::withMessages([
                 'passkey' => 'Your passkey setup session has expired. Try again.',
@@ -114,7 +118,7 @@ class PasskeyService
             $clientData,
             'webauthn.create',
             $registrationSession['challenge'],
-            $origin,
+            $allowedOrigins,
         );
 
         try {
@@ -145,6 +149,7 @@ class PasskeyService
             true,
         );
         $this->assertRpIdHash($authenticatorData['rpIdHash'], $rpId);
+        $this->assertUserVerificationFlags($authenticatorData['flags']);
 
         $credentialId = Base64Url::encode($authenticatorData['credentialId']);
 
@@ -195,12 +200,14 @@ class PasskeyService
     /**
      * @return array{publicKey: array<string, mixed>}
      */
-    public function authenticationOptions(Session $session, string $rpId): array
+    public function authenticationOptions(Session $session): array
     {
+        $rpId = $this->configuredRpId();
         $challenge = Base64Url::encode(random_bytes(32));
 
         $session->put(self::AUTHENTICATION_SESSION_KEY, [
             'challenge' => $challenge,
+            'rp_id' => $rpId,
         ]);
 
         return [
@@ -209,7 +216,7 @@ class PasskeyService
                 'challenge' => $challenge,
                 'rpId' => $rpId,
                 'timeout' => 60000,
-                'userVerification' => 'preferred',
+                'userVerification' => 'required',
             ],
         ];
     }
@@ -221,14 +228,19 @@ class PasskeyService
         StatefulGuard $guard,
         Session $session,
         array $payload,
-        string $origin,
-        string $rpId,
     ): User {
         $authenticationSession = $session->pull(
             self::AUTHENTICATION_SESSION_KEY,
         );
+        $rpId = $this->configuredRpId();
+        $allowedOrigins = $this->allowedOrigins();
 
-        if (! is_array($authenticationSession)) {
+        if (
+            ! is_array($authenticationSession) ||
+            ! is_string($authenticationSession['challenge'] ?? null) ||
+            ! is_string($authenticationSession['rp_id'] ?? null) ||
+            ! hash_equals($rpId, $authenticationSession['rp_id'])
+        ) {
             throw ValidationException::withMessages([
                 'passkey' => 'Your passkey sign-in session has expired. Try again.',
             ]);
@@ -259,7 +271,7 @@ class PasskeyService
             ->where('credential_id', $credentialId)
             ->first();
 
-        if ($passkey === null) {
+        if ($passkey === null || $passkey->user === null) {
             throw $this->validationException(
                 'passkey',
                 'We could not find a matching passkey.',
@@ -279,7 +291,7 @@ class PasskeyService
             $clientData,
             'webauthn.get',
             $authenticationSession['challenge'],
-            $origin,
+            $allowedOrigins,
         );
 
         $authenticatorData = $this->parseAuthenticatorData(
@@ -287,13 +299,7 @@ class PasskeyService
             false,
         );
         $this->assertRpIdHash($authenticatorData['rpIdHash'], $rpId);
-
-        if (($authenticatorData['flags'] & 0x01) !== 0x01) {
-            throw $this->validationException(
-                'passkey',
-                'The passkey assertion did not prove user presence.',
-            );
-        }
+        $this->assertUserVerificationFlags($authenticatorData['flags']);
 
         $signedBytes =
             $authenticatorDataBinary.hash('sha256', $clientDataJson, true);
@@ -338,6 +344,7 @@ class PasskeyService
             ])
             ->save();
 
+        $session->forget(['login.id', 'login.remember']);
         $guard->login($passkey->user, (bool) ($payload['remember'] ?? false));
         $session->regenerate();
 
@@ -445,12 +452,13 @@ class PasskeyService
 
     /**
      * @param  array<string, mixed>  $clientData
+     * @param  array<int, string>  $expectedOrigins
      */
     private function assertClientData(
         array $clientData,
         string $expectedType,
         string $expectedChallenge,
-        string $origin,
+        array $expectedOrigins,
     ): void {
         if (($clientData['type'] ?? null) !== $expectedType) {
             throw $this->validationException(
@@ -459,10 +467,22 @@ class PasskeyService
             );
         }
 
-        if (($clientData['challenge'] ?? null) !== $expectedChallenge) {
+        $clientChallenge = $clientData['challenge'] ?? null;
+
+        if (
+            ! is_string($clientChallenge) ||
+            ! hash_equals($expectedChallenge, $clientChallenge)
+        ) {
             throw $this->validationException(
                 'passkey',
                 'The passkey challenge did not match.',
+            );
+        }
+
+        if (($clientData['crossOrigin'] ?? false) !== false) {
+            throw $this->validationException(
+                'passkey',
+                'Cross-origin passkey responses are not allowed.',
             );
         }
 
@@ -475,17 +495,11 @@ class PasskeyService
             );
         }
 
-        $expectedOrigins = array_filter([
-            $this->normalizeOrigin($origin),
-            $this->normalizeOrigin((string) config('app.url')),
-        ]);
+        $normalizedClientOrigin = $this->normalizeOrigin($clientOrigin, true);
 
         if (
-            ! in_array(
-                $this->normalizeOrigin($clientOrigin),
-                $expectedOrigins,
-                true,
-            )
+            $normalizedClientOrigin === '' ||
+            ! in_array($normalizedClientOrigin, $expectedOrigins, true)
         ) {
             throw $this->validationException(
                 'passkey',
@@ -502,6 +516,91 @@ class PasskeyService
                 'The passkey response targeted an unexpected relying party.',
             );
         }
+    }
+
+    private function assertUserVerificationFlags(int $flags): void
+    {
+        if (($flags & 0x01) !== 0x01) {
+            throw $this->validationException(
+                'passkey',
+                'The passkey response did not prove user presence.',
+            );
+        }
+
+        if (($flags & 0x04) !== 0x04) {
+            throw $this->validationException(
+                'passkey',
+                'The passkey response did not prove user verification.',
+            );
+        }
+    }
+
+    private function configuredRpId(): string
+    {
+        $configured = config('webauthn.rp_id');
+
+        if (is_string($configured) && trim($configured) !== '') {
+            $rpId = strtolower(trim($configured));
+        } else {
+            $host = parse_url((string) config('app.url'), PHP_URL_HOST);
+            $rpId = is_string($host) ? strtolower(trim($host)) : '';
+        }
+
+        if (
+            $rpId === '' ||
+            preg_match('/^[a-z0-9.-]+$/', $rpId) !== 1 ||
+            str_starts_with($rpId, '.') ||
+            str_ends_with($rpId, '.') ||
+            str_contains($rpId, '..')
+        ) {
+            throw $this->validationException(
+                'passkey',
+                'Passkey relying party configuration is invalid.',
+            );
+        }
+
+        return $rpId;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function allowedOrigins(): array
+    {
+        $configured = config('webauthn.allowed_origins', []);
+        $hasExplicitOrigins = is_array($configured) && $configured !== [];
+        $origins = [];
+
+        if ($hasExplicitOrigins) {
+            foreach ($configured as $origin) {
+                if (! is_string($origin)) {
+                    continue;
+                }
+
+                $normalized = $this->normalizeOrigin($origin, false);
+
+                if ($normalized !== '') {
+                    $origins[] = $normalized;
+                }
+            }
+        } else {
+            $appOrigin = $this->normalizeOrigin((string) config('app.url'), false);
+
+            if ($appOrigin !== '') {
+                $origins[] = $appOrigin;
+            }
+        }
+
+        $origins = array_values(array_unique($origins));
+
+        if ($origins === []) {
+            throw $this->validationException(
+                'passkey',
+                'Passkey origin configuration is invalid.',
+            );
+        }
+
+        return $origins;
     }
 
     private function passkeyName(User $user, ?string $name): string
@@ -544,25 +643,52 @@ class PasskeyService
         return ValidationException::withMessages([$field => $message]);
     }
 
-    private function normalizeOrigin(string $origin): string
-    {
-        $parts = parse_url($origin);
+    private function normalizeOrigin(
+        string $origin,
+        bool $strictClientOrigin = false,
+    ): string {
+        $candidate = $strictClientOrigin ? $origin : trim($origin);
 
-        if ($parts === false || ! isset($parts['scheme'], $parts['host'])) {
+        if ($candidate === '' || $candidate !== trim($candidate)) {
             return '';
         }
 
+        $parts = parse_url($candidate);
+
+        if (
+            $parts === false ||
+            ! isset($parts['scheme'], $parts['host']) ||
+            isset($parts['user']) ||
+            isset($parts['pass']) ||
+            isset($parts['query']) ||
+            isset($parts['fragment'])
+        ) {
+            return '';
+        }
+
+        $path = $parts['path'] ?? '';
+
+        if ($strictClientOrigin && $path !== '') {
+            return '';
+        }
+
+        $scheme = strtolower($parts['scheme']);
+
+        if (! in_array($scheme, ['http', 'https'], true)) {
+            return '';
+        }
+
+        $host = strtolower($parts['host']);
         $port = $parts['port'] ?? null;
-        $defaultPort = match ($parts['scheme']) {
+        $defaultPort = match ($scheme) {
             'http' => 80,
             'https' => 443,
-            default => null,
         };
 
         return sprintf(
             '%s://%s%s',
-            $parts['scheme'],
-            $parts['host'],
+            $scheme,
+            $host,
             $port !== null && $port !== $defaultPort ? ':'.$port : '',
         );
     }

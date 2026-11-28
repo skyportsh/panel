@@ -43,9 +43,74 @@ test('authenticated users can request passkey registration options', function ()
     $response
         ->assertOk()
         ->assertJsonPath('publicKey.rp.name', config('app.name'))
-        ->assertJsonPath('publicKey.user.name', $user->email);
+        ->assertJsonPath('publicKey.user.name', $user->email)
+        ->assertJsonPath('publicKey.authenticatorSelection.userVerification', 'required');
 
     expect(session('passkeys.registration.challenge'))->not->toBeEmpty();
+});
+
+test('passkey registration ignores spoofed host and forwarded headers', function () {
+    Features::twoFactorAuthentication([
+        'confirm' => true,
+        'confirmPassword' => false,
+    ]);
+    config()->set('app.url', 'https://panel.example.test');
+    config()->set('webauthn.rp_id', null);
+    config()->set('webauthn.allowed_origins', []);
+
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->withHeaders([
+            'Host' => 'evil.example.test',
+            'X-Forwarded-Host' => 'evil.example.test',
+            'X-Forwarded-Proto' => 'https',
+        ])
+        ->getJson(route('passkeys.create'))
+        ->assertOk()
+        ->assertJsonPath('publicKey.rp.id', 'panel.example.test');
+
+    $challenge = session('passkeys.registration.challenge');
+    $payload = makeRegistrationPayload(
+        $challenge,
+        'https://evil.example.test',
+        'evil.example.test',
+    );
+
+    $this->actingAs($user)
+        ->withHeaders([
+            'Host' => 'evil.example.test',
+            'X-Forwarded-Host' => 'evil.example.test',
+            'X-Forwarded-Proto' => 'https',
+        ])
+        ->postJson(route('passkeys.store'), $payload)
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['passkey']);
+
+    expect($user->fresh()->passkeys()->count())->toBe(0);
+});
+
+test('passkey registration rejects attestations without user verification', function () {
+    Features::twoFactorAuthentication([
+        'confirm' => true,
+        'confirmPassword' => false,
+    ]);
+
+    $user = User::factory()->create();
+    $origin = rtrim((string) config('app.url'), '/');
+    $rpId = parse_url((string) config('app.url'), PHP_URL_HOST) ?: 'localhost';
+
+    $this->actingAs($user)->getJson(route('passkeys.create'))->assertOk();
+
+    $challenge = session('passkeys.registration.challenge');
+    $payload = makeRegistrationPayload($challenge, $origin, $rpId, flags: 0x41);
+
+    $this->actingAs($user)
+        ->postJson(route('passkeys.store'), $payload)
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors(['passkey']);
+
+    expect($user->fresh()->passkeys()->count())->toBe(0);
 });
 
 test('passkey registration options require password confirmation when enabled', function () {
@@ -206,6 +271,7 @@ function makeRegistrationPayload(
     string $challenge,
     string $origin,
     string $rpId,
+    int $flags = 0x45,
 ): array {
     $credentialId = random_bytes(32);
     $keyPair = openssl_pkey_new([
@@ -218,13 +284,13 @@ function makeRegistrationPayload(
         [cborUnsigned(1), cborUnsigned(2)],
         [cborUnsigned(3), cborNegative(7)],
         [cborNegative(1), cborUnsigned(1)],
-        [cborNegative(2), cborBytes($details['ec']['x'])],
-        [cborNegative(3), cborBytes($details['ec']['y'])],
+        [cborNegative(2), cborBytes(str_pad($details['ec']['x'], 32, "\x00", STR_PAD_LEFT))],
+        [cborNegative(3), cborBytes(str_pad($details['ec']['y'], 32, "\x00", STR_PAD_LEFT))],
     ]);
 
     $authenticatorData =
         hash('sha256', $rpId, true).
-        chr(0x41).
+        chr($flags).
         pack('N', 0).
         str_repeat("\x00", 16).
         pack('n', strlen($credentialId)).

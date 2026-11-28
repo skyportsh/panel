@@ -19,7 +19,6 @@ class PasskeyAuthenticationController extends Controller
         return response()->json(
             $this->passkeyService->authenticationOptions(
                 $request->session(),
-                $request->getHost(),
             ),
         );
     }
@@ -30,8 +29,6 @@ class PasskeyAuthenticationController extends Controller
             Auth::guard(),
             $request->session(),
             $request->validated(),
-            $request->getSchemeAndHttpHost(),
-            $request->getHost(),
         );
 
         return response()->json([
