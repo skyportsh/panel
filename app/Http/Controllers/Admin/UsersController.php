@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreUserRequest;
 use App\Http\Requests\Admin\UpdateUserRequest;
 use App\Models\User;
+use App\Services\UserDeletionService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -18,6 +19,10 @@ use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class UsersController extends Controller
 {
+    public function __construct(
+        private UserDeletionService $userDeletionService,
+    ) {}
+
     public function index(Request $request): Response
     {
         $users = User::query()
@@ -136,9 +141,18 @@ class UsersController extends Controller
             ]);
         }
 
-        $user->delete();
+        $result = $this->userDeletionService->delete($user);
 
-        return Redirect::back()->with('success', "{$user->name} has been deleted.");
+        $response = Redirect::back()->with('success', "{$user->name} has been deleted.");
+
+        if ($result['remote_failures'] > 0) {
+            return $response->with(
+                'warning',
+                'Some servers owned by this user could not be removed from skyportd automatically. They may still exist on the node until reconciled.',
+            );
+        }
+
+        return $response;
     }
 
     public function bulkDestroy(Request $request): RedirectResponse
@@ -148,18 +162,29 @@ class UsersController extends Controller
             'ids.*' => ['required', 'integer', 'exists:users,id'],
         ]);
 
-        $ids = collect($request->input('ids'))->reject(
-            fn (int $id) => $id === $request->user()->id,
-        );
+        $ids = collect($request->input('ids'))
+            ->map(static fn (int|string $id): int => (int) $id)
+            ->unique()
+            ->reject(fn (int $id): bool => $id === $request->user()->id)
+            ->values();
 
-        User::query()->whereIn('id', $ids)->delete();
+        $result = $this->userDeletionService->deleteByIds($ids->all());
 
-        $count = $ids->count();
+        $count = $result['deleted_users'];
 
-        return Redirect::back()->with(
+        $response = Redirect::back()->with(
             'success',
             "{$count} ".Str::plural('user', $count).' deleted.',
         );
+
+        if ($result['remote_failures'] > 0) {
+            return $response->with(
+                'warning',
+                'Some servers owned by the deleted users could not be removed from skyportd automatically. They may still exist on the node until reconciled.',
+            );
+        }
+
+        return $response;
     }
 
     public function stopImpersonating(Request $request): SymfonyResponse

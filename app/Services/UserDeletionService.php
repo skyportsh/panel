@@ -1,0 +1,167 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Allocation;
+use App\Models\Server;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+
+class UserDeletionService
+{
+    public function __construct(
+        private ServerRemoteUpdateService $serverRemoteUpdateService,
+    ) {}
+
+    /**
+     * @return array{deleted_users: int, deleted_servers: int, remote_failures: int}
+     */
+    public function delete(User $user): array
+    {
+        $result = $this->deleteByIds([$user->id]);
+
+        if ($result['deleted_users'] > 0) {
+            $user->exists = false;
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param  array<int, int|string>  $userIds
+     * @return array{deleted_users: int, deleted_servers: int, remote_failures: int}
+     */
+    public function deleteByIds(array $userIds): array
+    {
+        $normalizedIds = collect($userIds)
+            ->map(static fn (int|string $id): int => (int) $id)
+            ->unique()
+            ->sort()
+            ->values()
+            ->all();
+
+        if ($normalizedIds === []) {
+            return [
+                'deleted_users' => 0,
+                'deleted_servers' => 0,
+                'remote_failures' => 0,
+            ];
+        }
+
+        /** @var array<int, true> $notifiedServerIds */
+        $notifiedServerIds = [];
+        $remoteFailures = 0;
+        $maxAttempts = 3;
+
+        for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+            $servers = Server::query()
+                ->with(['node.credential'])
+                ->whereIn('user_id', $normalizedIds)
+                ->orderBy('id')
+                ->get();
+
+            foreach ($servers as $server) {
+                if (isset($notifiedServerIds[$server->id])) {
+                    continue;
+                }
+
+                $notifiedServerIds[$server->id] = true;
+
+                if (! $this->serverRemoteUpdateService->delete($server)) {
+                    $remoteFailures++;
+
+                    Log::warning('Failed to notify skyportd to remove server during user deletion.', [
+                        'server_id' => $server->id,
+                        'user_id' => $server->user_id,
+                        'node_id' => $server->node_id,
+                    ]);
+                }
+            }
+
+            $isFinalAttempt = $attempt === $maxAttempts;
+
+            $committed = DB::transaction(function () use (
+                $normalizedIds,
+                $notifiedServerIds,
+                $isFinalAttempt,
+            ): ?array {
+                $lockedUserIds = User::query()
+                    ->whereIn('id', $normalizedIds)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->pluck('id')
+                    ->all();
+
+                if ($lockedUserIds === []) {
+                    return [
+                        'deleted_users' => 0,
+                        'deleted_servers' => 0,
+                        'unnotified_server_ids' => [],
+                    ];
+                }
+
+                $lockedServerIds = Server::query()
+                    ->whereIn('user_id', $lockedUserIds)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->pluck('id')
+                    ->all();
+
+                $unnotifiedServerIds = [];
+
+                foreach ($lockedServerIds as $serverId) {
+                    if (! isset($notifiedServerIds[$serverId])) {
+                        $unnotifiedServerIds[] = $serverId;
+                    }
+                }
+
+                if ($unnotifiedServerIds !== [] && ! $isFinalAttempt) {
+                    return null;
+                }
+
+                if ($lockedServerIds !== []) {
+                    Allocation::query()
+                        ->whereIn('server_id', $lockedServerIds)
+                        ->update(['server_id' => null]);
+
+                    Server::query()
+                        ->whereIn('id', $lockedServerIds)
+                        ->delete();
+                }
+
+                $deletedUsers = User::query()
+                    ->whereIn('id', $lockedUserIds)
+                    ->delete();
+
+                return [
+                    'deleted_users' => $deletedUsers,
+                    'deleted_servers' => count($lockedServerIds),
+                    'unnotified_server_ids' => $unnotifiedServerIds,
+                ];
+            });
+
+            if ($committed !== null) {
+                foreach ($committed['unnotified_server_ids'] as $unnotifiedServerId) {
+                    $remoteFailures++;
+
+                    Log::warning('Server was assigned during user deletion after retry limit and could not be removed from skyportd.', [
+                        'server_id' => $unnotifiedServerId,
+                    ]);
+                }
+
+                return [
+                    'deleted_users' => $committed['deleted_users'],
+                    'deleted_servers' => $committed['deleted_servers'],
+                    'remote_failures' => $remoteFailures,
+                ];
+            }
+        }
+
+        return [
+            'deleted_users' => 0,
+            'deleted_servers' => 0,
+            'remote_failures' => $remoteFailures,
+        ];
+    }
+}

@@ -1,6 +1,13 @@
 <?php
 
+use App\Models\Allocation;
+use App\Models\Cargo;
+use App\Models\Node;
+use App\Models\NodeCredential;
+use App\Models\Server;
 use App\Models\User;
+use App\Services\UserDeletionService;
+use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
 
 test('non-admin cannot access admin users page', function () {
@@ -517,4 +524,269 @@ test('non-admin cannot update users', function () {
             'email' => 'hack@x.com',
         ])
         ->assertForbidden();
+});
+
+test('admin deleting a user notifies skyportd to remove owned servers and frees allocations', function () {
+    Http::fake([
+        'http://node.example.com:2800/api/daemon/servers/*' => Http::response([
+            'ok' => true,
+        ]),
+    ]);
+
+    $admin = User::factory()->create(['is_admin' => true]);
+    $target = User::factory()->create();
+    $otherUser = User::factory()->create();
+
+    $node = Node::factory()->create([
+        'daemon_uuid' => '550e8400-e29b-41d4-a716-446655440020',
+        'daemon_port' => 2800,
+        'fqdn' => 'node.example.com',
+        'use_ssl' => false,
+    ]);
+    NodeCredential::factory()->create([
+        'daemon_callback_token' => 'callback-token',
+        'node_id' => $node->id,
+    ]);
+    $cargo = Cargo::factory()->create();
+
+    $allocationOne = Allocation::factory()->create(['node_id' => $node->id]);
+    $allocationTwo = Allocation::factory()->create(['node_id' => $node->id]);
+    $otherAllocation = Allocation::factory()->create(['node_id' => $node->id]);
+
+    $serverOne = Server::factory()->create([
+        'cargo_id' => $cargo->id,
+        'allocation_id' => $allocationOne->id,
+        'node_id' => $node->id,
+        'user_id' => $target->id,
+    ]);
+    $serverTwo = Server::factory()->create([
+        'cargo_id' => $cargo->id,
+        'allocation_id' => $allocationTwo->id,
+        'node_id' => $node->id,
+        'user_id' => $target->id,
+    ]);
+    $otherServer = Server::factory()->create([
+        'cargo_id' => $cargo->id,
+        'allocation_id' => $otherAllocation->id,
+        'node_id' => $node->id,
+        'user_id' => $otherUser->id,
+    ]);
+
+    $allocationOne->update(['server_id' => $serverOne->id]);
+    $allocationTwo->update(['server_id' => $serverTwo->id]);
+    $otherAllocation->update(['server_id' => $otherServer->id]);
+
+    $this->actingAs($admin)
+        ->delete("/admin/users/{$target->id}")
+        ->assertRedirect()
+        ->assertSessionHas('success', "{$target->name} has been deleted.")
+        ->assertSessionMissing('warning');
+
+    expect(User::find($target->id))->toBeNull();
+    expect(Server::find($serverOne->id))->toBeNull();
+    expect(Server::find($serverTwo->id))->toBeNull();
+    expect(Server::find($otherServer->id))->not->toBeNull();
+    expect($allocationOne->fresh()->server_id)->toBeNull();
+    expect($allocationTwo->fresh()->server_id)->toBeNull();
+    expect($otherAllocation->fresh()->server_id)->toBe($otherServer->id);
+
+    Http::assertSentCount(2);
+    foreach ([$serverOne, $serverTwo] as $ownedServer) {
+        Http::assertSent(function ($request) use ($ownedServer) {
+            return $request->method() === 'DELETE'
+                && $request->url() === "http://node.example.com:2800/api/daemon/servers/{$ownedServer->id}"
+                && $request->hasHeader('Authorization', 'Bearer callback-token')
+                && $request['uuid'] === '550e8400-e29b-41d4-a716-446655440020';
+        });
+    }
+});
+
+test('admin deleting a user flashes warning when skyportd removal fails', function () {
+    Http::fake([
+        'http://node.example.com:2800/api/daemon/servers/*' => Http::response([
+            'message' => 'daemon unavailable',
+        ], 500),
+    ]);
+
+    $admin = User::factory()->create(['is_admin' => true]);
+    $target = User::factory()->create();
+
+    $node = Node::factory()->create([
+        'daemon_uuid' => '550e8400-e29b-41d4-a716-446655440021',
+        'daemon_port' => 2800,
+        'fqdn' => 'node.example.com',
+        'use_ssl' => false,
+    ]);
+    NodeCredential::factory()->create([
+        'daemon_callback_token' => 'callback-token',
+        'node_id' => $node->id,
+    ]);
+    $cargo = Cargo::factory()->create();
+    $allocation = Allocation::factory()->create(['node_id' => $node->id]);
+    $server = Server::factory()->create([
+        'cargo_id' => $cargo->id,
+        'allocation_id' => $allocation->id,
+        'node_id' => $node->id,
+        'user_id' => $target->id,
+    ]);
+    $allocation->update(['server_id' => $server->id]);
+
+    $this->actingAs($admin)
+        ->delete("/admin/users/{$target->id}")
+        ->assertRedirect()
+        ->assertSessionHas('success', "{$target->name} has been deleted.")
+        ->assertSessionHas('warning');
+
+    expect(User::find($target->id))->toBeNull();
+    expect(Server::find($server->id))->toBeNull();
+    expect($allocation->fresh()->server_id)->toBeNull();
+    Http::assertSentCount(1);
+});
+
+test('admin bulk deleting users notifies skyportd for owned servers and excludes self', function () {
+    Http::fake([
+        'http://node.example.com:2800/api/daemon/servers/*' => Http::response([
+            'ok' => true,
+        ]),
+    ]);
+
+    $admin = User::factory()->create(['is_admin' => true]);
+    $userOne = User::factory()->create();
+    $userTwo = User::factory()->create();
+
+    $node = Node::factory()->create([
+        'daemon_uuid' => '550e8400-e29b-41d4-a716-446655440022',
+        'daemon_port' => 2800,
+        'fqdn' => 'node.example.com',
+        'use_ssl' => false,
+    ]);
+    NodeCredential::factory()->create([
+        'daemon_callback_token' => 'callback-token',
+        'node_id' => $node->id,
+    ]);
+    $cargo = Cargo::factory()->create();
+
+    $adminAllocation = Allocation::factory()->create(['node_id' => $node->id]);
+    $allocationOne = Allocation::factory()->create(['node_id' => $node->id]);
+    $allocationTwo = Allocation::factory()->create(['node_id' => $node->id]);
+
+    $adminServer = Server::factory()->create([
+        'cargo_id' => $cargo->id,
+        'allocation_id' => $adminAllocation->id,
+        'node_id' => $node->id,
+        'user_id' => $admin->id,
+    ]);
+    $serverOne = Server::factory()->create([
+        'cargo_id' => $cargo->id,
+        'allocation_id' => $allocationOne->id,
+        'node_id' => $node->id,
+        'user_id' => $userOne->id,
+    ]);
+    $serverTwo = Server::factory()->create([
+        'cargo_id' => $cargo->id,
+        'allocation_id' => $allocationTwo->id,
+        'node_id' => $node->id,
+        'user_id' => $userTwo->id,
+    ]);
+
+    $adminAllocation->update(['server_id' => $adminServer->id]);
+    $allocationOne->update(['server_id' => $serverOne->id]);
+    $allocationTwo->update(['server_id' => $serverTwo->id]);
+
+    $this->actingAs($admin)
+        ->delete('/admin/users/bulk-destroy', [
+            'ids' => [$admin->id, $userOne->id, $userTwo->id, $userOne->id],
+        ])
+        ->assertRedirect()
+        ->assertSessionHas('success', '2 users deleted.')
+        ->assertSessionMissing('warning');
+
+    expect(User::find($admin->id))->not->toBeNull();
+    expect(Server::find($adminServer->id))->not->toBeNull();
+    expect($adminAllocation->fresh()->server_id)->toBe($adminServer->id);
+
+    expect(User::find($userOne->id))->toBeNull();
+    expect(User::find($userTwo->id))->toBeNull();
+    expect(Server::find($serverOne->id))->toBeNull();
+    expect(Server::find($serverTwo->id))->toBeNull();
+    expect($allocationOne->fresh()->server_id)->toBeNull();
+    expect($allocationTwo->fresh()->server_id)->toBeNull();
+
+    Http::assertSentCount(2);
+    foreach ([$serverOne, $serverTwo] as $ownedServer) {
+        Http::assertSent(function ($request) use ($ownedServer) {
+            return $request->method() === 'DELETE'
+                && $request->url() === "http://node.example.com:2800/api/daemon/servers/{$ownedServer->id}"
+                && $request->hasHeader('Authorization', 'Bearer callback-token')
+                && $request['uuid'] === '550e8400-e29b-41d4-a716-446655440022';
+        });
+    }
+});
+
+test('admin bulk deleting users flashes warning when any skyportd removal fails', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $userOne = User::factory()->create();
+    $userTwo = User::factory()->create();
+
+    $node = Node::factory()->create([
+        'daemon_uuid' => '550e8400-e29b-41d4-a716-446655440023',
+        'daemon_port' => 2800,
+        'fqdn' => 'node.example.com',
+        'use_ssl' => false,
+    ]);
+    NodeCredential::factory()->create([
+        'daemon_callback_token' => 'callback-token',
+        'node_id' => $node->id,
+    ]);
+    $cargo = Cargo::factory()->create();
+
+    $allocationOne = Allocation::factory()->create(['node_id' => $node->id]);
+    $allocationTwo = Allocation::factory()->create(['node_id' => $node->id]);
+
+    $serverOne = Server::factory()->create([
+        'cargo_id' => $cargo->id,
+        'allocation_id' => $allocationOne->id,
+        'node_id' => $node->id,
+        'user_id' => $userOne->id,
+    ]);
+    $serverTwo = Server::factory()->create([
+        'cargo_id' => $cargo->id,
+        'allocation_id' => $allocationTwo->id,
+        'node_id' => $node->id,
+        'user_id' => $userTwo->id,
+    ]);
+
+    $allocationOne->update(['server_id' => $serverOne->id]);
+    $allocationTwo->update(['server_id' => $serverTwo->id]);
+
+    Http::fake([
+        "http://node.example.com:2800/api/daemon/servers/{$serverOne->id}" => Http::response(['ok' => true]),
+        "http://node.example.com:2800/api/daemon/servers/{$serverTwo->id}" => Http::response(['message' => 'failed'], 500),
+    ]);
+
+    $this->actingAs($admin)
+        ->delete('/admin/users/bulk-destroy', [
+            'ids' => [$userOne->id, $userTwo->id],
+        ])
+        ->assertRedirect()
+        ->assertSessionHas('success', '2 users deleted.')
+        ->assertSessionHas('warning');
+
+    expect(User::find($userOne->id))->toBeNull();
+    expect(User::find($userTwo->id))->toBeNull();
+    expect(Server::find($serverOne->id))->toBeNull();
+    expect(Server::find($serverTwo->id))->toBeNull();
+    expect($allocationOne->fresh()->server_id)->toBeNull();
+    expect($allocationTwo->fresh()->server_id)->toBeNull();
+    Http::assertSentCount(2);
+});
+
+test('user deletion service handles already deleted user ids cleanly', function () {
+    $result = app(UserDeletionService::class)->deleteByIds([999999]);
+
+    expect($result)->toBe([
+        'deleted_users' => 0,
+        'deleted_servers' => 0,
+        'remote_failures' => 0,
+    ]);
 });

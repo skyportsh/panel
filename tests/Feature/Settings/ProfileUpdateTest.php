@@ -1,7 +1,13 @@
 <?php
 
+use App\Models\Allocation;
+use App\Models\Cargo;
+use App\Models\Node;
+use App\Models\NodeCredential;
+use App\Models\Server;
 use App\Models\User;
 use App\Models\UserActivity;
+use Illuminate\Support\Facades\Http;
 
 test('profile page is displayed', function () {
     $user = User::factory()->create();
@@ -189,4 +195,124 @@ test('correct password must be provided to delete account', function () {
         ->assertRedirect(route('profile.edit'));
 
     expect($user->fresh())->not->toBeNull();
+});
+
+test('deleting an account notifies skyportd to remove owned servers and frees allocations', function () {
+    Http::fake([
+        'http://node.example.com:2800/api/daemon/servers/*' => Http::response([
+            'ok' => true,
+        ]),
+    ]);
+
+    $user = User::factory()->create();
+    $otherUser = User::factory()->create();
+
+    $node = Node::factory()->create([
+        'daemon_uuid' => '550e8400-e29b-41d4-a716-446655440010',
+        'daemon_port' => 2800,
+        'fqdn' => 'node.example.com',
+        'use_ssl' => false,
+    ]);
+    NodeCredential::factory()->create([
+        'daemon_callback_token' => 'callback-token',
+        'node_id' => $node->id,
+    ]);
+    $cargo = Cargo::factory()->create();
+
+    $allocationOne = Allocation::factory()->create(['node_id' => $node->id]);
+    $allocationTwo = Allocation::factory()->create(['node_id' => $node->id]);
+    $otherAllocation = Allocation::factory()->create(['node_id' => $node->id]);
+
+    $serverOne = Server::factory()->create([
+        'cargo_id' => $cargo->id,
+        'allocation_id' => $allocationOne->id,
+        'node_id' => $node->id,
+        'user_id' => $user->id,
+    ]);
+    $serverTwo = Server::factory()->create([
+        'cargo_id' => $cargo->id,
+        'allocation_id' => $allocationTwo->id,
+        'node_id' => $node->id,
+        'user_id' => $user->id,
+    ]);
+    $otherServer = Server::factory()->create([
+        'cargo_id' => $cargo->id,
+        'allocation_id' => $otherAllocation->id,
+        'node_id' => $node->id,
+        'user_id' => $otherUser->id,
+    ]);
+
+    $allocationOne->update(['server_id' => $serverOne->id]);
+    $allocationTwo->update(['server_id' => $serverTwo->id]);
+    $otherAllocation->update(['server_id' => $otherServer->id]);
+
+    $this
+        ->actingAs($user)
+        ->delete(route('profile.destroy'), [
+            'password' => 'password',
+        ])
+        ->assertSessionHasNoErrors()
+        ->assertRedirect('/');
+
+    $this->assertGuest();
+    expect($user->fresh())->toBeNull();
+    expect(Server::find($serverOne->id))->toBeNull();
+    expect(Server::find($serverTwo->id))->toBeNull();
+    expect(Server::find($otherServer->id))->not->toBeNull();
+    expect($allocationOne->fresh()->server_id)->toBeNull();
+    expect($allocationTwo->fresh()->server_id)->toBeNull();
+    expect($otherAllocation->fresh()->server_id)->toBe($otherServer->id);
+
+    Http::assertSentCount(2);
+    foreach ([$serverOne, $serverTwo] as $ownedServer) {
+        Http::assertSent(function ($request) use ($ownedServer) {
+            return $request->method() === 'DELETE'
+                && $request->url() === "http://node.example.com:2800/api/daemon/servers/{$ownedServer->id}"
+                && $request->hasHeader('Authorization', 'Bearer callback-token')
+                && $request['uuid'] === '550e8400-e29b-41d4-a716-446655440010';
+        });
+    }
+});
+
+test('deleting an account still succeeds and frees allocations when skyportd is unreachable', function () {
+    Http::fake([
+        'http://node.example.com:2800/api/daemon/servers/*' => Http::response([
+            'message' => 'daemon unavailable',
+        ], 500),
+    ]);
+
+    $user = User::factory()->create();
+    $node = Node::factory()->create([
+        'daemon_uuid' => '550e8400-e29b-41d4-a716-446655440011',
+        'daemon_port' => 2800,
+        'fqdn' => 'node.example.com',
+        'use_ssl' => false,
+    ]);
+    NodeCredential::factory()->create([
+        'daemon_callback_token' => 'callback-token',
+        'node_id' => $node->id,
+    ]);
+    $cargo = Cargo::factory()->create();
+    $allocation = Allocation::factory()->create(['node_id' => $node->id]);
+    $server = Server::factory()->create([
+        'cargo_id' => $cargo->id,
+        'allocation_id' => $allocation->id,
+        'node_id' => $node->id,
+        'user_id' => $user->id,
+    ]);
+    $allocation->update(['server_id' => $server->id]);
+
+    $this
+        ->actingAs($user)
+        ->delete(route('profile.destroy'), [
+            'password' => 'password',
+        ])
+        ->assertSessionHasNoErrors()
+        ->assertRedirect('/');
+
+    $this->assertGuest();
+    expect($user->fresh())->toBeNull();
+    expect(Server::find($server->id))->toBeNull();
+    expect($allocation->fresh()->server_id)->toBeNull();
+    Http::assertSentCount(1);
 });
