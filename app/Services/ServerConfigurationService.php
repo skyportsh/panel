@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Interconnect;
 use App\Models\Server;
 use App\Support\ServerVariables;
 use InvalidArgumentException;
@@ -36,14 +37,17 @@ class ServerConfigurationService
      *     },
      *     created_at: string,
      *     docker_image: string|null,
+     *     firewall_rules: array<int, array<string, mixed>>,
      *     id: int,
+     *     interconnects: array<int, array{id: int, name: string}>,
      *     limits: array{cpu_limit: int, disk_mib: int, memory_mib: int},
      *     name: string,
      *     node_id: int,
      *     status: string,
      *     updated_at: string,
      *     user: array{email: string, id: int, name: string},
-     *     volume_path: string
+     *     volume_path: string,
+     *     workflows: array<int, array<string, mixed>>
      * }
      */
     public function payload(Server $server): array
@@ -107,12 +111,19 @@ class ServerConfigurationService
                 'name' => $server->user->name,
             ],
             'volume_path' => sprintf('volumes/%d', $server->id),
-            'interconnects' => $server->interconnects->map(
-                fn ($ic): array => [
-                    'id' => $ic->id,
-                    'name' => $ic->name,
-                ],
-            )->all(),
+            'interconnects' => $server->interconnects
+                ->filter(
+                    fn (Interconnect $ic): bool => $ic->user_id === $server->user_id
+                        && $ic->node_id === $server->node_id,
+                )
+                ->map(
+                    fn (Interconnect $ic): array => [
+                        'id' => $ic->id,
+                        'name' => $ic->name,
+                    ],
+                )
+                ->values()
+                ->all(),
             'workflows' => $server->workflows
                 ->where('enabled', true)
                 ->map(fn ($w): array => [

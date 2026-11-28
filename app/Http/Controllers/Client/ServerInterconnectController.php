@@ -10,6 +10,7 @@ use App\Models\Server;
 use App\Models\ServerUser;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redirect;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -83,25 +84,38 @@ class ServerInterconnectController extends Controller
     {
         $this->authorizeOwnerOrAdmin($request, $server, 'Only the server owner or an administrator can manage interconnects.');
 
-        $existing = Interconnect::query()
-            ->where('user_id', $server->user_id)
-            ->where('node_id', $server->node_id)
-            ->where('name', $request->validated('name'))
-            ->first();
+        $name = $request->validated('name');
 
-        if ($existing) {
+        $alreadyExists = DB::transaction(function () use ($request, $server, $name): bool {
+            $lockedServer = Server::query()->lockForUpdate()->findOrFail($server->id);
+            $this->authorizeOwnerOrAdmin($request, $lockedServer, 'Only the server owner or an administrator can manage interconnects.');
+
+            $existing = Interconnect::query()
+                ->where('user_id', $lockedServer->user_id)
+                ->where('node_id', $lockedServer->node_id)
+                ->where('name', $name)
+                ->exists();
+
+            if ($existing) {
+                return true;
+            }
+
+            $interconnect = Interconnect::query()->create([
+                'user_id' => $lockedServer->user_id,
+                'node_id' => $lockedServer->node_id,
+                'name' => $name,
+            ]);
+
+            $interconnect->servers()->attach($lockedServer->id);
+
+            return false;
+        });
+
+        if ($alreadyExists) {
             return Redirect::back()->withErrors([
                 'name' => 'An interconnect with this name already exists on this node.',
             ]);
         }
-
-        $interconnect = Interconnect::query()->create([
-            'user_id' => $server->user_id,
-            'node_id' => $server->node_id,
-            'name' => $request->validated('name'),
-        ]);
-
-        $interconnect->servers()->attach($server->id);
 
         return Redirect::back()->with('success', 'Interconnect created.');
     }
@@ -111,11 +125,23 @@ class ServerInterconnectController extends Controller
         $this->authorizeOwnerOrAdmin($request, $server, 'Only the server owner or an administrator can manage interconnects.');
         $this->authorizeInterconnectAccess($server, $interconnect);
 
-        if ($interconnect->servers()->where('server_id', $server->id)->exists()) {
+        $alreadyMember = DB::transaction(function () use ($request, $server, $interconnect): bool {
+            $lockedServer = Server::query()->lockForUpdate()->findOrFail($server->id);
+            $this->authorizeOwnerOrAdmin($request, $lockedServer, 'Only the server owner or an administrator can manage interconnects.');
+            $this->authorizeInterconnectAccess($lockedServer, $interconnect);
+
+            if ($interconnect->servers()->where('server_id', $lockedServer->id)->exists()) {
+                return true;
+            }
+
+            $interconnect->servers()->attach($lockedServer->id);
+
+            return false;
+        });
+
+        if ($alreadyMember) {
             return Redirect::back()->with('success', 'Already a member.');
         }
-
-        $interconnect->servers()->attach($server->id);
 
         return Redirect::back()->with('success', 'Joined interconnect.');
     }
@@ -145,21 +171,47 @@ class ServerInterconnectController extends Controller
             'server_id' => ['required', 'integer', 'exists:servers,id'],
         ]);
 
-        $targetServer = Server::query()->findOrFail($validated['server_id']);
+        $targetServerId = (int) $validated['server_id'];
 
-        abort_unless(
-            $targetServer->user_id === $server->user_id && $targetServer->node_id === $server->node_id,
-            422,
-            'The server must belong to the same owner and be on the same node.',
-        );
+        [$alreadyMember, $targetServerName] = DB::transaction(function () use ($request, $server, $interconnect, $targetServerId): array {
+            $serverIds = array_values(array_unique([$server->id, $targetServerId]));
+            sort($serverIds);
 
-        if ($interconnect->servers()->where('server_id', $targetServer->id)->exists()) {
+            $lockedServers = Server::query()
+                ->whereIn('id', $serverIds)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+
+            $lockedServer = $lockedServers->get($server->id);
+            $lockedTargetServer = $lockedServers->get($targetServerId);
+
+            abort_if($lockedServer === null || $lockedTargetServer === null, 404);
+
+            $this->authorizeOwnerOrAdmin($request, $lockedServer, 'Only the server owner or an administrator can manage interconnects.');
+            $this->authorizeInterconnectAccess($lockedServer, $interconnect);
+
+            abort_unless(
+                $lockedTargetServer->user_id === $lockedServer->user_id && $lockedTargetServer->node_id === $lockedServer->node_id,
+                422,
+                'The server must belong to the same owner and be on the same node.',
+            );
+
+            if ($interconnect->servers()->where('server_id', $lockedTargetServer->id)->exists()) {
+                return [true, $lockedTargetServer->name];
+            }
+
+            $interconnect->servers()->attach($lockedTargetServer->id);
+
+            return [false, $lockedTargetServer->name];
+        });
+
+        if ($alreadyMember) {
             return Redirect::back()->with('success', 'Server is already a member.');
         }
 
-        $interconnect->servers()->attach($targetServer->id);
-
-        return Redirect::back()->with('success', "{$targetServer->name} added to interconnect.");
+        return Redirect::back()->with('success', "{$targetServerName} added to interconnect.");
     }
 
     public function removeServer(Request $request, Server $server, Interconnect $interconnect): RedirectResponse

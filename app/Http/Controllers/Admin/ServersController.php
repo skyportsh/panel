@@ -8,6 +8,7 @@ use App\Http\Requests\Admin\UpdateServerRequest;
 use App\Http\Requests\Admin\UpdateServerStartupRequest;
 use App\Models\Allocation;
 use App\Models\Cargo;
+use App\Models\Interconnect;
 use App\Models\Node;
 use App\Models\Server;
 use App\Models\User;
@@ -274,6 +275,8 @@ class ServersController extends Controller
 
         DB::transaction(function () use ($server, $validated): void {
             $lockedServer = Server::query()->lockForUpdate()->findOrFail($server->id);
+            $previousUserId = (int) $lockedServer->user_id;
+            $newUserId = (int) $validated['user_id'];
             $previousAllocationId = $lockedServer->allocation_id;
             $newAllocationId = (int) $validated['allocation_id'];
 
@@ -284,6 +287,23 @@ class ServersController extends Controller
             );
 
             $lockedServer->update($validated);
+
+            if ($previousUserId !== $newUserId) {
+                $attachedInterconnectIds = $lockedServer->interconnects()
+                    ->pluck('interconnects.id')
+                    ->all();
+
+                $lockedServer->interconnects()->detach();
+
+                if ($attachedInterconnectIds !== []) {
+                    Interconnect::query()
+                        ->whereIn('id', $attachedInterconnectIds)
+                        ->doesntHave('servers')
+                        ->delete();
+                }
+
+                $lockedServer->serverUsers()->delete();
+            }
 
             if ($previousAllocationId !== null && $previousAllocationId !== $newAllocationId) {
                 Allocation::query()

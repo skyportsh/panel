@@ -2,10 +2,12 @@
 
 use App\Models\Allocation;
 use App\Models\Cargo;
+use App\Models\Interconnect;
 use App\Models\Location;
 use App\Models\Node;
 use App\Models\NodeCredential;
 use App\Models\Server;
+use App\Models\ServerUser;
 use App\Models\User;
 use App\Services\ServerConfigurationService;
 use Illuminate\Support\Facades\Http;
@@ -838,4 +840,316 @@ test('admin can change the variables of an existing server', function () {
     ])->assertSessionHasNoErrors();
 
     expect($server->refresh()->variables['MINECRAFT_VERSION'])->toBe('');
+});
+
+test('reassigning server ownership detaches old owner interconnects, prunes empty ones, removes subusers, and syncs clean payload', function () {
+    Http::fake([
+        'http://node.example.com:2800/api/daemon/servers/sync' => Http::response([
+            'ok' => true,
+        ]),
+    ]);
+
+    $admin = User::factory()->create(['is_admin' => true]);
+    $dependencies = serverDependencies();
+    $dependencies['node']->forceFill([
+        'daemon_uuid' => '550e8400-e29b-41d4-a716-446655440010',
+        'daemon_port' => 2800,
+        'fqdn' => 'node.example.com',
+        'use_ssl' => false,
+    ])->save();
+    NodeCredential::factory()->create([
+        'daemon_callback_token' => 'callback-token',
+        'node_id' => $dependencies['node']->id,
+    ]);
+
+    $oldOwner = $dependencies['user'];
+    $newOwner = User::factory()->create();
+    $subuser = User::factory()->create();
+
+    $server = Server::factory()->create([
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $dependencies['allocation']->id,
+        'node_id' => $dependencies['node']->id,
+        'user_id' => $oldOwner->id,
+    ]);
+    $siblingAllocation = Allocation::factory()->create(['node_id' => $dependencies['node']->id]);
+    $siblingServer = Server::factory()->create([
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $siblingAllocation->id,
+        'node_id' => $dependencies['node']->id,
+        'user_id' => $oldOwner->id,
+    ]);
+
+    $soloInterconnect = Interconnect::factory()->create([
+        'user_id' => $oldOwner->id,
+        'node_id' => $dependencies['node']->id,
+        'name' => 'solo-net',
+    ]);
+    $soloInterconnect->servers()->attach($server->id);
+
+    $sharedInterconnect = Interconnect::factory()->create([
+        'user_id' => $oldOwner->id,
+        'node_id' => $dependencies['node']->id,
+        'name' => 'shared-net',
+    ]);
+    $sharedInterconnect->servers()->attach([$server->id, $siblingServer->id]);
+
+    ServerUser::factory()->create([
+        'server_id' => $server->id,
+        'user_id' => $subuser->id,
+        'permissions' => [ServerUser::PERMISSION_CONSOLE, ServerUser::PERMISSION_FILES],
+    ]);
+    ServerUser::factory()->create([
+        'server_id' => $server->id,
+        'user_id' => $newOwner->id,
+        'permissions' => [ServerUser::PERMISSION_CONSOLE],
+    ]);
+
+    actingAs($admin);
+
+    patch("/admin/servers/{$server->id}", [
+        'name' => $server->name,
+        'user_id' => $newOwner->id,
+        'node_id' => $dependencies['node']->id,
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $dependencies['allocation']->id,
+        'memory_mib' => $server->memory_mib,
+        'cpu_limit' => $server->cpu_limit,
+        'disk_mib' => $server->disk_mib,
+    ])
+        ->assertRedirect()
+        ->assertSessionHas('success', 'Server updated. skyportd saved the new server state.');
+
+    $server->refresh();
+
+    expect($server->user_id)->toBe($newOwner->id);
+    expect($server->interconnects()->count())->toBe(0);
+    expect(Interconnect::query()->find($soloInterconnect->id))->toBeNull();
+    expect(Interconnect::query()->find($sharedInterconnect->id))->not->toBeNull();
+    expect($sharedInterconnect->servers()->pluck('servers.id')->all())->toBe([$siblingServer->id]);
+    expect($server->serverUsers()->count())->toBe(0);
+
+    Http::assertSent(function ($request) use ($server, $newOwner) {
+        return $request->method() === 'POST'
+            && $request->url() === 'http://node.example.com:2800/api/daemon/servers/sync'
+            && $request['server']['id'] === $server->id
+            && $request['server']['user']['id'] === $newOwner->id
+            && $request['server']['interconnects'] === [];
+    });
+
+    actingAs($subuser);
+    get("/server/{$server->id}/console")->assertForbidden();
+    get("/api/client/servers/{$server->id}/websocket")->assertForbidden();
+
+    actingAs($oldOwner);
+    get("/server/{$server->id}/console")->assertForbidden();
+    get("/api/client/servers/{$server->id}/websocket")->assertForbidden();
+
+    actingAs($newOwner);
+    get("/server/{$server->id}/console")->assertOk();
+    get("/api/client/servers/{$server->id}/websocket")->assertOk();
+});
+
+test('updating a server without changing ownership preserves interconnects and subusers', function () {
+    Http::fake([
+        'http://node.example.com:2800/api/daemon/servers/sync' => Http::response([
+            'ok' => true,
+        ]),
+    ]);
+
+    $admin = User::factory()->create(['is_admin' => true]);
+    $dependencies = serverDependencies();
+    $dependencies['node']->forceFill([
+        'daemon_uuid' => '550e8400-e29b-41d4-a716-446655440011',
+        'daemon_port' => 2800,
+        'fqdn' => 'node.example.com',
+        'use_ssl' => false,
+    ])->save();
+    NodeCredential::factory()->create([
+        'daemon_callback_token' => 'callback-token',
+        'node_id' => $dependencies['node']->id,
+    ]);
+
+    $owner = $dependencies['user'];
+    $subuser = User::factory()->create();
+
+    $server = Server::factory()->create([
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $dependencies['allocation']->id,
+        'node_id' => $dependencies['node']->id,
+        'user_id' => $owner->id,
+    ]);
+
+    $interconnect = Interconnect::factory()->create([
+        'user_id' => $owner->id,
+        'node_id' => $dependencies['node']->id,
+        'name' => 'kept-net',
+    ]);
+    $interconnect->servers()->attach($server->id);
+
+    ServerUser::factory()->create([
+        'server_id' => $server->id,
+        'user_id' => $subuser->id,
+        'permissions' => [ServerUser::PERMISSION_CONSOLE],
+    ]);
+
+    actingAs($admin);
+
+    patch("/admin/servers/{$server->id}", [
+        'name' => 'Renamed Server',
+        'user_id' => (string) $owner->id,
+        'node_id' => $dependencies['node']->id,
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $dependencies['allocation']->id,
+        'memory_mib' => 4096,
+        'cpu_limit' => 200,
+        'disk_mib' => 20480,
+    ])
+        ->assertRedirect()
+        ->assertSessionHas('success', 'Server updated. skyportd saved the new server state.');
+
+    $server->refresh();
+
+    expect($server->interconnects()->pluck('interconnects.id')->all())->toBe([$interconnect->id]);
+    expect($server->serverUsers()->where('user_id', $subuser->id)->exists())->toBeTrue();
+
+    Http::assertSent(function ($request) use ($server, $interconnect) {
+        return $request->method() === 'POST'
+            && $request->url() === 'http://node.example.com:2800/api/daemon/servers/sync'
+            && $request['server']['id'] === $server->id
+            && $request['server']['interconnects'] === [
+                ['id' => $interconnect->id, 'name' => 'kept-net'],
+            ];
+    });
+});
+
+test('server configuration payload excludes interconnects belonging to another owner or node', function () {
+    $dependencies = serverDependencies();
+    $otherDependencies = serverDependencies();
+
+    $server = Server::factory()->create([
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $dependencies['allocation']->id,
+        'node_id' => $dependencies['node']->id,
+        'user_id' => $dependencies['user']->id,
+    ]);
+
+    $foreignOwnerInterconnect = Interconnect::factory()->create([
+        'user_id' => $otherDependencies['user']->id,
+        'node_id' => $dependencies['node']->id,
+        'name' => 'foreign-owner-net',
+    ]);
+    $foreignNodeInterconnect = Interconnect::factory()->create([
+        'user_id' => $dependencies['user']->id,
+        'node_id' => $otherDependencies['node']->id,
+        'name' => 'foreign-node-net',
+    ]);
+    $validInterconnect = Interconnect::factory()->create([
+        'user_id' => $dependencies['user']->id,
+        'node_id' => $dependencies['node']->id,
+        'name' => 'valid-net',
+    ]);
+
+    $server->interconnects()->attach([
+        $foreignOwnerInterconnect->id,
+        $foreignNodeInterconnect->id,
+        $validInterconnect->id,
+    ]);
+
+    $payload = app(ServerConfigurationService::class)->payload($server->fresh());
+
+    expect($payload['interconnects'])->toBe([
+        ['id' => $validInterconnect->id, 'name' => 'valid-net'],
+    ]);
+});
+
+test('reassigning a server with no interconnects or subusers succeeds cleanly', function () {
+    Http::fake();
+
+    $admin = User::factory()->create(['is_admin' => true]);
+    $dependencies = serverDependencies();
+    $newOwner = User::factory()->create();
+
+    $server = Server::factory()->create([
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $dependencies['allocation']->id,
+        'node_id' => $dependencies['node']->id,
+        'user_id' => $dependencies['user']->id,
+    ]);
+
+    actingAs($admin);
+
+    patch("/admin/servers/{$server->id}", [
+        'name' => $server->name,
+        'user_id' => $newOwner->id,
+        'node_id' => $dependencies['node']->id,
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $dependencies['allocation']->id,
+        'memory_mib' => $server->memory_mib,
+        'cpu_limit' => $server->cpu_limit,
+        'disk_mib' => $server->disk_mib,
+    ])->assertRedirect();
+
+    expect($server->fresh()?->user_id)->toBe($newOwner->id);
+    expect($server->interconnects()->count())->toBe(0);
+    expect($server->serverUsers()->count())->toBe(0);
+});
+
+test('failed ownership update rolls back interconnect and subuser cleanup', function () {
+    Http::fake();
+
+    $admin = User::factory()->create(['is_admin' => true]);
+    $dependencies = serverDependencies();
+    $newOwner = User::factory()->create();
+    $subuser = User::factory()->create();
+
+    $server = Server::factory()->create([
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $dependencies['allocation']->id,
+        'node_id' => $dependencies['node']->id,
+        'user_id' => $dependencies['user']->id,
+    ]);
+
+    $takenAllocation = Allocation::factory()->create(['node_id' => $dependencies['node']->id]);
+    $otherServer = Server::factory()->create([
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $takenAllocation->id,
+        'node_id' => $dependencies['node']->id,
+        'user_id' => $newOwner->id,
+    ]);
+    $takenAllocation->update(['server_id' => $otherServer->id]);
+
+    $interconnect = Interconnect::factory()->create([
+        'user_id' => $dependencies['user']->id,
+        'node_id' => $dependencies['node']->id,
+        'name' => 'rollback-net',
+    ]);
+    $interconnect->servers()->attach($server->id);
+
+    ServerUser::factory()->create([
+        'server_id' => $server->id,
+        'user_id' => $subuser->id,
+        'permissions' => [ServerUser::PERMISSION_CONSOLE],
+    ]);
+
+    actingAs($admin);
+
+    patch("/admin/servers/{$server->id}", [
+        'name' => $server->name,
+        'user_id' => $newOwner->id,
+        'node_id' => $dependencies['node']->id,
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $takenAllocation->id,
+        'memory_mib' => $server->memory_mib,
+        'cpu_limit' => $server->cpu_limit,
+        'disk_mib' => $server->disk_mib,
+    ])->assertUnprocessable();
+
+    $server->refresh();
+
+    expect($server->user_id)->toBe($dependencies['user']->id);
+    expect($server->interconnects()->pluck('interconnects.id')->all())->toBe([$interconnect->id]);
+    expect(Interconnect::query()->find($interconnect->id))->not->toBeNull();
+    expect($server->serverUsers()->where('user_id', $subuser->id)->exists())->toBeTrue();
+    Http::assertNothingSent();
 });

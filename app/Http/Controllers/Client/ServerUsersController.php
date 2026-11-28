@@ -9,6 +9,7 @@ use App\Models\ServerUser;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redirect;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -68,30 +69,39 @@ class ServerUsersController extends Controller
             'permissions.min' => 'Please select at least one permission.',
         ]);
 
-        $targetUser = User::query()->where('email', $validated['email'])->first();
+        $targetUser = User::query()->where('email', $validated['email'])->firstOrFail();
 
-        if ($targetUser->id === $server->user_id) {
+        $errorMessage = DB::transaction(function () use ($request, $server, $targetUser, $validated): ?string {
+            $lockedServer = Server::query()->lockForUpdate()->findOrFail($server->id);
+            $this->authorizeOwnerOrAdmin($request, $lockedServer, 'Only the server owner or an admin can manage users.');
+
+            if ($targetUser->id === $lockedServer->user_id) {
+                return 'You cannot add yourself as a subuser.';
+            }
+
+            $existing = ServerUser::query()
+                ->where('server_id', $lockedServer->id)
+                ->where('user_id', $targetUser->id)
+                ->exists();
+
+            if ($existing) {
+                return 'This user already has access to this server.';
+            }
+
+            ServerUser::query()->create([
+                'server_id' => $lockedServer->id,
+                'user_id' => $targetUser->id,
+                'permissions' => $validated['permissions'],
+            ]);
+
+            return null;
+        });
+
+        if ($errorMessage !== null) {
             return Redirect::back()->withErrors([
-                'email' => 'You cannot add yourself as a subuser.',
+                'email' => $errorMessage,
             ]);
         }
-
-        $existing = ServerUser::query()
-            ->where('server_id', $server->id)
-            ->where('user_id', $targetUser->id)
-            ->first();
-
-        if ($existing) {
-            return Redirect::back()->withErrors([
-                'email' => 'This user already has access to this server.',
-            ]);
-        }
-
-        ServerUser::query()->create([
-            'server_id' => $server->id,
-            'user_id' => $targetUser->id,
-            'permissions' => $validated['permissions'],
-        ]);
 
         return Redirect::back()->with('success', "{$targetUser->name} has been added.");
     }
