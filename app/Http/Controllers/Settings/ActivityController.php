@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Settings;
 use App\Http\Controllers\Controller;
 use App\Models\UserActivity;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -18,6 +19,12 @@ class ActivityController extends Controller
             ->latest()
             ->paginate(5)
             ->through(function (UserActivity $activity): array {
+                $context = Arr::except($activity->context ?? [], [
+                    'admin_audit',
+                    'target_user_id',
+                    'account_matched',
+                ]);
+
                 return [
                     'id' => $activity->id,
                     'action' => $activity->action,
@@ -26,7 +33,7 @@ class ActivityController extends Controller
                     'path' => $activity->path,
                     'statusCode' => $activity->status_code,
                     'userAgent' => $activity->user_agent,
-                    'context' => $activity->context ?? [],
+                    'context' => $context,
                     'createdAt' => $activity->created_at?->toIso8601String(),
                 ];
             })

@@ -8,6 +8,7 @@ use App\Models\NodeCredential;
 use App\Models\Server;
 use App\Models\ServerUser;
 use App\Models\User;
+use App\Models\UserActivity;
 use Inertia\Testing\AssertableInertia as Assert;
 
 use function Pest\Laravel\actingAs;
@@ -50,7 +51,7 @@ function serverUsersTestDependencies(): array
     ];
 }
 
-test('server owner can view the users page', function () {
+test('server owner can view the users page with granular permission groups', function () {
     $deps = serverUsersTestDependencies();
 
     actingAs($deps['user']);
@@ -60,8 +61,10 @@ test('server owner can view the users page', function () {
         ->assertInertia(fn (Assert $page) => $page
             ->component('server/users')
             ->where('isOwner', true)
+            ->where('canManage', true)
             ->has('subusers', 0)
-            ->has('availablePermissions', 7));
+            ->has('permissionGroups', 6)
+            ->has('availablePermissions', count(ServerUser::availablePermissions())));
 });
 
 test('other users cannot view the users page', function () {
@@ -72,33 +75,51 @@ test('other users cannot view the users page', function () {
     get("/server/{$deps['server']->id}/users")->assertForbidden();
 });
 
-test('subuser can view the users page', function () {
+test('subuser with user read permission can view the users page without user identity leakage', function () {
     $deps = serverUsersTestDependencies();
-    $subuser = User::factory()->create();
+    $subuser = User::factory()->create([
+        'name' => 'Hidden Real Name',
+        'email' => 'subuser@example.com',
+    ]);
 
     ServerUser::factory()->create([
         'server_id' => $deps['server']->id,
         'user_id' => $subuser->id,
-        'permissions' => ['console', 'users'],
+        'email' => 'subuser@example.com',
+        'permissions' => [ServerUser::PERMISSION_CONTROL_CONSOLE, ServerUser::PERMISSION_USER_READ],
     ]);
 
     actingAs($subuser);
 
-    get("/server/{$deps['server']->id}/users")->assertOk();
+    get("/server/{$deps['server']->id}/users")
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('canManage', false)
+            ->has('subusers', 1)
+            ->where('subusers.0.email', 'subuser@example.com')
+            ->missing('subusers.0.user')
+            ->missing('subusers.0.user_id'));
 });
 
-test('server owner can add a subuser', function () {
+test('server owner can add an existing subuser with granular permissions', function () {
     $deps = serverUsersTestDependencies();
-    $newUser = User::factory()->create(['email' => 'new@example.com']);
+    $newUser = User::factory()->create([
+        'name' => 'Secret Member Name',
+        'email' => 'new@example.com',
+    ]);
 
     actingAs($deps['user']);
 
-    post("/server/{$deps['server']->id}/users", [
-        'email' => 'new@example.com',
-        'permissions' => ['console', 'files'],
-    ])
+    $response = post("/server/{$deps['server']->id}/users", [
+        'email' => '  NEW@example.com ',
+        'permissions' => [ServerUser::PERMISSION_CONTROL_CONSOLE, ServerUser::PERMISSION_FILE_READ],
+    ]);
+
+    $response
         ->assertRedirect()
-        ->assertSessionHas('success');
+        ->assertSessionHas('success', 'Subuser permissions saved. If an account matches this email address, access has been granted.');
+
+    expect(session('success'))->not->toContain('Secret Member Name');
 
     $su = ServerUser::query()
         ->where('server_id', $deps['server']->id)
@@ -106,7 +127,86 @@ test('server owner can add a subuser', function () {
         ->first();
 
     expect($su)->not->toBeNull();
-    expect($su->permissionList())->toBe(['console', 'files']);
+    expect($su->email)->toBe('new@example.com');
+    expect($su->permissionList())->toBe([ServerUser::PERMISSION_CONTROL_CONSOLE, ServerUser::PERMISSION_FILE_READ]);
+});
+
+test('adding an unknown email does not reveal whether the user exists', function () {
+    $deps = serverUsersTestDependencies();
+    $existing = User::factory()->create([
+        'name' => 'Existing Person',
+        'email' => 'existing-person@example.com',
+    ]);
+
+    actingAs($deps['user']);
+
+    $existingResponse = post("/server/{$deps['server']->id}/users", [
+        'email' => 'existing-person@example.com',
+        'permissions' => [ServerUser::PERMISSION_CONTROL_CONSOLE],
+    ]);
+
+    $unknownResponse = post("/server/{$deps['server']->id}/users", [
+        'email' => 'nonexistent@example.com',
+        'permissions' => [ServerUser::PERMISSION_CONTROL_CONSOLE],
+    ]);
+
+    $existingResponse->assertRedirect()->assertSessionHasNoErrors();
+    $unknownResponse->assertRedirect()->assertSessionHasNoErrors();
+
+    expect($unknownResponse->getSession()->get('success'))
+        ->toBe($existingResponse->getSession()->get('success'));
+
+    $unknownRow = ServerUser::query()
+        ->where('server_id', $deps['server']->id)
+        ->where('email', 'nonexistent@example.com')
+        ->first();
+
+    expect($unknownRow)->not->toBeNull();
+    expect($unknownRow?->user_id)->toBeNull();
+
+    // Both cards look identical in Inertia props (only email + permissions, no name or match status)
+    get("/server/{$deps['server']->id}/users")
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->has('subusers', 2)
+            ->where('subusers.0.permissions', [ServerUser::PERMISSION_CONTROL_CONSOLE])
+            ->where('subusers.1.permissions', [ServerUser::PERMISSION_CONTROL_CONSOLE])
+            ->missing('subusers.0.user')
+            ->missing('subusers.1.user')
+            ->missing('subusers.0.account_matched')
+            ->missing('subusers.1.account_matched'));
+
+    // Self-service activity log does not expose target_user_id or account_matched either
+    get('/settings/activity')
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->has('activities', 2)
+            ->missing('activities.0.context.admin_audit')
+            ->missing('activities.0.context.account_matched')
+            ->missing('activities.0.context.target_user_id'));
+
+    // Existing user still works normally
+    expect(ServerUser::query()->where('server_id', $deps['server']->id)->where('user_id', $existing->id)->exists())->toBeTrue();
+});
+
+test('unmatched subuser invite is not claimed by unverified registration', function () {
+    $deps = serverUsersTestDependencies();
+
+    actingAs($deps['user']);
+
+    post("/server/{$deps['server']->id}/users", [
+        'email' => 'future@example.com',
+        'permissions' => [ServerUser::PERMISSION_CONTROL_CONSOLE],
+    ])->assertRedirect();
+
+    $squatter = User::factory()->create([
+        'email' => 'future@example.com',
+        'email_verified_at' => null,
+    ]);
+
+    actingAs($squatter);
+
+    get("/server/{$deps['server']->id}/console")->assertForbidden();
 });
 
 test('cannot add yourself as a subuser', function () {
@@ -116,70 +216,57 @@ test('cannot add yourself as a subuser', function () {
 
     post("/server/{$deps['server']->id}/users", [
         'email' => $deps['user']->email,
-        'permissions' => ['console'],
+        'permissions' => [ServerUser::PERMISSION_CONTROL_CONSOLE],
     ])->assertSessionHasErrors('email');
 });
 
-test('cannot add a user who already has access', function () {
-    $deps = serverUsersTestDependencies();
-    $existing = User::factory()->create();
-
-    ServerUser::factory()->create([
-        'server_id' => $deps['server']->id,
-        'user_id' => $existing->id,
-    ]);
-
-    actingAs($deps['user']);
-
-    post("/server/{$deps['server']->id}/users", [
-        'email' => $existing->email,
-        'permissions' => ['console'],
-    ])->assertSessionHasErrors('email');
-});
-
-test('cannot add a user with an unknown email', function () {
+test('cannot add the same email twice to the same server', function () {
     $deps = serverUsersTestDependencies();
 
     actingAs($deps['user']);
 
     post("/server/{$deps['server']->id}/users", [
-        'email' => 'nonexistent@example.com',
-        'permissions' => ['console'],
+        'email' => 'duplicate@example.com',
+        'permissions' => [ServerUser::PERMISSION_CONTROL_CONSOLE],
+    ])->assertSessionHasNoErrors();
+
+    post("/server/{$deps['server']->id}/users", [
+        'email' => 'duplicate@example.com',
+        'permissions' => [ServerUser::PERMISSION_FILE_READ],
     ])->assertSessionHasErrors('email');
 });
 
-test('server owner can update permissions', function () {
+test('server owner can update permissions and remove both linked and unlinked subusers', function () {
     $deps = serverUsersTestDependencies();
-    $subuser = User::factory()->create();
-
-    $su = ServerUser::factory()->create([
-        'server_id' => $deps['server']->id,
-        'user_id' => $subuser->id,
-        'permissions' => ['console'],
-    ]);
 
     actingAs($deps['user']);
+
+    post("/server/{$deps['server']->id}/users", [
+        'email' => 'ghost@example.com',
+        'permissions' => [ServerUser::PERMISSION_CONTROL_CONSOLE],
+    ])->assertRedirect();
+
+    $su = ServerUser::query()
+        ->where('server_id', $deps['server']->id)
+        ->where('email', 'ghost@example.com')
+        ->firstOrFail();
 
     patch("/server/{$deps['server']->id}/users/{$su->id}", [
-        'permissions' => ['console', 'files', 'power'],
+        'permissions' => [
+            ServerUser::PERMISSION_CONTROL_CONSOLE,
+            ServerUser::PERMISSION_FILE_READ,
+            ServerUser::PERMISSION_CONTROL_START,
+        ],
     ])
         ->assertRedirect()
         ->assertSessionHas('success', 'Permissions updated.');
 
     $su->refresh();
-    expect($su->permissionList())->toBe(['console', 'files', 'power']);
-});
-
-test('server owner can remove a subuser', function () {
-    $deps = serverUsersTestDependencies();
-    $subuser = User::factory()->create();
-
-    $su = ServerUser::factory()->create([
-        'server_id' => $deps['server']->id,
-        'user_id' => $subuser->id,
+    expect($su->permissionList())->toBe([
+        ServerUser::PERMISSION_CONTROL_CONSOLE,
+        ServerUser::PERMISSION_FILE_READ,
+        ServerUser::PERMISSION_CONTROL_START,
     ]);
-
-    actingAs($deps['user']);
 
     delete("/server/{$deps['server']->id}/users/{$su->id}")
         ->assertRedirect()
@@ -197,7 +284,7 @@ test('admin can add subusers to any server', function () {
 
     post("/server/{$deps['server']->id}/users", [
         'email' => 'admin-added@example.com',
-        'permissions' => ['console'],
+        'permissions' => [ServerUser::PERMISSION_CONTROL_CONSOLE],
     ])
         ->assertRedirect()
         ->assertSessionHas('success');
@@ -213,7 +300,7 @@ test('admin can add subusers to any server', function () {
             ->where('canManage', true));
 });
 
-test('must select at least one permission', function () {
+test('must select at least one valid granular permission', function () {
     $deps = serverUsersTestDependencies();
     $newUser = User::factory()->create();
 
@@ -223,9 +310,14 @@ test('must select at least one permission', function () {
         'email' => $newUser->email,
         'permissions' => [],
     ])->assertSessionHasErrors('permissions');
+
+    post("/server/{$deps['server']->id}/users", [
+        'email' => $newUser->email,
+        'permissions' => ['invalid.permission'],
+    ])->assertSessionHasErrors('permissions.0');
 });
 
-test('subuser with users permission cannot manage subusers', function () {
+test('subuser with user read permission cannot manage subusers', function () {
     $deps = serverUsersTestDependencies();
     $subuser = User::factory()->create();
     $target = User::factory()->create(['email' => 'target@example.com']);
@@ -233,21 +325,73 @@ test('subuser with users permission cannot manage subusers', function () {
     $su = ServerUser::factory()->create([
         'server_id' => $deps['server']->id,
         'user_id' => $subuser->id,
-        'permissions' => [ServerUser::PERMISSION_USERS, ServerUser::PERMISSION_SETTINGS],
+        'email' => $subuser->email,
+        'permissions' => [ServerUser::PERMISSION_USER_READ, ServerUser::PERMISSION_SETTINGS_READ],
     ]);
 
     actingAs($subuser);
 
     post("/server/{$deps['server']->id}/users", [
         'email' => 'target@example.com',
-        'permissions' => ['console'],
+        'permissions' => [ServerUser::PERMISSION_CONTROL_CONSOLE],
+    ])->assertForbidden();
+
+    post("/server/{$deps['server']->id}/users", [
+        'email' => 'not-an-email',
+        'permissions' => ['invalid.permission'],
     ])->assertForbidden();
 
     patch("/server/{$deps['server']->id}/users/{$su->id}", [
-        'permissions' => ['console'],
+        'permissions' => [ServerUser::PERMISSION_CONTROL_CONSOLE],
+    ])->assertForbidden();
+
+    patch("/server/{$deps['server']->id}/users/{$su->id}", [
+        'permissions' => ['invalid.permission'],
     ])->assertForbidden();
 
     delete("/server/{$deps['server']->id}/users/{$su->id}")->assertForbidden();
 
     expect(ServerUser::query()->where('user_id', $target->id)->exists())->toBeFalse();
+});
+
+test('subuser additions, updates, and removals are logged for admins', function () {
+    $deps = serverUsersTestDependencies();
+    $existing = User::factory()->create(['email' => 'logged@example.com']);
+
+    actingAs($deps['user']);
+
+    post("/server/{$deps['server']->id}/users", [
+        'email' => 'logged@example.com',
+        'permissions' => [ServerUser::PERMISSION_CONTROL_CONSOLE],
+    ])->assertRedirect();
+
+    post("/server/{$deps['server']->id}/users", [
+        'email' => 'logged@example.com',
+        'permissions' => [ServerUser::PERMISSION_CONTROL_CONSOLE],
+    ])->assertSessionHasErrors('email');
+
+    $su = ServerUser::query()->where('user_id', $existing->id)->firstOrFail();
+
+    patch("/server/{$deps['server']->id}/users/{$su->id}", [
+        'permissions' => [ServerUser::PERMISSION_CONTROL_CONSOLE, ServerUser::PERMISSION_FILE_READ],
+    ])->assertRedirect();
+
+    delete("/server/{$deps['server']->id}/users/{$su->id}")->assertRedirect();
+
+    $logs = UserActivity::query()
+        ->where('user_id', $deps['user']->id)
+        ->orderBy('id')
+        ->get();
+
+    expect($logs)->toHaveCount(4);
+    expect($logs[0]->action)->toBe('Added server subuser');
+    expect($logs[0]->context['target_email'])->toBe('logged@example.com');
+    expect($logs[0]->context['admin_audit']['account_matched'])->toBeTrue();
+    expect($logs[1]->action)->toBe('Rejected server subuser request');
+    expect($logs[1]->context['outcome'])->toBe('duplicate_rejected');
+    expect($logs[2]->action)->toBe('Updated server subuser permissions');
+    expect($logs[2]->context['previous_permissions'])->toBe([ServerUser::PERMISSION_CONTROL_CONSOLE]);
+    expect($logs[2]->context['permissions'])->toBe([ServerUser::PERMISSION_CONTROL_CONSOLE, ServerUser::PERMISSION_FILE_READ]);
+    expect($logs[3]->action)->toBe('Removed server subuser');
+    expect($logs[3]->context['removed_permissions'])->toBe([ServerUser::PERMISSION_CONTROL_CONSOLE, ServerUser::PERMISSION_FILE_READ]);
 });

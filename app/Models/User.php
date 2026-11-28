@@ -60,4 +60,9 @@ class User extends Authenticatable
     {
         return $this->hasMany(Server::class);
     }
+
+    public function serverUsers(): HasMany
+    {
+        return $this->hasMany(ServerUser::class);
+    }
 }

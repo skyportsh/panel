@@ -1,4 +1,4 @@
-import { Head } from "@inertiajs/react";
+import { Head, usePage } from "@inertiajs/react";
 import { AlertCircle, Play, RotateCw, Square, X } from "lucide-react";
 import {
 	type ComponentType,
@@ -35,6 +35,7 @@ import { PlaceholderPattern } from "@/components/ui/placeholder-pattern";
 import { toast } from "@/components/ui/sonner";
 import { Spinner } from "@/components/ui/spinner";
 import AppLayout from "@/layouts/app-layout";
+import { hasServerPermission } from "@/lib/server-permissions";
 import {
 	formatServerAddress,
 	powerActionsForState,
@@ -590,6 +591,11 @@ function ResourceUsageCard({
 }
 
 export default function ServerConsole({ server }: Props) {
+	const { serverAccess } = usePage().props;
+	const canStart = hasServerPermission(serverAccess, "control.start");
+	const canRestart = hasServerPermission(serverAccess, "control.restart");
+	const canStop = hasServerPermission(serverAccess, "control.stop");
+	const canKill = hasServerPermission(serverAccess, "control.kill");
 	const [runtimeState, setRuntimeState] = useState(server.status);
 	const [submittingAction, setSubmittingAction] =
 		useState<ServerPowerSignal | null>(null);
@@ -1140,31 +1146,37 @@ export default function ServerConsole({ server }: Props) {
 						</div>
 
 						<div className="flex flex-wrap items-center gap-2 xl:max-w-104 xl:justify-end">
-							<Button
-								disabled={!availability.start || submittingAction !== null}
-								onClick={() => void sendPowerSignal("start")}
-							>
-								<Play />
-								Start
-							</Button>
-							<Button
-								variant="secondary"
-								disabled={!availability.restart || submittingAction !== null}
-								onClick={() => void sendPowerSignal("restart")}
-							>
-								<RotateCw />
-								Restart
-							</Button>
-							{showKillInStopSlot ? (
+							{canStart ? (
+								<Button
+									disabled={!availability.start || submittingAction !== null}
+									onClick={() => void sendPowerSignal("start")}
+								>
+									<Play />
+									Start
+								</Button>
+							) : null}
+							{canRestart ? (
 								<Button
 									variant="secondary"
-									disabled={submittingAction !== null}
-									onClick={() => setConfirmingSignal("kill")}
+									disabled={!availability.restart || submittingAction !== null}
+									onClick={() => void sendPowerSignal("restart")}
 								>
-									<X />
-									Kill
+									<RotateCw />
+									Restart
 								</Button>
-							) : (
+							) : null}
+							{showKillInStopSlot ? (
+								canKill ? (
+									<Button
+										variant="secondary"
+										disabled={submittingAction !== null}
+										onClick={() => setConfirmingSignal("kill")}
+									>
+										<X />
+										Kill
+									</Button>
+								) : null
+							) : canStop ? (
 								<Button
 									variant="secondary"
 									disabled={!availability.stop || submittingAction !== null}
@@ -1173,7 +1185,7 @@ export default function ServerConsole({ server }: Props) {
 									<Square />
 									Stop
 								</Button>
-							)}
+							) : null}
 						</div>
 					</div>
 

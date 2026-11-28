@@ -41,6 +41,7 @@ class AuditLogController extends Controller
                     $q->where('action', 'like', "%{$search}%")
                         ->orWhere('path', 'like', "%{$search}%")
                         ->orWhere('method', 'like', "%{$search}%")
+                        ->orWhere('context', 'like', "%{$search}%")
                         ->orWhereHas(
                             'user',
                             fn ($userQuery) => $userQuery
@@ -49,7 +50,7 @@ class AuditLogController extends Controller
                         );
                 });
             })
-            ->when($type !== '', fn ($query) => match ($type) {
+            ->when($type !== '' && $type !== 'all', fn ($query) => match ($type) {
                 'admin' => $query->where('route_name', 'like', 'admin.%'),
                 'auth' => $query->whereIn('route_name', [
                     'login.store', 'logout', 'password.confirm.store',
@@ -59,6 +60,11 @@ class AuditLogController extends Controller
                 ]),
                 'account' => $query->whereIn('route_name', [
                     'profile.update', 'profile.destroy', 'user-password.update',
+                ]),
+                'subusers' => $query->whereIn('route_name', [
+                    'client.servers.users.store',
+                    'client.servers.users.update',
+                    'client.servers.users.destroy',
                 ]),
                 'server' => $query->where('route_name', 'like', 'client.%'),
                 default => $query,

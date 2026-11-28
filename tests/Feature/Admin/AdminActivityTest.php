@@ -58,3 +58,50 @@ it('paginates the activity page for admins', function () {
                 ->where('activities.data.0.action', 'Activity 1'),
         );
 });
+
+it('filters subuser activity logs by type and search in the admin panel', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $owner = User::factory()->create(['is_admin' => false]);
+
+    UserActivity::factory()->create([
+        'user_id' => $owner->id,
+        'action' => 'Added server subuser',
+        'route_name' => 'client.servers.users.store',
+        'method' => 'POST',
+        'path' => '/server/1/users',
+        'status_code' => 302,
+        'context' => [
+            'server_id' => 1,
+            'server_name' => 'Alpha Node',
+            'target_email' => 'teammate@example.com',
+            'permissions' => ['control.console', 'file.read'],
+            'outcome' => 'created',
+            'admin_audit' => [
+                'target_user_id' => null,
+                'account_matched' => false,
+            ],
+        ],
+    ]);
+
+    UserActivity::factory()->create([
+        'user_id' => $admin->id,
+        'action' => 'Updated panel settings',
+        'route_name' => 'admin.settings.update',
+        'method' => 'PATCH',
+        'path' => '/admin/settings',
+        'status_code' => 302,
+    ]);
+
+    $this->actingAs($admin)
+        ->get('/admin/activity?type=subusers&search=teammate@example.com')
+        ->assertOk()
+        ->assertInertia(
+            fn (Assert $page) => $page
+                ->where('filters.type', 'subusers')
+                ->where('filters.search', 'teammate@example.com')
+                ->has('activities.data', 1)
+                ->where('activities.data.0.action', 'Added server subuser')
+                ->where('activities.data.0.context.target_email', 'teammate@example.com')
+                ->where('activities.data.0.context.admin_audit.account_matched', false),
+        );
+});

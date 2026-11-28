@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Models\Server;
+use App\Models\ServerUser;
 use App\Models\User;
 use App\Services\AppSettingsService;
 use Illuminate\Http\Request;
@@ -70,9 +71,66 @@ class HandleInertiaRequests extends Middleware
                 AppSettingsService::class,
             )->announcementIcon(),
             'themeCSS' => fn (): ?string => $this->buildThemeCSS(),
+            'serverAccess' => fn (): ?array => $this->sharedServerAccess(
+                $request,
+            ),
             'serverSwitcher' => fn (): array => $this->sharedServerSwitcher(
                 $request,
             ),
+        ];
+    }
+
+    /**
+     * @return array{isOwner: bool, isAdmin: bool, canManageUsers: bool, permissions: list<string>}|null
+     */
+    protected function sharedServerAccess(Request $request): ?array
+    {
+        $user = $request->user();
+
+        if (! $user || ! Schema::hasTable('servers')) {
+            return null;
+        }
+
+        if (! preg_match('#^/server/(\d+)#', $request->getPathInfo(), $matches)) {
+            return null;
+        }
+
+        $routeServer = $request->route('server');
+        $server = $routeServer instanceof Server
+            ? $routeServer
+            : Server::query()->find((int) $matches[1]);
+
+        if (! $server) {
+            return null;
+        }
+
+        if ($user->is_admin || $server->user_id === $user->id) {
+            return [
+                'isOwner' => $server->user_id === $user->id,
+                'isAdmin' => (bool) $user->is_admin,
+                'canManageUsers' => true,
+                'permissions' => ['*'],
+            ];
+        }
+
+        if (! Schema::hasTable('server_users')) {
+            return null;
+        }
+
+        $serverUser = ServerUser::query()
+            ->where('server_id', $server->id)
+            ->where('user_id', $user->id)
+            ->first();
+
+        if (! $serverUser) {
+            return null;
+        }
+
+        return [
+            'isOwner' => false,
+            'isAdmin' => false,
+            'canManageUsers' => false,
+            'permissions' => $serverUser->expandedPermissions(),
         ];
     }
 
@@ -126,7 +184,19 @@ class HandleInertiaRequests extends Middleware
             }
         }
 
-        $baseQuery = $user->is_admin ? Server::query() : $user->servers();
+        $hasServerUsers = Schema::hasTable('server_users');
+        $baseQuery = $user->is_admin
+            ? Server::query()
+            : Server::query()->where(function ($query) use ($user, $hasServerUsers): void {
+                $query->where('user_id', $user->id);
+
+                if ($hasServerUsers) {
+                    $query->orWhereHas(
+                        'serverUsers',
+                        fn ($subQuery) => $subQuery->where('user_id', $user->id),
+                    );
+                }
+            });
 
         // 1. Fetch recently visited servers present in user's scope
         $recentServers = collect();

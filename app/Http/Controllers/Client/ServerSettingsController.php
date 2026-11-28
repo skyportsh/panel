@@ -26,7 +26,7 @@ class ServerSettingsController extends Controller
 
     public function show(Request $request, Server $server): Response
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_SETTINGS);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_SETTINGS_READ);
 
         $server->loadMissing(['cargo', 'node']);
         $effectiveDockerImage = CargoRuntimeImage::resolve(
@@ -78,7 +78,7 @@ class ServerSettingsController extends Controller
         UpdateServerGeneralRequest $request,
         Server $server,
     ): RedirectResponse {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_SETTINGS);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_SETTINGS_RENAME);
 
         $server->loadMissing(['allocation', 'cargo', 'node.credential', 'user']);
         $targetServer = clone $server;
@@ -104,7 +104,7 @@ class ServerSettingsController extends Controller
         UpdateServerStartupRequest $request,
         Server $server,
     ): RedirectResponse {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_SETTINGS);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_SETTINGS_STARTUP);
 
         $server->loadMissing(['allocation', 'cargo', 'node.credential', 'user']);
         $targetServer = clone $server;

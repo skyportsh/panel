@@ -1,4 +1,4 @@
-import { Head, router } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import {
     archive,
     contents as fileContents,
@@ -46,6 +46,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/sonner';
 import AppLayout from '@/layouts/app-layout';
 import { detectEditorLanguage } from '@/lib/file-editor-language';
+import { hasServerPermission } from '@/lib/server-permissions';
 import { home } from '@/routes';
 import { console as serverConsole } from '@/routes/client/servers';
 import type { BreadcrumbItem } from '@/types';
@@ -526,6 +527,9 @@ async function withMinimumDuration<T>(
 
 function FilesBulkActionBar({
     count,
+    canCreate,
+    canUpdate,
+    canDelete,
     onArchive,
     onCancel,
     onCopy,
@@ -534,6 +538,9 @@ function FilesBulkActionBar({
     onPermissions,
 }: {
     count: number;
+    canCreate: boolean;
+    canUpdate: boolean;
+    canDelete: boolean;
     onArchive: () => void;
     onCancel: () => void;
     onCopy: () => void;
@@ -570,38 +577,48 @@ function FilesBulkActionBar({
                         {count} item{count === 1 ? '' : 's'} selected
                     </span>
                     <div className="h-4 w-px bg-border" />
-                    <Button size="table" variant="secondary" onClick={onCopy}>
-                        <CopyIcon className="h-3.5 w-3.5" />
-                        Copy
-                    </Button>
-                    <Button size="table" variant="secondary" onClick={onMove}>
-                        <MoveRight className="h-3.5 w-3.5" />
-                        Move
-                    </Button>
-                    <Button
-                        size="table"
-                        variant="secondary"
-                        onClick={onPermissions}
-                    >
-                        <Shield className="h-3.5 w-3.5" />
-                        Permissions
-                    </Button>
-                    <Button
-                        size="table"
-                        variant="secondary"
-                        onClick={onArchive}
-                    >
-                        <Archive className="h-3.5 w-3.5" />
-                        Archive
-                    </Button>
-                    <Button
-                        size="table"
-                        variant="destructive"
-                        onClick={onDelete}
-                    >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Delete
-                    </Button>
+                    {canCreate ? (
+                        <Button size="table" variant="secondary" onClick={onCopy}>
+                            <CopyIcon className="h-3.5 w-3.5" />
+                            Copy
+                        </Button>
+                    ) : null}
+                    {canUpdate ? (
+                        <>
+                            <Button size="table" variant="secondary" onClick={onMove}>
+                                <MoveRight className="h-3.5 w-3.5" />
+                                Move
+                            </Button>
+                            <Button
+                                size="table"
+                                variant="secondary"
+                                onClick={onPermissions}
+                            >
+                                <Shield className="h-3.5 w-3.5" />
+                                Permissions
+                            </Button>
+                        </>
+                    ) : null}
+                    {canCreate ? (
+                        <Button
+                            size="table"
+                            variant="secondary"
+                            onClick={onArchive}
+                        >
+                            <Archive className="h-3.5 w-3.5" />
+                            Archive
+                        </Button>
+                    ) : null}
+                    {canDelete ? (
+                        <Button
+                            size="table"
+                            variant="destructive"
+                            onClick={onDelete}
+                        >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete
+                        </Button>
+                    ) : null}
                     <button
                         type="button"
                         onClick={onCancel}
@@ -811,6 +828,10 @@ export default function ServerFiles({
     directoryError,
     server,
 }: Props) {
+    const { serverAccess } = usePage().props;
+    const canCreate = hasServerPermission(serverAccess, 'file.create');
+    const canUpdate = hasServerPermission(serverAccess, 'file.update');
+    const canDelete = hasServerPermission(serverAccess, 'file.delete');
     const uploadInputRef = useRef<HTMLInputElement | null>(null);
     const [search, setSearch] = useState('');
     const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
@@ -857,6 +878,9 @@ export default function ServerFiles({
     const handleDragEnter = (e: React.DragEvent) => {
         e.preventDefault();
         e.stopPropagation();
+        if (!canCreate) {
+            return;
+        }
         dragCounter.current++;
         if (e.dataTransfer.types?.includes('Files')) {
             setIsDragOver(true);
@@ -866,6 +890,9 @@ export default function ServerFiles({
     const handleDragLeave = (e: React.DragEvent) => {
         e.preventDefault();
         e.stopPropagation();
+        if (!canCreate) {
+            return;
+        }
         dragCounter.current--;
         if (dragCounter.current === 0) {
             setIsDragOver(false);
@@ -882,6 +909,9 @@ export default function ServerFiles({
         e.stopPropagation();
         setIsDragOver(false);
         dragCounter.current = 0;
+        if (!canCreate) {
+            return;
+        }
         void uploadFiles(e.dataTransfer.files);
     };
 
@@ -1492,21 +1522,25 @@ export default function ServerFiles({
                             )}
                             Refresh
                         </Button>
-                        <Button
-                            variant="secondary"
-                            onClick={() => uploadInputRef.current?.click()}
-                        >
-                            <Upload className="h-3.5 w-3.5" />
-                            Upload
-                        </Button>
-                        <Button onClick={() => setCreateDirectoryOpen(true)}>
-                            <FolderPlus className="h-3.5 w-3.5" />
-                            New folder
-                        </Button>
-                        <Button onClick={() => setCreateFileOpen(true)}>
-                            <Plus className="h-3.5 w-3.5" />
-                            New file
-                        </Button>
+                        {canCreate ? (
+                            <>
+                                <Button
+                                    variant="secondary"
+                                    onClick={() => uploadInputRef.current?.click()}
+                                >
+                                    <Upload className="h-3.5 w-3.5" />
+                                    Upload
+                                </Button>
+                                <Button onClick={() => setCreateDirectoryOpen(true)}>
+                                    <FolderPlus className="h-3.5 w-3.5" />
+                                    New folder
+                                </Button>
+                                <Button onClick={() => setCreateFileOpen(true)}>
+                                    <Plus className="h-3.5 w-3.5" />
+                                    New file
+                                </Button>
+                            </>
+                        ) : null}
                     </div>
                 </div>
 
@@ -1528,7 +1562,7 @@ export default function ServerFiles({
                     columns={columns}
                     searchValue={search}
                     onSearch={setSearch}
-                    selectable
+                    selectable={canCreate || canUpdate || canDelete}
                     selectedIds={selectedRowIds}
                     onSelectedIdsChange={(ids) => {
                         setSelectedPaths(
@@ -1561,75 +1595,87 @@ export default function ServerFiles({
                                     <Pencil className="mr-2 h-4 w-4" />
                                     {entry.kind === 'directory'
                                         ? 'Open'
-                                        : 'Edit'}
+                                        : canUpdate
+                                          ? 'Edit'
+                                          : 'View'}
                                 </DropdownMenuItem>
-                                <DropdownMenuItem
-                                    className="cursor-pointer"
-                                    onSelect={() =>
-                                        setRenameState({
-                                            name: entry.name,
-                                            path: entry.path,
-                                        })
-                                    }
-                                >
-                                    <Pencil className="mr-2 h-4 w-4" />
-                                    Rename
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                    className="cursor-pointer"
-                                    onSelect={() =>
-                                        setTransferState({
-                                            destination: currentPath,
-                                            mode: 'copy',
-                                            paths: [entry.path],
-                                        })
-                                    }
-                                >
-                                    <CopyIcon className="mr-2 h-4 w-4" />
-                                    Copy to...
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                    className="cursor-pointer"
-                                    onSelect={() =>
-                                        setTransferState({
-                                            destination: currentPath,
-                                            mode: 'move',
-                                            paths: [entry.path],
-                                        })
-                                    }
-                                >
-                                    <MoveRight className="mr-2 h-4 w-4" />
-                                    Move to...
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                    className="cursor-pointer"
-                                    onSelect={() =>
-                                        setPermissionsState({
-                                            paths: [entry.path],
-                                            permissions:
-                                                entry.permissions ?? '644',
-                                        })
-                                    }
-                                >
-                                    <Shield className="mr-2 h-4 w-4" />
-                                    Permissions
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                    className="cursor-pointer"
-                                    onSelect={() =>
-                                        setArchiveState({
-                                            destination: currentPath,
-                                            name: defaultArchiveName([
-                                                entry.path,
-                                            ]),
-                                            paths: [entry.path],
-                                        })
-                                    }
-                                >
-                                    <Archive className="mr-2 h-4 w-4" />
-                                    Archive
-                                </DropdownMenuItem>
-                                {isArchive(entry) ? (
+                                {canUpdate ? (
+                                    <DropdownMenuItem
+                                        className="cursor-pointer"
+                                        onSelect={() =>
+                                            setRenameState({
+                                                name: entry.name,
+                                                path: entry.path,
+                                            })
+                                        }
+                                    >
+                                        <Pencil className="mr-2 h-4 w-4" />
+                                        Rename
+                                    </DropdownMenuItem>
+                                ) : null}
+                                {canCreate ? (
+                                    <DropdownMenuItem
+                                        className="cursor-pointer"
+                                        onSelect={() =>
+                                            setTransferState({
+                                                destination: currentPath,
+                                                mode: 'copy',
+                                                paths: [entry.path],
+                                            })
+                                        }
+                                    >
+                                        <CopyIcon className="mr-2 h-4 w-4" />
+                                        Copy to...
+                                    </DropdownMenuItem>
+                                ) : null}
+                                {canUpdate ? (
+                                    <>
+                                        <DropdownMenuItem
+                                            className="cursor-pointer"
+                                            onSelect={() =>
+                                                setTransferState({
+                                                    destination: currentPath,
+                                                    mode: 'move',
+                                                    paths: [entry.path],
+                                                })
+                                            }
+                                        >
+                                            <MoveRight className="mr-2 h-4 w-4" />
+                                            Move to...
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                            className="cursor-pointer"
+                                            onSelect={() =>
+                                                setPermissionsState({
+                                                    paths: [entry.path],
+                                                    permissions:
+                                                        entry.permissions ?? '644',
+                                                })
+                                            }
+                                        >
+                                            <Shield className="mr-2 h-4 w-4" />
+                                            Permissions
+                                        </DropdownMenuItem>
+                                    </>
+                                ) : null}
+                                {canCreate ? (
+                                    <DropdownMenuItem
+                                        className="cursor-pointer"
+                                        onSelect={() =>
+                                            setArchiveState({
+                                                destination: currentPath,
+                                                name: defaultArchiveName([
+                                                    entry.path,
+                                                ]),
+                                                paths: [entry.path],
+                                            })
+                                        }
+                                    >
+                                        <Archive className="mr-2 h-4 w-4" />
+                                        Archive
+                                    </DropdownMenuItem>
+                                ) : null}
+                                {canCreate && isArchive(entry) ? (
                                     <>
                                         <DropdownMenuSeparator />
                                         <DropdownMenuItem
@@ -1646,17 +1692,21 @@ export default function ServerFiles({
                                         </DropdownMenuItem>
                                     </>
                                 ) : null}
-                                <DropdownMenuSeparator />
-                                <DropdownMenuItem
-                                    className="cursor-pointer"
-                                    onSelect={() =>
-                                        setPendingDeletePaths([entry.path])
-                                    }
-                                    variant="destructive"
-                                >
-                                    <Trash2 className="mr-2 h-4 w-4" />
-                                    Delete
-                                </DropdownMenuItem>
+                                {canDelete ? (
+                                    <>
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem
+                                            className="cursor-pointer"
+                                            onSelect={() =>
+                                                setPendingDeletePaths([entry.path])
+                                            }
+                                            variant="destructive"
+                                        >
+                                            <Trash2 className="mr-2 h-4 w-4" />
+                                            Delete
+                                        </DropdownMenuItem>
+                                    </>
+                                ) : null}
                             </DropdownMenuContent>
                         </DropdownMenu>
                     )}
@@ -1683,6 +1733,9 @@ export default function ServerFiles({
 
             <FilesBulkActionBar
                 count={selectedPathList.length}
+                canCreate={canCreate}
+                canUpdate={canUpdate}
+                canDelete={canDelete}
                 onArchive={() =>
                     setArchiveState({
                         destination: currentPath,
@@ -2152,7 +2205,7 @@ export default function ServerFiles({
                     <div className="flex items-center justify-between border-b border-border/70 px-8 py-5">
                         <div>
                             <DialogTitle className="text-lg">
-                                Edit File
+                                {canUpdate ? 'Edit File' : 'View File'}
                             </DialogTitle>
                             <DialogDescription>
                                 {editorState
@@ -2187,13 +2240,15 @@ export default function ServerFiles({
                             >
                                 Close
                             </Button>
-                            <Button
-                                onClick={() => void saveFile()}
-                                disabled={savingFile || editorState === null}
-                            >
-                                {savingFile && <Spinner />}
-                                Save content
-                            </Button>
+                            {canUpdate ? (
+                                <Button
+                                    onClick={() => void saveFile()}
+                                    disabled={savingFile || editorState === null}
+                                >
+                                    {savingFile && <Spinner />}
+                                    Save content
+                                </Button>
+                            ) : null}
                         </div>
                     </div>
                 </DialogContentFull>

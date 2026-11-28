@@ -28,7 +28,7 @@ class ServerInterconnectController extends Controller
 
     public function index(Request $request, Server $server): Response
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_SETTINGS);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_SETTINGS_READ);
 
         $server->loadMissing('interconnects.servers');
 

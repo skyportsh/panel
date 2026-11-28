@@ -41,17 +41,27 @@ import {
     TooltipTrigger,
 } from '@/components/ui/tooltip';
 import AppLayout from '@/layouts/app-layout';
+import { formatPermissionLabel } from '@/lib/server-permissions';
 import { home } from '@/routes';
 import { console as serverConsole } from '@/routes/client/servers';
 import type { BreadcrumbItem } from '@/types';
 
+type PermissionDefinition = {
+    key: string;
+    label: string;
+    description: string;
+};
+
+type PermissionGroup = {
+    id: string;
+    label: string;
+    description: string;
+    permissions: PermissionDefinition[];
+};
+
 type SubuserEntry = {
     id: number;
-    user: {
-        id: number;
-        name: string;
-        email: string;
-    };
+    email: string;
     permissions: string[];
     created_at: string | null;
 };
@@ -64,56 +74,45 @@ type Props = {
         user_id: number;
     };
     subusers: SubuserEntry[];
+    permissionGroups: PermissionGroup[];
     availablePermissions: string[];
     isOwner: boolean;
     canManage: boolean;
 };
 
-const permissionLabels: Record<string, { label: string; description: string }> =
-    {
-        console: {
-            label: 'Console',
-            description: 'View console output and send commands.',
-        },
-        files: {
-            label: 'Files',
-            description: 'Browse, edit, upload, and delete files.',
-        },
-        power: {
-            label: 'Power',
-            description: 'Start, stop, restart, and kill the server.',
-        },
-        settings: {
-            label: 'Settings',
-            description: 'Change server name and startup configuration.',
-        },
-        allocations: {
-            label: 'Allocations',
-            description: 'Manage port allocations.',
-        },
-        firewall: {
-            label: 'Firewall',
-            description: 'Create and delete firewall rules.',
-        },
-        users: {
-            label: 'Users',
-            description: 'Add, edit, and remove subusers.',
-        },
-    };
-
 function PermissionCheckboxes({
+    idPrefix,
+    groups,
     available,
     selected,
     onChange,
 }: {
+    idPrefix: string;
+    groups: PermissionGroup[];
     available: string[];
     selected: string[];
     onChange: (permissions: string[]) => void;
 }) {
-    const allSelected = available.every((p) => selected.includes(p));
+    const allSelected =
+        available.length > 0 && available.every((p) => selected.includes(p));
+    const someSelected =
+        !allSelected && available.some((p) => selected.includes(p));
 
     const toggleAll = () => {
         onChange(allSelected ? [] : [...available]);
+    };
+
+    const toggleGroup = (group: PermissionGroup) => {
+        const groupKeys = group.permissions.map((p) => p.key);
+        const groupAllSelected = groupKeys.every((key) =>
+            selected.includes(key),
+        );
+
+        if (groupAllSelected) {
+            onChange(selected.filter((key) => !groupKeys.includes(key)));
+        } else {
+            onChange(Array.from(new Set([...selected, ...groupKeys])));
+        }
     };
 
     const toggle = (permission: string) => {
@@ -125,48 +124,111 @@ function PermissionCheckboxes({
     };
 
     return (
-        <div className="space-y-3">
-            <div className="flex items-center gap-2 border-b border-border/50 pb-3">
-                <Checkbox
-                    id="select-all"
-                    checked={allSelected}
-                    onCheckedChange={toggleAll}
-                />
-                <Label
-                    htmlFor="select-all"
-                    className="cursor-pointer text-sm font-medium"
-                >
-                    Select all permissions
-                </Label>
+        <div className="space-y-4">
+            <div className="flex items-center justify-between border-b border-border/50 pb-3">
+                <div className="flex items-center gap-2">
+                    <Checkbox
+                        id={`${idPrefix}-select-all`}
+                        checked={
+                            allSelected
+                                ? true
+                                : someSelected
+                                  ? 'indeterminate'
+                                  : false
+                        }
+                        onCheckedChange={toggleAll}
+                    />
+                    <Label
+                        htmlFor={`${idPrefix}-select-all`}
+                        className="cursor-pointer text-sm font-medium"
+                    >
+                        Select all permissions
+                    </Label>
+                </div>
+                <span className="text-xs text-muted-foreground">
+                    {selected.length} / {available.length} selected
+                </span>
             </div>
-            <div className="grid gap-2">
-                {available.map((permission) => {
-                    const info = permissionLabels[permission];
+
+            <div className="max-h-80 space-y-4 overflow-y-auto pr-1">
+                {groups.map((group) => {
+                    const groupKeys = group.permissions.map((p) => p.key);
+                    const groupAllSelected = groupKeys.every((key) =>
+                        selected.includes(key),
+                    );
+                    const groupSomeSelected =
+                        !groupAllSelected &&
+                        groupKeys.some((key) => selected.includes(key));
 
                     return (
                         <div
-                            key={permission}
-                            className="flex items-start gap-2.5"
+                            key={group.id}
+                            className="rounded-lg border border-border/60 bg-muted/20 p-3"
                         >
-                            <Checkbox
-                                id={`perm-${permission}`}
-                                checked={selected.includes(permission)}
-                                onCheckedChange={() => toggle(permission)}
-                                className="mt-0.5"
-                            />
-                            <label
-                                htmlFor={`perm-${permission}`}
-                                className="cursor-pointer"
-                            >
-                                <p className="text-sm font-medium text-foreground">
-                                    {info?.label ?? permission}
-                                </p>
-                                {info?.description && (
-                                    <p className="text-xs text-muted-foreground">
-                                        {info.description}
-                                    </p>
-                                )}
-                            </label>
+                            <div className="flex items-start justify-between gap-2 border-b border-border/40 pb-2">
+                                <div className="flex items-start gap-2">
+                                    <Checkbox
+                                        id={`${idPrefix}-group-${group.id}`}
+                                        checked={
+                                            groupAllSelected
+                                                ? true
+                                                : groupSomeSelected
+                                                  ? 'indeterminate'
+                                                  : false
+                                        }
+                                        onCheckedChange={() =>
+                                            toggleGroup(group)
+                                        }
+                                        className="mt-0.5"
+                                    />
+                                    <label
+                                        htmlFor={`${idPrefix}-group-${group.id}`}
+                                        className="cursor-pointer"
+                                    >
+                                        <p className="text-sm font-medium text-foreground">
+                                            {group.label}
+                                        </p>
+                                        <p className="text-xs text-muted-foreground">
+                                            {group.description}
+                                        </p>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <div className="mt-2.5 grid gap-2.5 pl-6">
+                                {group.permissions.map((permission) => {
+                                    const checkboxId = `${idPrefix}-perm-${permission.key}`;
+
+                                    return (
+                                        <div
+                                            key={permission.key}
+                                            className="flex items-start gap-2.5"
+                                        >
+                                            <Checkbox
+                                                id={checkboxId}
+                                                checked={selected.includes(
+                                                    permission.key,
+                                                )}
+                                                onCheckedChange={() =>
+                                                    toggle(permission.key)
+                                                }
+                                                className="mt-0.5"
+                                            />
+                                            <label
+                                                htmlFor={checkboxId}
+                                                className="cursor-pointer"
+                                            >
+                                                <p className="text-xs font-medium text-foreground">
+                                                    {permission.label}
+                                                </p>
+                                                <p className="text-xs text-muted-foreground">
+                                                    {permission.description}
+                                                </p>
+                                            </label>
+                                        </div>
+                                    );
+                                })}
+                            </div>
                         </div>
                     );
                 })}
@@ -177,15 +239,17 @@ function PermissionCheckboxes({
 
 function AddUserDialog({
     serverId,
+    permissionGroups,
     availablePermissions,
 }: {
     serverId: number;
+    permissionGroups: PermissionGroup[];
     availablePermissions: string[];
 }) {
     const [open, setOpen] = useState(false);
     const form = useForm({
         email: '',
-        permissions: [...availablePermissions],
+        permissions: [] as string[],
     });
 
     const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
@@ -193,10 +257,16 @@ function AddUserDialog({
 
         form.post(store.url(serverId), {
             preserveScroll: true,
-            onSuccess: () => {
+            onSuccess: (page) => {
+                const flashSuccess = (
+                    page.props as { flash?: { success?: string | null } }
+                ).flash?.success;
                 form.reset();
                 setOpen(false);
-                toast.success('User added.');
+                toast.success(
+                    flashSuccess ??
+                        'Subuser permissions saved. If an account matches this email address, access has been granted.',
+                );
             },
             onError: (errors) =>
                 Object.values(errors).forEach((m) => toast.error(m)),
@@ -204,27 +274,35 @@ function AddUserDialog({
     };
 
     return (
-        <Dialog open={open} onOpenChange={setOpen}>
+        <Dialog
+            open={open}
+            onOpenChange={(nextOpen) => {
+                setOpen(nextOpen);
+                if (!nextOpen) {
+                    form.clearErrors();
+                }
+            }}
+        >
             <DialogTrigger asChild>
                 <Button size="sm">
                     <Plus className="h-4 w-4" />
-                    Add user
+                    Add subuser
                 </Button>
             </DialogTrigger>
-            <DialogContent>
+            <DialogContent className="sm:max-w-lg">
                 <form onSubmit={handleSubmit}>
                     <DialogHeader>
-                        <DialogTitle>Add user</DialogTitle>
+                        <DialogTitle>Add subuser</DialogTitle>
                         <DialogDescription>
-                            Invite someone to this server by their email
-                            address. They must already have a panel account.
+                            Grant access to this server by email address and
+                            choose the exact permissions to assign.
                         </DialogDescription>
                     </DialogHeader>
                     <div className="mt-4 space-y-4">
                         <div className="grid gap-2">
-                            <Label htmlFor="email">Email address</Label>
+                            <Label htmlFor="subuser-email">Email address</Label>
                             <Input
-                                id="email"
+                                id="subuser-email"
                                 type="email"
                                 value={form.data.email}
                                 onChange={(event) =>
@@ -238,6 +316,8 @@ function AddUserDialog({
                         <div className="grid gap-2">
                             <Label>Permissions</Label>
                             <PermissionCheckboxes
+                                idPrefix="add-subuser"
+                                groups={permissionGroups}
                                 available={availablePermissions}
                                 selected={form.data.permissions}
                                 onChange={(permissions) =>
@@ -250,7 +330,7 @@ function AddUserDialog({
                     <DialogFooter className="mt-6">
                         <Button type="submit" disabled={form.processing}>
                             {form.processing && <Spinner />}
-                            Add user
+                            Save subuser
                         </Button>
                     </DialogFooter>
                 </form>
@@ -262,10 +342,12 @@ function AddUserDialog({
 function EditPermissionsDialog({
     subuser,
     serverId,
+    permissionGroups,
     availablePermissions,
 }: {
     subuser: SubuserEntry;
     serverId: number;
+    permissionGroups: PermissionGroup[];
     availablePermissions: string[];
 }) {
     const [open, setOpen] = useState(false);
@@ -289,7 +371,16 @@ function EditPermissionsDialog({
     };
 
     return (
-        <Dialog open={open} onOpenChange={setOpen}>
+        <Dialog
+            open={open}
+            onOpenChange={(nextOpen) => {
+                setOpen(nextOpen);
+                if (nextOpen) {
+                    form.setData('permissions', [...subuser.permissions]);
+                    form.clearErrors();
+                }
+            }}
+        >
             <Tooltip>
                 <TooltipTrigger asChild>
                     <DialogTrigger asChild>
@@ -297,6 +388,7 @@ function EditPermissionsDialog({
                             variant="ghost"
                             size="icon"
                             className="h-8 w-8 text-muted-foreground"
+                            aria-label={`Edit permissions for ${subuser.email}`}
                         >
                             <Pencil className="h-3.5 w-3.5" />
                         </Button>
@@ -304,19 +396,18 @@ function EditPermissionsDialog({
                 </TooltipTrigger>
                 <TooltipContent>Edit permissions</TooltipContent>
             </Tooltip>
-            <DialogContent>
+            <DialogContent className="sm:max-w-lg">
                 <form onSubmit={handleSubmit}>
                     <DialogHeader>
-                        <DialogTitle>
-                            Edit {subuser.user.name}'s permissions
-                        </DialogTitle>
+                        <DialogTitle>Edit subuser permissions</DialogTitle>
                         <DialogDescription>
-                            Choose what {subuser.user.name} can do on this
-                            server.
+                            Choose what {subuser.email} can do on this server.
                         </DialogDescription>
                     </DialogHeader>
                     <div className="mt-4">
                         <PermissionCheckboxes
+                            idPrefix={`edit-subuser-${subuser.id}`}
+                            groups={permissionGroups}
                             available={availablePermissions}
                             selected={form.data.permissions}
                             onChange={(permissions) =>
@@ -343,11 +434,13 @@ function EditPermissionsDialog({
 function SubuserCard({
     subuser,
     serverId,
+    permissionGroups,
     availablePermissions,
     canManage,
 }: {
     subuser: SubuserEntry;
     serverId: number;
+    permissionGroups: PermissionGroup[];
     availablePermissions: string[];
     canManage: boolean;
 }) {
@@ -359,7 +452,8 @@ function SubuserCard({
             destroy.url({ server: serverId, serverUser: subuser.id }),
             {
                 preserveScroll: true,
-                onSuccess: () => toast.success('User removed.'),
+                onSuccess: () =>
+                    toast.success('User removed from this server.'),
                 onError: (errors) =>
                     Object.values(errors).forEach((m) => toast.error(m)),
                 onFinish: () => setDeleting(false),
@@ -367,9 +461,10 @@ function SubuserCard({
         );
     };
 
-    const initial = (subuser.user.name || subuser.user.email)
-        .charAt(0)
-        .toUpperCase();
+    const initial = subuser.email.charAt(0).toUpperCase() || '?';
+    const visiblePermissions = subuser.permissions.slice(0, 5);
+    const remainingCount =
+        subuser.permissions.length - visiblePermissions.length;
 
     return (
         <div className="group relative flex items-center gap-3 rounded-xl border border-border/70 bg-muted/20 px-1 py-1">
@@ -382,22 +477,38 @@ function SubuserCard({
                     {initial}
                 </span>
             </div>
-            <div className="min-w-0 flex-1 pl-2">
-                <p className="text-sm font-medium text-foreground">
-                    {subuser.user.name}
+            <div className="min-w-0 flex-1 py-1.5 pl-2">
+                <p className="truncate text-sm font-medium text-foreground">
+                    {subuser.email}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                    {subuser.user.email}
+                    {subuser.permissions.length} permission
+                    {subuser.permissions.length === 1 ? '' : 's'} assigned
                 </p>
-                <div className="mt-1 flex flex-wrap gap-1">
-                    {subuser.permissions.map((perm) => (
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                    {visiblePermissions.map((perm) => (
                         <span
                             key={perm}
                             className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
                         >
-                            {permissionLabels[perm]?.label ?? perm}
+                            {formatPermissionLabel(perm)}
                         </span>
                     ))}
+                    {remainingCount > 0 ? (
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <span className="cursor-default rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                                    +{remainingCount} more
+                                </span>
+                            </TooltipTrigger>
+                            <TooltipContent className="max-w-xs">
+                                {subuser.permissions
+                                    .slice(5)
+                                    .map((perm) => formatPermissionLabel(perm))
+                                    .join(', ')}
+                            </TooltipContent>
+                        </Tooltip>
+                    ) : null}
                 </div>
             </div>
             {canManage && (
@@ -405,6 +516,7 @@ function SubuserCard({
                     <EditPermissionsDialog
                         subuser={subuser}
                         serverId={serverId}
+                        permissionGroups={permissionGroups}
                         availablePermissions={availablePermissions}
                     />
                     <AlertDialog>
@@ -414,8 +526,9 @@ function SubuserCard({
                                     <Button
                                         variant="ghost"
                                         size="icon"
-                                        className="h-8 w-8 text-muted-foreground"
+                                        className="h-8 w-8 text-muted-foreground hover:text-destructive"
                                         disabled={deleting}
+                                        aria-label={`Remove ${subuser.email}`}
                                     >
                                         {deleting ? (
                                             <Spinner className="h-3.5 w-3.5" />
@@ -430,11 +543,11 @@ function SubuserCard({
                         <AlertDialogContent>
                             <AlertDialogHeader>
                                 <AlertDialogTitle>
-                                    Remove {subuser.user.name}
+                                    Remove {subuser.email}
                                 </AlertDialogTitle>
                                 <AlertDialogDescription>
                                     This will revoke all access for{' '}
-                                    {subuser.user.name} on this server.
+                                    {subuser.email} on this server.
                                 </AlertDialogDescription>
                             </AlertDialogHeader>
                             <AlertDialogFooter>
@@ -454,6 +567,7 @@ function SubuserCard({
 export default function ServerUsers({
     server,
     subusers,
+    permissionGroups,
     availablePermissions,
     isOwner,
     canManage,
@@ -477,21 +591,22 @@ export default function ServerUsers({
                 <div className="space-y-4">
                     <div className="rounded-md bg-sidebar p-1">
                         <div className="rounded-md border border-sidebar-accent bg-background p-6">
-                            <div className="flex items-center justify-between">
+                            <div className="flex items-center justify-between gap-4">
                                 <Heading
                                     variant="small"
                                     title="Subusers"
                                     description={
                                         isOwner
-                                            ? 'People you have given access to this server.'
+                                            ? 'Manage subuser access and granular permissions for this server.'
                                             : canManage
                                               ? "You're managing this server's users as an admin."
-                                              : "You're viewing this server's users."
+                                              : "You're viewing this server's subusers."
                                     }
                                 />
                                 {canManage && (
                                     <AddUserDialog
                                         serverId={server.id}
+                                        permissionGroups={permissionGroups}
                                         availablePermissions={
                                             availablePermissions
                                         }
@@ -506,6 +621,7 @@ export default function ServerUsers({
                                             key={subuser.id}
                                             subuser={subuser}
                                             serverId={server.id}
+                                            permissionGroups={permissionGroups}
                                             availablePermissions={
                                                 availablePermissions
                                             }

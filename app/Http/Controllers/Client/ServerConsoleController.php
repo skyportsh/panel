@@ -17,7 +17,7 @@ class ServerConsoleController extends Controller
 
     public function show(Request $request, Server $server): Response
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_CONSOLE);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_CONTROL_CONSOLE);
 
         $server->loadMissing(['allocation', 'cargo', 'node']);
 

@@ -457,3 +457,47 @@ test('user-id rate limit bucket blocks authentication as defense in depth', func
         ->assertTooManyRequests()
         ->assertHeader('Retry-After');
 });
+
+test('subuser with file.sftp permission can authenticate while file.read alone is rejected', function () {
+    $deps = sftpAuthDependencies();
+    $sftpSubuser = User::factory()->create([
+        'email' => 'sftp-only@example.com',
+        'password' => bcrypt('subpass'),
+    ]);
+    $webOnlySubuser = User::factory()->create([
+        'email' => 'web-only@example.com',
+        'password' => bcrypt('subpass'),
+    ]);
+
+    ServerUser::factory()->create([
+        'server_id' => $deps['server']->id,
+        'user_id' => $sftpSubuser->id,
+        'permissions' => [ServerUser::PERMISSION_FILE_SFTP],
+    ]);
+
+    ServerUser::factory()->create([
+        'server_id' => $deps['server']->id,
+        'user_id' => $webOnlySubuser->id,
+        'permissions' => [ServerUser::PERMISSION_FILE_READ],
+    ]);
+
+    postJson('/api/daemon/sftp/auth', [
+        'username' => "sftp-only@example.com.{$deps['server']->id}",
+        'password' => 'subpass',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])
+        ->assertOk()
+        ->assertJson([
+            'server_id' => $deps['server']->id,
+            'user_id' => $sftpSubuser->id,
+            'permissions' => [ServerUser::PERMISSION_FILE_SFTP],
+        ]);
+
+    postJson('/api/daemon/sftp/auth', [
+        'username' => "web-only@example.com.{$deps['server']->id}",
+        'password' => 'subpass',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])->assertForbidden();
+});

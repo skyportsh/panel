@@ -128,7 +128,7 @@ class SftpAuthController extends Controller
 
         $hasAccess = $user->is_admin
             || $server->user_id === $user->id
-            || ($serverUser && $serverUser->hasPermission(ServerUser::PERMISSION_FILES));
+            || ($serverUser && $serverUser->hasPermission(ServerUser::PERMISSION_FILE_SFTP));
 
         if (! $hasAccess) {
             return response()->json(

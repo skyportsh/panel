@@ -1,4 +1,4 @@
-import { Head, router } from "@inertiajs/react";
+import { Head, router, usePage } from "@inertiajs/react";
 import { Copy, Network, Plus, Star, Trash2 } from "lucide-react";
 import { useState } from "react";
 import {
@@ -28,6 +28,7 @@ import {
     TooltipTrigger,
 } from "@/components/ui/tooltip";
 import AppLayout from "@/layouts/app-layout";
+import { hasServerPermission } from "@/lib/server-permissions";
 import { home } from "@/routes";
 import { console as serverConsole } from "@/routes/client/servers";
 import type { BreadcrumbItem } from "@/types";
@@ -61,9 +62,13 @@ function copyToClipboard(text: string) {
 function AllocationRow({
     allocation,
     serverId,
+    canUpdatePrimary,
+    canDelete,
 }: {
     allocation: AllocationEntry;
     serverId: number;
+    canUpdatePrimary: boolean;
+    canDelete: boolean;
 }) {
     const [settingPrimary, setSettingPrimary] = useState(false);
     const [deleting, setDeleting] = useState(false);
@@ -156,70 +161,74 @@ function AllocationRow({
 
                 {!allocation.is_primary && (
                     <>
-                        <Tooltip>
-                            <TooltipTrigger asChild>
-                                <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-8 w-8 text-muted-foreground"
-                                    disabled={settingPrimary}
-                                    onClick={handleSetPrimary}
-                                >
-                                    {settingPrimary ? (
-                                        <Spinner className="h-3.5 w-3.5" />
-                                    ) : (
-                                        <Star className="h-3.5 w-3.5" />
-                                    )}
-                                </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>Make primary</TooltipContent>
-                        </Tooltip>
-
-                        <AlertDialog>
+                        {canUpdatePrimary && (
                             <Tooltip>
                                 <TooltipTrigger asChild>
-                                    <AlertDialogTrigger asChild>
-                                        <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            className="h-8 w-8 text-muted-foreground"
-                                            disabled={deleting}
-                                        >
-                                            {deleting ? (
-                                                <Spinner className="h-3.5 w-3.5" />
-                                            ) : (
-                                                <Trash2 className="h-3.5 w-3.5" />
-                                            )}
-                                        </Button>
-                                    </AlertDialogTrigger>
+                                    <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        className="h-8 w-8 text-muted-foreground"
+                                        disabled={settingPrimary}
+                                        onClick={handleSetPrimary}
+                                    >
+                                        {settingPrimary ? (
+                                            <Spinner className="h-3.5 w-3.5" />
+                                        ) : (
+                                            <Star className="h-3.5 w-3.5" />
+                                        )}
+                                    </Button>
                                 </TooltipTrigger>
-                                <TooltipContent>
-                                    Remove allocation
-                                </TooltipContent>
+                                <TooltipContent>Make primary</TooltipContent>
                             </Tooltip>
-                            <AlertDialogContent>
-                                <AlertDialogHeader>
-                                    <AlertDialogTitle>
+                        )}
+
+                        {canDelete && (
+                            <AlertDialog>
+                                <Tooltip>
+                                    <TooltipTrigger asChild>
+                                        <AlertDialogTrigger asChild>
+                                            <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                className="h-8 w-8 text-muted-foreground"
+                                                disabled={deleting}
+                                            >
+                                                {deleting ? (
+                                                    <Spinner className="h-3.5 w-3.5" />
+                                                ) : (
+                                                    <Trash2 className="h-3.5 w-3.5" />
+                                                )}
+                                            </Button>
+                                        </AlertDialogTrigger>
+                                    </TooltipTrigger>
+                                    <TooltipContent>
                                         Remove allocation
-                                    </AlertDialogTitle>
-                                    <AlertDialogDescription>
-                                        Are you sure you want to remove{" "}
-                                        <code className="rounded bg-muted px-1.5 py-0.5 font-medium">
-                                            {displayAddress}
-                                        </code>{" "}
-                                        from this server?
-                                    </AlertDialogDescription>
-                                </AlertDialogHeader>
-                                <AlertDialogFooter>
-                                    <AlertDialogCancel>
-                                        Cancel
-                                    </AlertDialogCancel>
-                                    <AlertDialogAction onClick={handleDelete}>
-                                        Remove
-                                    </AlertDialogAction>
-                                </AlertDialogFooter>
-                            </AlertDialogContent>
-                        </AlertDialog>
+                                    </TooltipContent>
+                                </Tooltip>
+                                <AlertDialogContent>
+                                    <AlertDialogHeader>
+                                        <AlertDialogTitle>
+                                            Remove allocation
+                                        </AlertDialogTitle>
+                                        <AlertDialogDescription>
+                                            Are you sure you want to remove{" "}
+                                            <code className="rounded bg-muted px-1.5 py-0.5 font-medium">
+                                                {displayAddress}
+                                            </code>{" "}
+                                            from this server?
+                                        </AlertDialogDescription>
+                                    </AlertDialogHeader>
+                                    <AlertDialogFooter>
+                                        <AlertDialogCancel>
+                                            Cancel
+                                        </AlertDialogCancel>
+                                        <AlertDialogAction onClick={handleDelete}>
+                                            Remove
+                                        </AlertDialogAction>
+                                    </AlertDialogFooter>
+                                </AlertDialogContent>
+                            </AlertDialog>
+                        )}
                     </>
                 )}
             </div>
@@ -234,6 +243,13 @@ export default function ServerAllocations({
     allocationsLimit,
     currentAllocationCount,
 }: Props) {
+    const { serverAccess } = usePage().props;
+    const canCreate = hasServerPermission(serverAccess, "allocation.create");
+    const canUpdatePrimary = hasServerPermission(
+        serverAccess,
+        "allocation.update",
+    );
+    const canDelete = hasServerPermission(serverAccess, "allocation.delete");
     const [adding, setAdding] = useState(false);
 
     const breadcrumbs: BreadcrumbItem[] = [
@@ -287,7 +303,7 @@ export default function ServerAllocations({
                                 title="Port allocations"
                                 description="The primary allocation is the main address used to connect to this server."
                             />
-                            {allocationsEnabled && (
+                            {allocationsEnabled && canCreate && (
                                 <Button
                                     size="sm"
                                     disabled={!canAddMore || adding}
@@ -314,6 +330,8 @@ export default function ServerAllocations({
                                     key={allocation.id}
                                     allocation={allocation}
                                     serverId={server.id}
+                                    canUpdatePrimary={canUpdatePrimary}
+                                    canDelete={canDelete}
                                 />
                             ))}
                         </div>

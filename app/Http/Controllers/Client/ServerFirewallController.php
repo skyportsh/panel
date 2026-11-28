@@ -20,7 +20,7 @@ class ServerFirewallController extends Controller
 
     public function index(Request $request, Server $server): Response
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FIREWALL);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FIREWALL_READ);
 
         $rules = $server->firewallRules()
             ->orderByDesc('created_at')
@@ -50,7 +50,7 @@ class ServerFirewallController extends Controller
 
     public function store(StoreFirewallRuleRequest $request, Server $server): RedirectResponse
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FIREWALL);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FIREWALL_CREATE);
 
         $server->firewallRules()->create($request->validated());
 
@@ -59,7 +59,7 @@ class ServerFirewallController extends Controller
 
     public function destroy(Request $request, Server $server, FirewallRule $rule): RedirectResponse
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FIREWALL);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FIREWALL_DELETE);
 
         abort_unless(
             $rule->server_id === $server->id,

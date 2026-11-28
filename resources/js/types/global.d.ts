@@ -1,3 +1,4 @@
+import type { ServerAccess } from '@/lib/server-permissions';
 import type { Auth } from '@/types/auth';
 
 declare module '@inertiajs/core' {
@@ -12,6 +13,7 @@ declare module '@inertiajs/core' {
             };
             sidebarOpen: boolean;
             impersonating: boolean;
+            serverAccess?: ServerAccess | null;
             [key: string]: unknown;
         };
     }

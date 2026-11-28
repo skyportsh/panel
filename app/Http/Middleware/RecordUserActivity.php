@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Models\UserActivity;
+use App\Support\AuditContext;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -11,6 +12,10 @@ use Symfony\Component\HttpFoundation\Response;
 
 class RecordUserActivity
 {
+    public function __construct(
+        private AuditContext $auditContext,
+    ) {}
+
     /**
      * Handle an incoming request.
      *
@@ -18,11 +23,14 @@ class RecordUserActivity
      */
     public function handle(Request $request, Closure $next): Response
     {
+        $this->auditContext->reset();
+
         $user = $request->user();
         $impersonatorId = $request->hasSession()
             ? $request->session()->get('impersonator_id')
             : null;
         $response = $next($request);
+        $recordedAudit = $this->auditContext->pull();
 
         if (
             ! $request->route() ||
@@ -66,9 +74,18 @@ class RecordUserActivity
             $context['impersonator_id'] = $impersonatorId;
         }
 
+        $auditContext = $recordedAudit['context'];
+        if ($auditContext !== []) {
+            $context = array_merge($context, $auditContext);
+        }
+
+        $actionOverride = $recordedAudit['action'];
+
         UserActivity::query()->create([
             'user_id' => $user->id,
-            'action' => $this->action($request),
+            'action' => is_string($actionOverride) && $actionOverride !== ''
+                ? $actionOverride
+                : $this->action($request),
             'route_name' => $request->route()->getName(),
             'method' => $request->method(),
             'path' => $path,
@@ -140,6 +157,9 @@ class RecordUserActivity
             // Admin: Servers
             'admin.servers.store' => 'Created a server',
             'admin.servers.update' => 'Updated a server',
+            'admin.servers.update-startup' => 'Updated server startup overrides',
+            'admin.servers.transfer' => 'Initiated server transfer',
+            'admin.servers.transfer.cancel' => 'Cancelled server transfer',
             'admin.servers.destroy' => 'Deleted a server',
             'admin.servers.bulk-destroy' => 'Bulk deleted servers',
             'admin.servers.reinstall' => 'Reinstalled a server',
@@ -151,6 +171,8 @@ class RecordUserActivity
             'admin.nodes.bulk-destroy' => 'Bulk deleted nodes',
             'admin.nodes.configure-token' => 'Generated node configuration token',
             'admin.nodes.allocations.store' => 'Created node allocations',
+            'admin.nodes.allocations.destroy' => 'Deleted a node allocation',
+            'admin.nodes.allocations.bulk-destroy' => 'Bulk deleted node allocations',
 
             // Admin: Cargo
             'admin.cargo.store' => 'Created a cargo',
@@ -168,8 +190,43 @@ class RecordUserActivity
             // Admin: Settings
             'admin.settings.update' => 'Updated panel settings',
 
-            // Client: Server power
+            // Client: Server subusers
+            'client.servers.users.store' => 'Added server subuser',
+            'client.servers.users.update' => 'Updated server subuser permissions',
+            'client.servers.users.destroy' => 'Removed server subuser',
+
+            // Client: Server operations
             'client.servers.power' => 'Sent server power signal',
+            'client.servers.settings.general.update' => 'Updated server name',
+            'client.servers.settings.startup.update' => 'Updated server startup settings',
+            'client.servers.backups.store' => 'Created server backup',
+            'client.servers.backups.restore' => 'Restored server backup',
+            'client.servers.backups.destroy' => 'Deleted server backup',
+            'client.servers.allocations.store' => 'Added server allocation',
+            'client.servers.allocations.primary.update' => 'Updated primary allocation',
+            'client.servers.allocations.destroy' => 'Released server allocation',
+            'client.servers.firewall.store' => 'Created firewall rule',
+            'client.servers.firewall.destroy' => 'Deleted firewall rule',
+            'client.servers.workflows.store' => 'Created server workflow',
+            'client.servers.workflows.update' => 'Updated server workflow',
+            'client.servers.workflows.destroy' => 'Deleted server workflow',
+            'client.servers.interconnect.store' => 'Created server interconnect',
+            'client.servers.interconnect.join' => 'Joined server interconnect',
+            'client.servers.interconnect.leave' => 'Left server interconnect',
+            'client.servers.interconnect.add-server' => 'Added server to interconnect',
+            'client.servers.interconnect.remove-server' => 'Removed server from interconnect',
+            'client.servers.interconnect.destroy' => 'Deleted server interconnect',
+            'client.servers.files.contents.update' => 'Updated server file contents',
+            'client.servers.files.store' => 'Created server file',
+            'client.servers.files.directories.store' => 'Created server folder',
+            'client.servers.files.destroy' => 'Deleted server files',
+            'client.servers.files.rename' => 'Renamed server file',
+            'client.servers.files.move' => 'Moved server files',
+            'client.servers.files.copy' => 'Copied server files',
+            'client.servers.files.permissions.update' => 'Updated server file permissions',
+            'client.servers.files.archive' => 'Archived server files',
+            'client.servers.files.extract' => 'Extracted server archive',
+            'client.servers.files.upload' => 'Uploaded server file',
 
             default => Str::of($routeName)
                 ->replace('.', ' ')

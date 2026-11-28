@@ -5,6 +5,7 @@ use App\Models\Cargo;
 use App\Models\Location;
 use App\Models\Node;
 use App\Models\Server;
+use App\Models\ServerUser;
 use App\Models\User;
 use Illuminate\Support\Facades\Schema;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -221,4 +222,38 @@ test('home page still renders when a server allocation has been removed', functi
         ->assertInertia(fn (Assert $page) => $page
             ->where('servers.data.0.id', $server->id)
             ->where('servers.data.0.allocation', null));
+});
+
+test('subusers see shared servers on the home page with permission-appropriate entry url', function () {
+    $dependencies = homeServerDependencies();
+    $owner = User::factory()->create();
+    $subuser = User::factory()->create();
+
+    $sharedServer = Server::factory()->create([
+        'allocation_id' => Allocation::factory()->create(['node_id' => $dependencies['node']->id])->id,
+        'cargo_id' => $dependencies['cargo']->id,
+        'name' => 'Shared Server',
+        'node_id' => $dependencies['node']->id,
+        'user_id' => $owner->id,
+    ]);
+
+    ServerUser::factory()->create([
+        'server_id' => $sharedServer->id,
+        'user_id' => $subuser->id,
+        'email' => $subuser->email,
+        'permissions' => [ServerUser::PERMISSION_FILE_READ],
+    ]);
+
+    actingAs($subuser);
+
+    get('/home')
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->has('servers.data', 1)
+            ->where('servers.data.0.id', $sharedServer->id)
+            ->where('servers.data.0.is_owner', false)
+            ->where('servers.data.0.can_console', false)
+            ->where('servers.data.0.entry_url', "/server/{$sharedServer->id}/files")
+            ->has('serverSwitcher', 1)
+            ->where('serverSwitcher.0.id', $sharedServer->id));
 });

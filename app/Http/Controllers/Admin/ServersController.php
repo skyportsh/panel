@@ -15,6 +15,7 @@ use App\Models\User;
 use App\Services\ServerPowerService;
 use App\Services\ServerRemoteUpdateService;
 use App\Services\ServerTransferService;
+use App\Support\AuditContext;
 use App\Support\ServerVariables;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -34,6 +35,7 @@ class ServersController extends Controller
         private ServerRemoteUpdateService $serverRemoteUpdateService,
         private ServerPowerService $serverPowerService,
         private ServerTransferService $serverTransferService,
+        private AuditContext $auditContext,
     ) {}
 
     public function index(Request $request): Response
@@ -273,7 +275,7 @@ class ServersController extends Controller
         $targetServer = clone $server;
         $validated = $request->validated();
 
-        DB::transaction(function () use ($server, $validated): void {
+        $revokedSubusers = DB::transaction(function () use ($server, $validated): int {
             $lockedServer = Server::query()->lockForUpdate()->findOrFail($server->id);
             $previousUserId = (int) $lockedServer->user_id;
             $newUserId = (int) $validated['user_id'];
@@ -287,6 +289,7 @@ class ServersController extends Controller
             );
 
             $lockedServer->update($validated);
+            $revokedSubusers = 0;
 
             if ($previousUserId !== $newUserId) {
                 $attachedInterconnectIds = $lockedServer->interconnects()
@@ -302,6 +305,7 @@ class ServersController extends Controller
                         ->delete();
                 }
 
+                $revokedSubusers = $lockedServer->serverUsers()->count();
                 $lockedServer->serverUsers()->delete();
             }
 
@@ -315,7 +319,17 @@ class ServersController extends Controller
             if ($newAllocation->server_id !== $lockedServer->id) {
                 $newAllocation->update(['server_id' => $lockedServer->id]);
             }
+
+            return $revokedSubusers;
         });
+
+        if ($revokedSubusers > 0) {
+            $this->auditContext->put([
+                'server_id' => $server->id,
+                'server_name' => $server->name,
+                'revoked_subusers_count' => $revokedSubusers,
+            ]);
+        }
 
         $server->refresh()->loadMissing(['allocation', 'cargo', 'node.credential', 'user']);
 

@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Hashing\CompatibleArgon2IdHasher;
+use App\Support\AuditContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
@@ -20,6 +21,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        $this->app->scoped(AuditContext::class);
+
         Hash::extend('argon2id', function ($app): CompatibleArgon2IdHasher {
             return new CompatibleArgon2IdHasher(
                 $app['config']->get('hashing.argon') ?? [],

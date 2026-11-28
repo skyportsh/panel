@@ -28,7 +28,7 @@ class ServerAllocationsController extends Controller
 
     public function index(Request $request, Server $server): Response
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_ALLOCATIONS);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_ALLOCATION_READ);
 
         $server->loadMissing(['allocation', 'allocations', 'node']);
 
@@ -82,7 +82,7 @@ class ServerAllocationsController extends Controller
 
     public function store(Request $request, Server $server): RedirectResponse
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_ALLOCATIONS);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_ALLOCATION_CREATE);
 
         abort_unless($this->appSettingsService->allocationsEnabled(), 403, 'Extra allocations are not enabled.');
 
@@ -128,7 +128,7 @@ class ServerAllocationsController extends Controller
 
     public function updatePrimary(Request $request, Server $server): RedirectResponse
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_ALLOCATIONS);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_ALLOCATION_UPDATE);
 
         $validated = app(UpdateServerPrimaryAllocationRequest::class)->validated();
         $allocationId = (int) $validated['allocation_id'];
@@ -215,7 +215,7 @@ class ServerAllocationsController extends Controller
 
     public function destroy(Request $request, Server $server, Allocation $allocation): RedirectResponse
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_ALLOCATIONS);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_ALLOCATION_DELETE);
 
         DB::transaction(function () use ($server, $allocation): void {
             $lockedServer = Server::query()->lockForUpdate()->findOrFail($server->id);

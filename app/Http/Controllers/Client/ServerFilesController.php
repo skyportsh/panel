@@ -37,7 +37,7 @@ class ServerFilesController extends Controller
 
     public function show(Request $request, Server $server): Response
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILES);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILE_READ);
 
         $server->loadMissing(['cargo', 'node']);
         $path = trim((string) $request->query('path', ''), '/');
@@ -77,7 +77,7 @@ class ServerFilesController extends Controller
         ShowServerFileContentsRequest $request,
         Server $server,
     ): JsonResponse {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILES);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILE_READ);
 
         try {
             return response()->json(
@@ -98,7 +98,7 @@ class ServerFilesController extends Controller
         StoreServerFileRequest $request,
         Server $server,
     ): JsonResponse {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILES);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILE_CREATE);
 
         try {
             return response()->json(
@@ -121,7 +121,7 @@ class ServerFilesController extends Controller
         StoreServerDirectoryRequest $request,
         Server $server,
     ): JsonResponse {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILES);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILE_CREATE);
 
         try {
             return response()->json(
@@ -144,7 +144,7 @@ class ServerFilesController extends Controller
         UpdateServerFileContentsRequest $request,
         Server $server,
     ): JsonResponse {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILES);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILE_UPDATE);
 
         try {
             return response()->json(
@@ -166,7 +166,7 @@ class ServerFilesController extends Controller
         DestroyServerFilesRequest $request,
         Server $server,
     ): JsonResponse {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILES);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILE_DELETE);
 
         try {
             return response()->json(
@@ -187,7 +187,7 @@ class ServerFilesController extends Controller
         RenameServerFileRequest $request,
         Server $server,
     ): JsonResponse {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILES);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILE_UPDATE);
 
         try {
             return response()->json(
@@ -209,7 +209,7 @@ class ServerFilesController extends Controller
         MoveServerFilesRequest $request,
         Server $server,
     ): JsonResponse {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILES);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILE_UPDATE);
 
         try {
             return response()->json(
@@ -231,7 +231,7 @@ class ServerFilesController extends Controller
         CopyServerFilesRequest $request,
         Server $server,
     ): JsonResponse {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILES);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILE_CREATE);
 
         try {
             return response()->json(
@@ -253,7 +253,7 @@ class ServerFilesController extends Controller
         UpdateServerFilePermissionsRequest $request,
         Server $server,
     ): JsonResponse {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILES);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILE_UPDATE);
 
         try {
             return response()->json(
@@ -275,7 +275,7 @@ class ServerFilesController extends Controller
         ArchiveServerFilesRequest $request,
         Server $server,
     ): JsonResponse {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILES);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILE_CREATE);
 
         try {
             return response()->json(
@@ -298,7 +298,7 @@ class ServerFilesController extends Controller
         ExtractServerArchiveRequest $request,
         Server $server,
     ): JsonResponse {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILES);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILE_CREATE);
 
         try {
             return response()->json(
@@ -320,7 +320,7 @@ class ServerFilesController extends Controller
         UploadServerFileRequest $request,
         Server $server,
     ): JsonResponse {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILES);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILE_CREATE);
 
         $file = $request->file('file');
 

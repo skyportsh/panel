@@ -1,7 +1,5 @@
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, router, useForm, usePage } from '@inertiajs/react';
 import {
-    ArrowDownToLine,
-    ArrowUpFromLine,
     Ban,
     Check,
     Plus,
@@ -52,6 +50,7 @@ import {
     TooltipContent,
     TooltipTrigger,
 } from '@/components/ui/tooltip';
+import { hasServerPermission } from '@/lib/server-permissions';
 import { cn } from '@/lib/utils';
 import AppLayout from '@/layouts/app-layout';
 import { home } from '@/routes';
@@ -108,9 +107,11 @@ function formatPort(rule: FirewallRuleEntry): string {
 function RuleCard({
     rule,
     serverId,
+    canDelete,
 }: {
     rule: FirewallRuleEntry;
     serverId: number;
+    canDelete: boolean;
 }) {
     const [deleting, setDeleting] = useState(false);
     const isAllow = rule.action === 'allow';
@@ -180,45 +181,47 @@ function RuleCard({
                 </div>
             </div>
 
-            <div className="flex items-center gap-1 pr-2">
-                <AlertDialog>
-                    <Tooltip>
-                        <TooltipTrigger asChild>
-                            <AlertDialogTrigger asChild>
-                                <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-8 w-8 text-muted-foreground"
-                                    disabled={deleting}
-                                >
-                                    {deleting ? (
-                                        <Spinner className="h-3.5 w-3.5" />
-                                    ) : (
-                                        <Trash2 className="h-3.5 w-3.5" />
-                                    )}
-                                </Button>
-                            </AlertDialogTrigger>
-                        </TooltipTrigger>
-                        <TooltipContent>Delete rule</TooltipContent>
-                    </Tooltip>
-                    <AlertDialogContent>
-                        <AlertDialogHeader>
-                            <AlertDialogTitle>Delete rule</AlertDialogTitle>
-                            <AlertDialogDescription>
-                                Are you sure you want to delete this firewall
-                                rule? Traffic matching this rule will no longer
-                                be filtered.
-                            </AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                            <AlertDialogCancel>Cancel</AlertDialogCancel>
-                            <AlertDialogAction onClick={handleDelete}>
-                                Delete
-                            </AlertDialogAction>
-                        </AlertDialogFooter>
-                    </AlertDialogContent>
-                </AlertDialog>
-            </div>
+            {canDelete && (
+                <div className="flex items-center gap-1 pr-2">
+                    <AlertDialog>
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <AlertDialogTrigger asChild>
+                                    <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        className="h-8 w-8 text-muted-foreground"
+                                        disabled={deleting}
+                                    >
+                                        {deleting ? (
+                                            <Spinner className="h-3.5 w-3.5" />
+                                        ) : (
+                                            <Trash2 className="h-3.5 w-3.5" />
+                                        )}
+                                    </Button>
+                                </AlertDialogTrigger>
+                            </TooltipTrigger>
+                            <TooltipContent>Delete rule</TooltipContent>
+                        </Tooltip>
+                        <AlertDialogContent>
+                            <AlertDialogHeader>
+                                <AlertDialogTitle>Delete rule</AlertDialogTitle>
+                                <AlertDialogDescription>
+                                    Are you sure you want to delete this firewall
+                                    rule? Traffic matching this rule will no longer
+                                    be filtered.
+                                </AlertDialogDescription>
+                            </AlertDialogHeader>
+                            <AlertDialogFooter>
+                                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                                <AlertDialogAction onClick={handleDelete}>
+                                    Delete
+                                </AlertDialogAction>
+                            </AlertDialogFooter>
+                        </AlertDialogContent>
+                    </AlertDialog>
+                </div>
+            )}
         </div>
     );
 }
@@ -453,6 +456,9 @@ function CreateRuleDialog({ serverId }: { serverId: number }) {
 }
 
 export default function ServerFirewall({ server, rules }: Props) {
+    const { serverAccess } = usePage().props;
+    const canCreate = hasServerPermission(serverAccess, 'firewall.create');
+    const canDelete = hasServerPermission(serverAccess, 'firewall.delete');
     const breadcrumbs: BreadcrumbItem[] = [
         { title: 'Home', href: home() },
         { title: server.name, href: serverConsole.url(server.id) },
@@ -489,7 +495,9 @@ export default function ServerFirewall({ server, rules }: Props) {
                                     permitted unless a rule below blocks them.
                                 </p>
                             </div>
-                            <CreateRuleDialog serverId={server.id} />
+                            {canCreate && (
+                                <CreateRuleDialog serverId={server.id} />
+                            )}
                         </div>
                     </div>
 
@@ -508,6 +516,7 @@ export default function ServerFirewall({ server, rules }: Props) {
                                             key={rule.id}
                                             rule={rule}
                                             serverId={server.id}
+                                            canDelete={canDelete}
                                         />
                                     ))}
                                 </div>
@@ -537,6 +546,7 @@ export default function ServerFirewall({ server, rules }: Props) {
                                             key={rule.id}
                                             rule={rule}
                                             serverId={server.id}
+                                            canDelete={canDelete}
                                         />
                                     ))}
                                 </div>

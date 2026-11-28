@@ -20,10 +20,7 @@ trait AuthorizesServerAccess
             return;
         }
 
-        $serverUser = ServerUser::query()
-            ->where('server_id', $server->id)
-            ->where('user_id', $user?->id)
-            ->first();
+        $serverUser = $this->findServerUser($request, $server);
 
         abort_unless($serverUser !== null, Response::HTTP_FORBIDDEN);
 
@@ -34,6 +31,34 @@ trait AuthorizesServerAccess
                 'You do not have permission to perform this action.',
             );
         }
+    }
+
+    protected function findServerUser(Request $request, Server $server): ?ServerUser
+    {
+        $user = $request->user();
+
+        if (! $user) {
+            return null;
+        }
+
+        return ServerUser::query()
+            ->where('server_id', $server->id)
+            ->where('user_id', $user->id)
+            ->first();
+    }
+
+    /**
+     * @return list<string>
+     */
+    protected function resolveServerPermissions(Request $request, Server $server): array
+    {
+        $user = $request->user();
+
+        if ($user?->is_admin || $server->user_id === $user?->id) {
+            return ['*'];
+        }
+
+        return $this->findServerUser($request, $server)?->expandedPermissions() ?? [];
     }
 
     protected function isOwnerOrAdmin(Request $request, Server $server): bool

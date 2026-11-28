@@ -1,6 +1,5 @@
 import { Head, router } from '@inertiajs/react';
 import { useState } from 'react';
-import { index as adminActivity } from '@/routes/admin/activity';
 import { DataTable } from '@/components/admin/data-table';
 import type { Column, PaginatedData } from '@/components/admin/data-table';
 import {
@@ -10,9 +9,18 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@/components/ui/select';
 import AdminLayout from '@/layouts/admin/layout';
 import AppLayout from '@/layouts/app-layout';
+import { formatPermissionLabel } from '@/lib/server-permissions';
 import { cn } from '@/lib/utils';
+import { index as adminActivity } from '@/routes/admin/activity';
 import type { BreadcrumbItem } from '@/types';
 
 type ActivityUser = {
@@ -21,14 +29,31 @@ type ActivityUser = {
     email: string;
 };
 
+type ActivityContext = {
+    full_url?: string;
+    query?: Record<string, string>;
+    referer?: string | null;
+    route_parameters?: Record<string, string | number | boolean>;
+    impersonator_id?: number;
+    server_id?: number;
+    server_name?: string;
+    server_user_id?: number | null;
+    target_email?: string;
+    permissions?: string[];
+    previous_permissions?: string[];
+    removed_permissions?: string[];
+    revoked_subusers_count?: number;
+    signal?: string;
+    outcome?: string;
+    admin_audit?: {
+        target_user_id?: number | null;
+        account_matched?: boolean;
+    };
+};
+
 type ActivityItem = {
     action: string;
-    context: {
-        full_url?: string;
-        query?: Record<string, string>;
-        referer?: string | null;
-        route_parameters?: Record<string, string | number | boolean>;
-    };
+    context: ActivityContext;
     createdAt: string | null;
     createdAtHuman: string | null;
     id: number;
@@ -42,7 +67,7 @@ type ActivityItem = {
 
 type Props = {
     activities: PaginatedData<ActivityItem>;
-    filters: { search: string };
+    filters: { search: string; type?: string };
 };
 
 const breadcrumbs: BreadcrumbItem[] = [
@@ -110,6 +135,47 @@ function deviceLabel(userAgent: string | null): string {
     return 'Desktop browser';
 }
 
+function formatActivityOutcome(outcome: string): string {
+    switch (outcome) {
+        case 'created':
+            return 'Created';
+        case 'updated':
+            return 'Updated';
+        case 'removed':
+            return 'Removed';
+        case 'self_rejected':
+            return 'Rejected (own email)';
+        case 'owner_rejected':
+            return 'Rejected (server owner)';
+        case 'duplicate_rejected':
+            return 'Rejected (already assigned)';
+        default:
+            return outcome;
+    }
+}
+
+function activitySubtitle(item: ActivityItem): string {
+    const ctx = item.context;
+
+    if (ctx?.target_email && ctx?.server_name) {
+        const suffix =
+            ctx.outcome &&
+            ctx.outcome !== 'created' &&
+            ctx.outcome !== 'updated' &&
+            ctx.outcome !== 'removed'
+                ? ` · ${formatActivityOutcome(ctx.outcome)}`
+                : '';
+
+        return `${ctx.server_name} · ${ctx.target_email}${suffix}`;
+    }
+
+    if (ctx?.server_name && ctx?.signal) {
+        return `${ctx.server_name} · ${ctx.signal}`;
+    }
+
+    return item.path;
+}
+
 function DetailRow({ label, value }: { label: string; value: string | null }) {
     if (!value) {
         return null;
@@ -119,6 +185,34 @@ function DetailRow({ label, value }: { label: string; value: string | null }) {
         <div className="grid gap-1">
             <p className="text-xs text-muted-foreground">{label}</p>
             <p className="wrap-break-word text-sm text-foreground">{value}</p>
+        </div>
+    );
+}
+
+function PermissionPillRow({
+    label,
+    permissions,
+}: {
+    label: string;
+    permissions?: string[];
+}) {
+    if (!permissions || permissions.length === 0) {
+        return null;
+    }
+
+    return (
+        <div className="grid gap-1.5">
+            <p className="text-xs text-muted-foreground">{label}</p>
+            <div className="flex flex-wrap gap-1">
+                {permissions.map((perm) => (
+                    <span
+                        key={perm}
+                        className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+                    >
+                        {formatPermissionLabel(perm)}
+                    </span>
+                ))}
+            </div>
         </div>
     );
 }
@@ -147,7 +241,7 @@ const columns: Column<ActivityItem>[] = [
                     {item.action}
                 </p>
                 <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                    {item.path}
+                    {activitySubtitle(item)}
                 </p>
             </>
         ),
@@ -193,16 +287,29 @@ const columns: Column<ActivityItem>[] = [
 
 export default function Activity({ activities, filters }: Props) {
     const [search, setSearch] = useState(filters.search);
+    const [typeFilter, setTypeFilter] = useState(filters.type || 'all');
     const [selectedActivity, setSelectedActivity] =
         useState<ActivityItem | null>(null);
 
-    const handleSearch = (value: string) => {
-        setSearch(value);
+    const navigate = (nextSearch: string, nextType: string) => {
         router.get(
             adminActivity.url(),
-            { search: value || undefined },
+            {
+                search: nextSearch || undefined,
+                type: nextType && nextType !== 'all' ? nextType : undefined,
+            },
             { preserveState: true, replace: true },
         );
+    };
+
+    const handleSearch = (value: string) => {
+        setSearch(value);
+        navigate(value, typeFilter);
+    };
+
+    const handleTypeChange = (value: string) => {
+        setTypeFilter(value);
+        navigate(search, value);
     };
 
     return (
@@ -221,8 +328,28 @@ export default function Activity({ activities, filters }: Props) {
                     onRowClick={setSelectedActivity}
                     selectable={false}
                     emptyMessage="No activity found"
-                    emptySearchMessage="Try a different search term."
+                    emptySearchMessage="Try a different search term or filter."
                     entityName="activity"
+                    actions={
+                        <Select
+                            value={typeFilter}
+                            onValueChange={handleTypeChange}
+                        >
+                            <SelectTrigger className="h-7 w-32 text-xs">
+                                <SelectValue placeholder="All types" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="all">All types</SelectItem>
+                                <SelectItem value="subusers">
+                                    Subusers
+                                </SelectItem>
+                                <SelectItem value="server">Server</SelectItem>
+                                <SelectItem value="admin">Admin</SelectItem>
+                                <SelectItem value="auth">Auth</SelectItem>
+                                <SelectItem value="account">Account</SelectItem>
+                            </SelectContent>
+                        </Select>
+                    }
                 />
 
                 <Dialog
@@ -233,7 +360,7 @@ export default function Activity({ activities, filters }: Props) {
                         }
                     }}
                 >
-                    <DialogContent className="max-w-lg rounded-xl border-border/80">
+                    <DialogContent className="max-h-[85vh] max-w-lg overflow-y-auto rounded-xl border-border/80">
                         {selectedActivity ? (
                             <>
                                 <DialogHeader className="text-left">
@@ -247,13 +374,20 @@ export default function Activity({ activities, filters }: Props) {
 
                                 <div className="space-y-4">
                                     <DetailRow
-                                        label="User"
+                                        label="Actor"
                                         value={
                                             selectedActivity.user
                                                 ? `${selectedActivity.user.name} (${selectedActivity.user.email})`
                                                 : 'System'
                                         }
                                     />
+                                    {selectedActivity.context
+                                        ?.impersonator_id ? (
+                                        <DetailRow
+                                            label="Impersonator"
+                                            value={`Admin #${selectedActivity.context.impersonator_id}`}
+                                        />
+                                    ) : null}
                                     <DetailRow
                                         label="When"
                                         value={
@@ -270,6 +404,82 @@ export default function Activity({ activities, filters }: Props) {
                                                       ),
                                                   )
                                                 : null
+                                        }
+                                    />
+                                    {selectedActivity.context?.server_id ? (
+                                        <DetailRow
+                                            label="Server"
+                                            value={
+                                                selectedActivity.context
+                                                    .server_name
+                                                    ? `${selectedActivity.context.server_name} (#${selectedActivity.context.server_id})`
+                                                    : `#${selectedActivity.context.server_id}`
+                                            }
+                                        />
+                                    ) : null}
+                                    {selectedActivity.context?.target_email ? (
+                                        <DetailRow
+                                            label="Target email"
+                                            value={
+                                                selectedActivity.context
+                                                    .target_email
+                                            }
+                                        />
+                                    ) : null}
+                                    {selectedActivity.context?.admin_audit ? (
+                                        <DetailRow
+                                            label="Target account status"
+                                            value={
+                                                selectedActivity.context
+                                                    .admin_audit.account_matched
+                                                    ? `Existing user (#${selectedActivity.context.admin_audit.target_user_id})`
+                                                    : 'No matching user account'
+                                            }
+                                        />
+                                    ) : null}
+                                    {selectedActivity.context?.outcome ? (
+                                        <DetailRow
+                                            label="Outcome"
+                                            value={formatActivityOutcome(
+                                                selectedActivity.context
+                                                    .outcome,
+                                            )}
+                                        />
+                                    ) : null}
+                                    {selectedActivity.context
+                                        ?.revoked_subusers_count ? (
+                                        <DetailRow
+                                            label="Revoked subusers"
+                                            value={`${selectedActivity.context.revoked_subusers_count}`}
+                                        />
+                                    ) : null}
+                                    {selectedActivity.context?.signal ? (
+                                        <DetailRow
+                                            label="Power signal"
+                                            value={
+                                                selectedActivity.context.signal
+                                            }
+                                        />
+                                    ) : null}
+                                    <PermissionPillRow
+                                        label="Assigned permissions"
+                                        permissions={
+                                            selectedActivity.context
+                                                ?.permissions
+                                        }
+                                    />
+                                    <PermissionPillRow
+                                        label="Previous permissions"
+                                        permissions={
+                                            selectedActivity.context
+                                                ?.previous_permissions
+                                        }
+                                    />
+                                    <PermissionPillRow
+                                        label="Removed permissions"
+                                        permissions={
+                                            selectedActivity.context
+                                                ?.removed_permissions
                                         }
                                     />
                                     <DetailRow

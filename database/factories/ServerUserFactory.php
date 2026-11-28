@@ -17,6 +17,19 @@ class ServerUserFactory extends Factory
         return [
             'server_id' => Server::factory(),
             'user_id' => User::factory(),
+            'email' => function (array $attributes): string {
+                $userId = $attributes['user_id'] ?? null;
+
+                if ($userId !== null) {
+                    $user = User::query()->find($userId);
+
+                    if ($user !== null) {
+                        return mb_strtolower($user->email);
+                    }
+                }
+
+                return mb_strtolower(fake()->unique()->safeEmail());
+            },
             'permissions' => ServerUser::availablePermissions(),
         ];
     }

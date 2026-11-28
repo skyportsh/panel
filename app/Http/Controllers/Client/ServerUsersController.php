@@ -4,9 +4,12 @@ namespace App\Http\Controllers\Client;
 
 use App\Http\Controllers\Client\Concerns\AuthorizesServerAccess;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Client\StoreServerUserRequest;
+use App\Http\Requests\Client\UpdateServerUserRequest;
 use App\Models\Server;
 use App\Models\ServerUser;
 use App\Models\User;
+use App\Support\AuditContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,22 +21,22 @@ class ServerUsersController extends Controller
 {
     use AuthorizesServerAccess;
 
+    public function __construct(
+        private AuditContext $auditContext,
+    ) {}
+
     public function index(Request $request, Server $server): Response
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_USERS);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_USER_READ);
 
         $subusers = $server->serverUsers()
-            ->with('user:id,name,email')
+            ->with('user:id,email')
             ->orderByDesc('created_at')
             ->get()
             ->map(fn (ServerUser $su): array => [
                 'id' => $su->id,
-                'user' => [
-                    'id' => $su->user->id,
-                    'name' => $su->user->name,
-                    'email' => $su->user->email,
-                ],
-                'permissions' => $su->permissionList(),
+                'email' => $su->effectiveEmail(),
+                'permissions' => $su->expandedPermissions(),
                 'created_at' => $su->created_at?->toIso8601String(),
             ])
             ->all();
@@ -46,94 +49,184 @@ class ServerUsersController extends Controller
                 'user_id' => $server->user_id,
             ],
             'subusers' => $subusers,
+            'permissionGroups' => ServerUser::permissionGroups(),
             'availablePermissions' => ServerUser::availablePermissions(),
             'isOwner' => $request->user()?->id === $server->user_id,
-            'canManage' => $request->user()?->id === $server->user_id || $request->user()?->is_admin,
+            'canManage' => $this->isOwnerOrAdmin($request, $server),
         ]);
     }
 
-    public function store(Request $request, Server $server): RedirectResponse
+    public function store(StoreServerUserRequest $request, Server $server): RedirectResponse
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_USERS);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_USER_READ);
         $this->authorizeOwnerOrAdmin($request, $server, 'Only the server owner or an admin can manage users.');
 
-        $validated = $request->validate([
-            'email' => ['required', 'email', 'exists:users,email'],
-            'permissions' => ['required', 'array', 'min:1'],
-            'permissions.*' => ['string', 'in:'.implode(',', ServerUser::availablePermissions())],
-        ], [
-            'email.required' => 'Please enter an email address.',
-            'email.email' => 'Please enter a valid email address.',
-            'email.exists' => 'No user with that email address was found.',
-            'permissions.required' => 'Please select at least one permission.',
-            'permissions.min' => 'Please select at least one permission.',
-        ]);
+        $validated = $request->validated();
+        $email = $validated['email'];
+        $permissions = array_values(array_unique($validated['permissions']));
 
-        $targetUser = User::query()->where('email', $validated['email'])->firstOrFail();
-
-        $errorMessage = DB::transaction(function () use ($request, $server, $targetUser, $validated): ?string {
+        $result = DB::transaction(function () use ($request, $server, $email, $permissions): array {
             $lockedServer = Server::query()->lockForUpdate()->findOrFail($server->id);
             $this->authorizeOwnerOrAdmin($request, $lockedServer, 'Only the server owner or an admin can manage users.');
 
-            if ($targetUser->id === $lockedServer->user_id) {
-                return 'You cannot add yourself as a subuser.';
+            $targetUser = User::query()->where('email', $email)->first();
+
+            if ($targetUser !== null && mb_strtolower(trim($targetUser->email)) !== $email) {
+                $targetUser = null;
             }
 
-            $existing = ServerUser::query()
+            if ($email === mb_strtolower(trim((string) $request->user()?->email))) {
+                return [
+                    'error' => 'You cannot add yourself as a subuser.',
+                    'outcome' => 'self_rejected',
+                    'target_user_id' => $targetUser?->id,
+                    'account_matched' => $targetUser !== null,
+                    'server_user_id' => null,
+                ];
+            }
+
+            if ($targetUser !== null && $targetUser->id === $lockedServer->user_id) {
+                return [
+                    'error' => 'You cannot add the server owner as a subuser.',
+                    'outcome' => 'owner_rejected',
+                    'target_user_id' => $targetUser->id,
+                    'account_matched' => true,
+                    'server_user_id' => null,
+                ];
+            }
+
+            $alreadyListed = ServerUser::query()
                 ->where('server_id', $lockedServer->id)
-                ->where('user_id', $targetUser->id)
+                ->where(function ($query) use ($email, $targetUser): void {
+                    $query->where('email', $email);
+
+                    if ($targetUser !== null) {
+                        $query->orWhere('user_id', $targetUser->id);
+                    }
+                })
                 ->exists();
 
-            if ($existing) {
-                return 'This user already has access to this server.';
+            if ($alreadyListed) {
+                return [
+                    'error' => 'This email address has already been added to this server.',
+                    'outcome' => 'duplicate_rejected',
+                    'target_user_id' => $targetUser?->id,
+                    'account_matched' => $targetUser !== null,
+                    'server_user_id' => null,
+                ];
             }
 
-            ServerUser::query()->create([
+            $serverUser = ServerUser::query()->create([
                 'server_id' => $lockedServer->id,
-                'user_id' => $targetUser->id,
-                'permissions' => $validated['permissions'],
+                'user_id' => $targetUser?->id,
+                'email' => $email,
+                'permissions' => $permissions,
             ]);
 
-            return null;
+            return [
+                'error' => null,
+                'outcome' => 'created',
+                'target_user_id' => $targetUser?->id,
+                'account_matched' => $targetUser !== null,
+                'server_user_id' => $serverUser->id,
+            ];
         });
 
-        if ($errorMessage !== null) {
+        $this->auditContext->put([
+            'server_id' => $server->id,
+            'server_name' => $server->name,
+            'server_user_id' => $result['server_user_id'],
+            'target_email' => $email,
+            'permissions' => $permissions,
+            'outcome' => $result['outcome'],
+            'admin_audit' => [
+                'target_user_id' => $result['target_user_id'],
+                'account_matched' => $result['account_matched'],
+            ],
+        ], $result['outcome'] === 'created' ? null : 'Rejected server subuser request');
+
+        if ($result['error'] !== null) {
             return Redirect::back()->withErrors([
-                'email' => $errorMessage,
+                'email' => $result['error'],
             ]);
         }
 
-        return Redirect::back()->with('success', "{$targetUser->name} has been added.");
+        return Redirect::back()->with(
+            'success',
+            'Subuser permissions saved. If an account matches this email address, access has been granted.',
+        );
     }
 
-    public function update(Request $request, Server $server, ServerUser $serverUser): RedirectResponse
+    public function update(UpdateServerUserRequest $request, Server $server, ServerUser $serverUser): RedirectResponse
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_USERS);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_USER_READ);
         $this->authorizeOwnerOrAdmin($request, $server, 'Only the server owner or an admin can manage users.');
 
         abort_unless($serverUser->server_id === $server->id, 422, 'This user does not belong to this server.');
 
-        $validated = $request->validate([
-            'permissions' => ['required', 'array', 'min:1'],
-            'permissions.*' => ['string', 'in:'.implode(',', ServerUser::availablePermissions())],
-        ], [
-            'permissions.required' => 'Please select at least one permission.',
-            'permissions.min' => 'Please select at least one permission.',
-        ]);
+        $validated = $request->validated();
+        $permissions = array_values(array_unique($validated['permissions']));
 
-        $serverUser->update(['permissions' => $validated['permissions']]);
+        $audit = DB::transaction(function () use ($server, $serverUser, $permissions): array {
+            $locked = ServerUser::query()->with('user:id,email')->lockForUpdate()->findOrFail($serverUser->id);
+            abort_unless($locked->server_id === $server->id, 422, 'This user does not belong to this server.');
+
+            $previousPermissions = $locked->expandedPermissions();
+            $locked->update(['permissions' => $permissions]);
+
+            return [
+                'server_user_id' => $locked->id,
+                'target_email' => $locked->effectiveEmail(),
+                'previous_permissions' => $previousPermissions,
+                'target_user_id' => $locked->user_id,
+                'account_matched' => $locked->user_id !== null,
+            ];
+        });
+
+        $this->auditContext->put([
+            'server_id' => $server->id,
+            'server_name' => $server->name,
+            'server_user_id' => $audit['server_user_id'],
+            'target_email' => $audit['target_email'],
+            'previous_permissions' => $audit['previous_permissions'],
+            'permissions' => $permissions,
+            'outcome' => 'updated',
+            'admin_audit' => [
+                'target_user_id' => $audit['target_user_id'],
+                'account_matched' => $audit['account_matched'],
+            ],
+        ]);
 
         return Redirect::back()->with('success', 'Permissions updated.');
     }
 
     public function destroy(Request $request, Server $server, ServerUser $serverUser): RedirectResponse
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_USERS);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_USER_READ);
         $this->authorizeOwnerOrAdmin($request, $server, 'Only the server owner or an admin can manage users.');
 
         abort_unless($serverUser->server_id === $server->id, 422, 'This user does not belong to this server.');
 
+        $serverUser->loadMissing('user:id,email');
+        $targetEmail = $serverUser->effectiveEmail();
+        $targetUserId = $serverUser->user_id;
+        $removedPermissions = $serverUser->expandedPermissions();
+        $serverUserId = $serverUser->id;
+
         $serverUser->delete();
+
+        $this->auditContext->put([
+            'server_id' => $server->id,
+            'server_name' => $server->name,
+            'server_user_id' => $serverUserId,
+            'target_email' => $targetEmail,
+            'removed_permissions' => $removedPermissions,
+            'outcome' => 'removed',
+            'admin_audit' => [
+                'target_user_id' => $targetUserId,
+                'account_matched' => $targetUserId !== null,
+            ],
+        ]);
 
         return Redirect::back()->with('success', 'User removed from this server.');
     }

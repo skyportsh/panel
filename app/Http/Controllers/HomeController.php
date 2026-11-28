@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Server;
+use App\Models\ServerUser;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Schema;
@@ -32,11 +33,27 @@ class HomeController extends Controller
             ]);
         }
 
+        $hasServerUsers = Schema::hasTable('server_users');
+
+        $relations = ['allocation:id,bind_ip,port,ip_alias', 'user:id,name'];
+        if ($hasServerUsers) {
+            $relations['serverUsers'] = fn ($query) => $query->where('user_id', $user?->id);
+        }
+
         $servers = Server::query()
-            ->with(['allocation:id,bind_ip,port,ip_alias', 'user:id,name'])
+            ->with($relations)
             ->when(
                 ! $showAll,
-                fn ($query) => $query->where('user_id', $user?->id),
+                fn ($query) => $query->where(function ($subQuery) use ($user, $hasServerUsers): void {
+                    $subQuery->where('user_id', $user?->id);
+
+                    if ($hasServerUsers && $user !== null) {
+                        $subQuery->orWhereHas(
+                            'serverUsers',
+                            fn ($serverUserQuery) => $serverUserQuery->where('user_id', $user->id),
+                        );
+                    }
+                }),
             )
             ->when($search !== '', function ($query) use ($search, $showAll) {
                 $query->where(function ($subQuery) use ($search, $showAll) {
@@ -56,8 +73,12 @@ class HomeController extends Controller
             })
             ->orderBy('name')
             ->paginate(10)
-            ->through(
-                fn (Server $server): array => [
+            ->through(function (Server $server) use ($user, $hasServerUsers): array {
+                $isOwner = $user !== null && $server->user_id === $user->id;
+                $fullAccess = $isOwner || ($user?->is_admin ?? false);
+                $subuser = $hasServerUsers ? $server->serverUsers->first() : null;
+
+                return [
                     'allocation' => $server->allocation
                         ? [
                             'bind_ip' => $server->allocation->bind_ip,
@@ -65,8 +86,11 @@ class HomeController extends Controller
                             'port' => $server->allocation->port,
                         ]
                         : null,
+                    'can_console' => $fullAccess || ($subuser?->hasPermission(ServerUser::PERMISSION_CONTROL_CONSOLE) ?? false),
                     'cpu_limit' => $server->cpu_limit,
+                    'entry_url' => $this->resolveEntryUrl($server, $fullAccess, $subuser),
                     'id' => $server->id,
+                    'is_owner' => $isOwner,
                     'memory_mib' => $server->memory_mib,
                     'name' => $server->name,
                     'status' => $server->status,
@@ -74,8 +98,8 @@ class HomeController extends Controller
                         'id' => $server->user->id,
                         'name' => $server->user->name,
                     ],
-                ],
-            )
+                ];
+            })
             ->withQueryString();
 
         return Inertia::render('dashboard', [
@@ -85,6 +109,30 @@ class HomeController extends Controller
             ],
             'servers' => $servers,
         ]);
+    }
+
+    protected function resolveEntryUrl(Server $server, bool $fullAccess, ?ServerUser $subuser): string
+    {
+        if ($fullAccess || $subuser?->hasPermission(ServerUser::PERMISSION_CONTROL_CONSOLE)) {
+            return route('client.servers.console', $server->id, absolute: false);
+        }
+
+        $routes = [
+            ServerUser::PERMISSION_FILE_READ => 'client.servers.files',
+            ServerUser::PERMISSION_BACKUP_READ => 'client.servers.backups',
+            ServerUser::PERMISSION_ALLOCATION_READ => 'client.servers.allocations',
+            ServerUser::PERMISSION_FIREWALL_READ => 'client.servers.firewall',
+            ServerUser::PERMISSION_SETTINGS_READ => 'client.servers.settings',
+            ServerUser::PERMISSION_USER_READ => 'client.servers.users',
+        ];
+
+        foreach ($routes as $permission => $routeName) {
+            if ($subuser?->hasPermission($permission)) {
+                return route($routeName, $server->id, absolute: false);
+            }
+        }
+
+        return route('client.servers.console', $server->id, absolute: false);
     }
 
     protected function emptyServersPaginator(

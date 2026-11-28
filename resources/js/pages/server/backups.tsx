@@ -1,4 +1,4 @@
-import { Head, router, useForm } from "@inertiajs/react";
+import { Head, router, useForm, usePage } from "@inertiajs/react";
 import {
 	Archive,
 	Clock,
@@ -50,6 +50,7 @@ import {
 } from "@/components/ui/tooltip";
 
 import AppLayout from "@/layouts/app-layout";
+import { hasServerPermission } from "@/lib/server-permissions";
 import { home } from "@/routes";
 import { console as serverConsole } from "@/routes/client/servers";
 import type { BreadcrumbItem } from "@/types";
@@ -134,9 +135,15 @@ function BackupStatusBadge({ status }: { status: BackupEntry["status"] }) {
 function BackupCard({
 	backup,
 	serverId,
+	canDownload,
+	canRestore,
+	canDelete,
 }: {
 	backup: BackupEntry;
 	serverId: number;
+	canDownload: boolean;
+	canRestore: boolean;
+	canDelete: boolean;
 }) {
 	const [deleting, setDeleting] = useState(false);
 	const [restoring, setRestoring] = useState(false);
@@ -207,7 +214,7 @@ function BackupCard({
 				</div>
 			</div>
 			<div className="flex items-center gap-1 pr-2">
-				{isActionable && (
+				{isActionable && canDownload && (
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<Button
@@ -230,7 +237,7 @@ function BackupCard({
 						<TooltipContent>Download backup</TooltipContent>
 					</Tooltip>
 				)}
-				{isActionable && (
+				{isActionable && canRestore && (
 					<AlertDialog>
 						<Tooltip>
 							<TooltipTrigger asChild>
@@ -268,41 +275,43 @@ function BackupCard({
 						</AlertDialogContent>
 					</AlertDialog>
 				)}
-				<AlertDialog>
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<AlertDialogTrigger asChild>
-								<Button
-									variant="ghost"
-									size="icon"
-									className="h-8 w-8 text-muted-foreground"
-									disabled={deleting}
-								>
-									{deleting ? (
-										<Spinner className="h-3.5 w-3.5" />
-									) : (
-										<Trash2 className="h-3.5 w-3.5" />
-									)}
-								</Button>
-							</AlertDialogTrigger>
-						</TooltipTrigger>
-						<TooltipContent>Delete backup</TooltipContent>
-					</Tooltip>
-					<AlertDialogContent>
-						<AlertDialogHeader>
-							<AlertDialogTitle>Delete {backup.name}</AlertDialogTitle>
-							<AlertDialogDescription>
-								This backup will be permanently deleted and cannot be recovered.
-							</AlertDialogDescription>
-						</AlertDialogHeader>
-						<AlertDialogFooter>
-							<AlertDialogCancel>Cancel</AlertDialogCancel>
-							<AlertDialogAction onClick={handleDelete}>
-								Delete
-							</AlertDialogAction>
-						</AlertDialogFooter>
-					</AlertDialogContent>
-				</AlertDialog>
+				{canDelete && (
+					<AlertDialog>
+						<Tooltip>
+							<TooltipTrigger asChild>
+								<AlertDialogTrigger asChild>
+									<Button
+										variant="ghost"
+										size="icon"
+										className="h-8 w-8 text-muted-foreground"
+										disabled={deleting}
+									>
+										{deleting ? (
+											<Spinner className="h-3.5 w-3.5" />
+										) : (
+											<Trash2 className="h-3.5 w-3.5" />
+										)}
+									</Button>
+								</AlertDialogTrigger>
+							</TooltipTrigger>
+							<TooltipContent>Delete backup</TooltipContent>
+						</Tooltip>
+						<AlertDialogContent>
+							<AlertDialogHeader>
+								<AlertDialogTitle>Delete {backup.name}</AlertDialogTitle>
+								<AlertDialogDescription>
+									This backup will be permanently deleted and cannot be recovered.
+								</AlertDialogDescription>
+							</AlertDialogHeader>
+							<AlertDialogFooter>
+								<AlertDialogCancel>Cancel</AlertDialogCancel>
+								<AlertDialogAction onClick={handleDelete}>
+									Delete
+								</AlertDialogAction>
+							</AlertDialogFooter>
+						</AlertDialogContent>
+					</AlertDialog>
+				)}
 			</div>
 		</div>
 	);
@@ -391,6 +400,14 @@ function CreateBackupDialog({
 }
 
 export default function ServerBackups({ server, backups }: Props) {
+	const { serverAccess } = usePage().props;
+	const canCreatePermission = hasServerPermission(
+		serverAccess,
+		"backup.create",
+	);
+	const canDownload = hasServerPermission(serverAccess, "backup.download");
+	const canRestore = hasServerPermission(serverAccess, "backup.restore");
+	const canDelete = hasServerPermission(serverAccess, "backup.delete");
 	const hasInProgress = backups.some(
 		(b) => b.status === "creating" || b.status === "restoring",
 	);
@@ -444,12 +461,14 @@ export default function ServerBackups({ server, backups }: Props) {
 											: `${usedCount} of ${server.backup_limit} backups used.`
 									}
 								/>
-								<CreateBackupDialog
-									serverId={server.id}
-									canCreate={canCreate}
-									backupLimit={server.backup_limit}
-									currentCount={usedCount}
-								/>
+								{canCreatePermission && (
+									<CreateBackupDialog
+										serverId={server.id}
+										canCreate={canCreate}
+										backupLimit={server.backup_limit}
+										currentCount={usedCount}
+									/>
+								)}
 							</div>
 
 							{backups.length > 0 ? (
@@ -459,6 +478,9 @@ export default function ServerBackups({ server, backups }: Props) {
 											key={backup.id}
 											backup={backup}
 											serverId={server.id}
+											canDownload={canDownload}
+											canRestore={canRestore}
+											canDelete={canDelete}
 										/>
 									))}
 								</div>

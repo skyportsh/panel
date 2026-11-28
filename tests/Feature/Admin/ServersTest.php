@@ -904,6 +904,12 @@ test('reassigning server ownership detaches old owner interconnects, prunes empt
         'user_id' => $newOwner->id,
         'permissions' => [ServerUser::PERMISSION_CONSOLE],
     ]);
+    ServerUser::factory()->create([
+        'server_id' => $server->id,
+        'user_id' => null,
+        'email' => 'pending-invite@example.com',
+        'permissions' => [ServerUser::PERMISSION_CONTROL_CONSOLE],
+    ]);
 
     actingAs($admin);
 

@@ -22,18 +22,25 @@ class ServerWebsocketController extends Controller
 
     public function show(Request $request, Server $server): JsonResponse
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_CONSOLE);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_CONTROL_CONSOLE);
 
         $user = $request->user();
-        $permissions = [];
+
         if ($user?->is_admin || $server->user_id === $user?->id) {
             $permissions = ['*'];
         } else {
-            $serverUser = ServerUser::query()
-                ->where('server_id', $server->id)
-                ->where('user_id', $user?->id)
-                ->first();
-            $permissions = $serverUser?->permissionList() ?? [];
+            $serverUser = $this->findServerUser($request, $server);
+            $permissions = $serverUser?->expandedPermissions() ?? [];
+
+            $hasAllPowerSignals = $serverUser !== null
+                && $serverUser->hasPermission(ServerUser::PERMISSION_CONTROL_START)
+                && $serverUser->hasPermission(ServerUser::PERMISSION_CONTROL_STOP)
+                && $serverUser->hasPermission(ServerUser::PERMISSION_CONTROL_RESTART)
+                && $serverUser->hasPermission(ServerUser::PERMISSION_CONTROL_KILL);
+
+            if ($hasAllPowerSignals) {
+                $permissions[] = ServerUser::PERMISSION_POWER;
+            }
         }
 
         try {

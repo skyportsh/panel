@@ -26,7 +26,7 @@ class ServerBackupsController extends Controller
 
     public function index(Request $request, Server $server): Response
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILES);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_BACKUP_READ);
 
         $backups = $server->backups()
             ->orderByDesc('created_at')
@@ -57,7 +57,7 @@ class ServerBackupsController extends Controller
 
     public function store(Request $request, Server $server): RedirectResponse
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILES);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_BACKUP_CREATE);
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
@@ -115,7 +115,7 @@ class ServerBackupsController extends Controller
 
     public function restore(Request $request, Server $server, Backup $backup): RedirectResponse
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILES);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_BACKUP_RESTORE);
 
         $restoringBackup = DB::transaction(function () use ($server, $backup): Backup {
             $lockedBackup = Backup::query()->lockForUpdate()->findOrFail($backup->id);
@@ -135,7 +135,7 @@ class ServerBackupsController extends Controller
 
     public function download(Request $request, Server $server, Backup $backup): StreamedResponse|RedirectResponse
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILES);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_BACKUP_DOWNLOAD);
 
         abort_unless($backup->server_id === $server->id, 422, 'This backup does not belong to this server.');
         abort_unless($backup->status === 'completed', 422, 'This backup is not ready for download.');
@@ -196,7 +196,7 @@ class ServerBackupsController extends Controller
 
     public function destroy(Request $request, Server $server, Backup $backup): RedirectResponse
     {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILES);
+        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_BACKUP_DELETE);
 
         $deletedBackup = DB::transaction(function () use ($server, $backup): Backup {
             $lockedBackup = Backup::query()->lockForUpdate()->findOrFail($backup->id);

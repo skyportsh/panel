@@ -26,6 +26,7 @@ import {
     TooltipTrigger,
 } from '@/components/ui/tooltip';
 import AppLayout from '@/layouts/app-layout';
+import { hasServerPermission } from '@/lib/server-permissions';
 import { home } from '@/routes';
 import { console as serverConsole } from '@/routes/client/servers';
 import type { BreadcrumbItem } from '@/types';
@@ -85,6 +86,12 @@ function SettingsPanel({ children }: { children: React.ReactNode }) {
 }
 
 export default function ServerSettings({ server }: Props) {
+    const { serverAccess } = usePage().props;
+    const canRename = hasServerPermission(serverAccess, 'settings.rename');
+    const canChangeStartup = hasServerPermission(
+        serverAccess,
+        'settings.startup',
+    );
     const [tab, setTab] = useState<Tab['id']>('general');
     const minimumMs = 500;
     const generalSubmitStart = useRef(0);
@@ -226,6 +233,7 @@ export default function ServerSettings({ server }: Props) {
                                                 )
                                             }
                                             placeholder="Alpha"
+                                            disabled={!canRename}
                                             required
                                         />
                                         <InputError
@@ -233,22 +241,24 @@ export default function ServerSettings({ server }: Props) {
                                         />
                                     </div>
 
-                                    <div className="flex items-center gap-4">
-                                        <Button
-                                            type="submit"
-                                            disabled={
-                                                savingGeneral ||
-                                                generalForm.processing ||
-                                                !generalForm.isDirty
-                                            }
-                                        >
-                                            {(savingGeneral ||
-                                                generalForm.processing) && (
-                                                <Spinner />
-                                            )}
-                                            Save general settings
-                                        </Button>
-                                    </div>
+                                    {canRename ? (
+                                        <div className="flex items-center gap-4">
+                                            <Button
+                                                type="submit"
+                                                disabled={
+                                                    savingGeneral ||
+                                                    generalForm.processing ||
+                                                    !generalForm.isDirty
+                                                }
+                                            >
+                                                {(savingGeneral ||
+                                                    generalForm.processing) && (
+                                                    <Spinner />
+                                                )}
+                                                Save general settings
+                                            </Button>
+                                        </div>
+                                    ) : null}
                                 </div>
                             </SettingsPanel>
                         </form>
@@ -287,7 +297,10 @@ export default function ServerSettings({ server }: Props) {
                                             </p>
                                         )}
                                         <Select
-                                            disabled={!!server.docker_image_override}
+                                            disabled={
+                                                !canChangeStartup ||
+                                                !!server.docker_image_override
+                                            }
                                             value={
                                                 startupForm.data.docker_image
                                             }
@@ -350,22 +363,24 @@ export default function ServerSettings({ server }: Props) {
                                         />
                                     </div>
 
-                                    <div className="flex items-center gap-4">
-                                        <Button
-                                            type="submit"
-                                            disabled={
-                                                savingStartup ||
-                                                startupForm.processing ||
-                                                !startupForm.isDirty
-                                            }
-                                        >
-                                            {(savingStartup ||
-                                                startupForm.processing) && (
-                                                <Spinner />
-                                            )}
-                                            Save startup settings
-                                        </Button>
-                                    </div>
+                                    {canChangeStartup ? (
+                                        <div className="flex items-center gap-4">
+                                            <Button
+                                                type="submit"
+                                                disabled={
+                                                    savingStartup ||
+                                                    startupForm.processing ||
+                                                    !startupForm.isDirty
+                                                }
+                                            >
+                                                {(savingStartup ||
+                                                    startupForm.processing) && (
+                                                    <Spinner />
+                                                )}
+                                                Save startup settings
+                                            </Button>
+                                        </div>
+                                    ) : null}
                                 </div>
                             </SettingsPanel>
                         </form>

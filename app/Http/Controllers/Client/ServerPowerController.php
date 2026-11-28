@@ -8,6 +8,7 @@ use App\Http\Requests\Client\StoreServerPowerRequest;
 use App\Models\Server;
 use App\Models\ServerUser;
 use App\Services\ServerPowerService;
+use App\Support\AuditContext;
 use App\Support\ServerPowerState;
 use Illuminate\Http\JsonResponse;
 use InvalidArgumentException;
@@ -19,18 +20,28 @@ class ServerPowerController extends Controller
 
     public function __construct(
         private ServerPowerService $serverPowerService,
+        private AuditContext $auditContext,
     ) {}
 
     public function store(
         StoreServerPowerRequest $request,
         Server $server,
     ): JsonResponse {
-        $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_POWER);
+        $signal = (string) $request->validated('signal');
+        $requiredPermission = ServerUser::permissionForPowerSignal($signal) ?? ServerUser::PERMISSION_CONTROL_START;
+
+        $this->authorizeServerAccess($request, $server, $requiredPermission);
+
+        $this->auditContext->put([
+            'server_id' => $server->id,
+            'server_name' => $server->name,
+            'signal' => $signal,
+        ]);
 
         try {
             $server = $this->serverPowerService->dispatch(
                 $server,
-                $request->validated('signal'),
+                $signal,
             );
         } catch (InvalidArgumentException $exception) {
             return response()->json(
