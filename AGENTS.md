@@ -282,14 +282,15 @@ Wayfinder generates TypeScript functions for Laravel routes. Import from `@/acti
 The detailed project rules live in `.agents/rules/`. Read the relevant file before acting:
 
 - **Account & Session Security** - [.agents/rules/account-and-session-security.md](.agents/rules/account-and-session-security.md) - Password-confirmed email changes, lowercase normalization, full session + recaller token revocation, and impersonation isolation
+- **Backup Quota Security** - [.agents/rules/backup-quota-security.md](.agents/rules/backup-quota-security.md) - `Backup::QUOTA_STATUSES` (`creating`, `completed`, `restoring`), `lockForUpdate()` quota/lifecycle transactions, and active-backup delete guard
 - **Git Commit & CI Hygiene** - [.agents/rules/git-commit-hygiene.md](.agents/rules/git-commit-hygiene.md) - Atomic staging of dependencies, 1:1 `AGENTS.md` rule index sync, and pre-push CI verification
 - **Impersonation Security** - [.agents/rules/impersonation-security.md](.agents/rules/impersonation-security.md) - Strict admin-to-admin prohibition, full session invalidation (`auth.password_confirmed_at`), `Inertia::location()`, and fail-closed impersonator re-verification
 - **Node Endpoint Security** - [.agents/rules/node-endpoint-security.md](.agents/rules/node-endpoint-security.md) - Strict `ValidNodeFqdn` validation, `Node::daemonUrl()` centralization, and SSRF/redirect hardening
 - **Repo Boundaries** - [.agents/rules/repo-boundaries.md](.agents/rules/repo-boundaries.md) - Strict separation between `panel` and `skyportsh/installer`
 - **Server Ownership Security** - [.agents/rules/server-ownership-security.md](.agents/rules/server-ownership-security.md) - Atomic interconnect detachment/pruning, subuser revocation, and daemon payload filtering when `servers.user_id` changes
+- **SFTP Auth Security** - [.agents/rules/sftp-auth-security.md](.agents/rules/sftp-auth-security.md) - Per-account email + user-ID SFTP rate limiting, pre-`Hash::check()` hit, and collation-safe exact email matching
 - **Telemetry Security** - [.agents/rules/telemetry-security.md](.agents/rules/telemetry-security.md) - Secret-free `config/telemetry.php` auth, redirect/HTTPS enforcement, and mandatory `laravel.log` sanitization
 - **Theme & Path Security** - [.agents/rules/theme-and-path-security.md](.agents/rules/theme-and-path-security.md) - Strict allowlists, `realpath()` confinement, and CSS sanitization for file-backed themes
-- **User & Server Deletion Cleanup** - [.agents/rules/user-and-server-deletion.md](.agents/rules/user-and-server-deletion.md) - Mandatory `UserDeletionService` daemon notification, allocation release, and lock ordering before SQL cascade deletes
 - **User & Server Deletion Cleanup** - [.agents/rules/user-and-server-deletion.md](.agents/rules/user-and-server-deletion.md) - Mandatory `UserDeletionService` daemon notification, allocation release, and lock ordering before SQL cascade deletes
 - **WebAuthn Security** - [.agents/rules/webauthn-security.md](.agents/rules/webauthn-security.md) - Trusted server-configured `rpId`/origins (never request headers) and mandatory `UV` (`0x04`) enforcement
 - **WebAuthn & CBOR Security** - [.agents/rules/webauthn-cbor-security.md](.agents/rules/webauthn-cbor-security.md) - Bounded CBOR recursion/memory-amplification caps, uint64/map-key safety, and 422 error handling for WebAuthn payloads

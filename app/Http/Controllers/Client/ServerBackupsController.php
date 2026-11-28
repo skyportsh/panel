@@ -9,6 +9,7 @@ use App\Models\Server;
 use App\Models\ServerUser;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Redirect;
 use Illuminate\Support\Str;
@@ -20,6 +21,8 @@ use Throwable;
 class ServerBackupsController extends Controller
 {
     use AuthorizesServerAccess;
+
+    private const int STALE_IN_PROGRESS_MINUTES = 30;
 
     public function index(Request $request, Server $server): Response
     {
@@ -62,30 +65,48 @@ class ServerBackupsController extends Controller
             'name.required' => 'Please enter a backup name.',
         ]);
 
-        $completedCount = $server->backups()
-            ->whereIn('status', ['creating', 'completed'])
-            ->count();
+        $result = DB::transaction(function () use ($server, $validated): array {
+            $lockedServer = Server::query()->lockForUpdate()->findOrFail($server->id);
 
-        if ($server->backup_limit <= 0) {
+            if ($lockedServer->backup_limit <= 0) {
+                return [
+                    'error' => 'Backups are disabled for this server.',
+                    'backup' => null,
+                ];
+            }
+
+            $activeCount = $lockedServer->backups()
+                ->whereIn('status', Backup::QUOTA_STATUSES)
+                ->count();
+
+            if ($activeCount >= $lockedServer->backup_limit) {
+                return [
+                    'error' => "You have reached the backup limit of {$lockedServer->backup_limit}.",
+                    'backup' => null,
+                ];
+            }
+
+            $backup = Backup::query()->create([
+                'server_id' => $lockedServer->id,
+                'name' => $validated['name'],
+                'uuid' => Str::uuid()->toString(),
+                'status' => 'creating',
+            ]);
+
+            return [
+                'error' => null,
+                'backup' => $backup,
+            ];
+        });
+
+        if ($result['error'] !== null) {
             return Redirect::back()->withErrors([
-                'name' => 'Backups are disabled for this server.',
+                'name' => $result['error'],
             ]);
         }
 
-        if ($completedCount >= $server->backup_limit) {
-            return Redirect::back()->withErrors([
-                'name' => "You have reached the backup limit of {$server->backup_limit}.",
-            ]);
-        }
-
-        $uuid = Str::uuid()->toString();
-
-        $backup = Backup::query()->create([
-            'server_id' => $server->id,
-            'name' => $validated['name'],
-            'uuid' => $uuid,
-            'status' => 'creating',
-        ]);
+        /** @var Backup $backup */
+        $backup = $result['backup'];
 
         $this->dispatchBackupToDaemon($server, $backup, 'create');
 
@@ -96,12 +117,18 @@ class ServerBackupsController extends Controller
     {
         $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILES);
 
-        abort_unless($backup->server_id === $server->id, 422, 'This backup does not belong to this server.');
-        abort_unless($backup->status === 'completed', 422, 'This backup is not in a completed state.');
+        $restoringBackup = DB::transaction(function () use ($server, $backup): Backup {
+            $lockedBackup = Backup::query()->lockForUpdate()->findOrFail($backup->id);
 
-        $backup->update(['status' => 'restoring']);
+            abort_unless($lockedBackup->server_id === $server->id, 422, 'This backup does not belong to this server.');
+            abort_unless($lockedBackup->status === 'completed', 422, 'This backup is not in a completed state.');
 
-        $this->dispatchBackupToDaemon($server, $backup, 'restore');
+            $lockedBackup->update(['status' => 'restoring']);
+
+            return $lockedBackup;
+        });
+
+        $this->dispatchBackupToDaemon($server, $restoringBackup, 'restore');
 
         return Redirect::back()->with('success', 'Backup is being restored. Server files will be replaced.');
     }
@@ -171,11 +198,27 @@ class ServerBackupsController extends Controller
     {
         $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_FILES);
 
-        abort_unless($backup->server_id === $server->id, 422, 'This backup does not belong to this server.');
+        $deletedBackup = DB::transaction(function () use ($server, $backup): Backup {
+            $lockedBackup = Backup::query()->lockForUpdate()->findOrFail($backup->id);
 
-        $this->dispatchBackupToDaemon($server, $backup, 'delete');
+            abort_unless($lockedBackup->server_id === $server->id, 422, 'This backup does not belong to this server.');
 
-        $backup->delete();
+            $isInProgress = in_array($lockedBackup->status, ['creating', 'restoring'], true);
+            $isStale = $lockedBackup->updated_at !== null
+                && $lockedBackup->updated_at->lte(now()->subMinutes(self::STALE_IN_PROGRESS_MINUTES));
+
+            abort_if(
+                $isInProgress && ! $isStale,
+                422,
+                'Cannot delete a backup while it is being created or restored.',
+            );
+
+            $lockedBackup->delete();
+
+            return $lockedBackup;
+        });
+
+        $this->dispatchBackupToDaemon($server, $deletedBackup, 'delete');
 
         return Redirect::back()->with('success', 'Backup deleted.');
     }

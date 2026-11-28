@@ -25,6 +25,15 @@ class Backup extends Model
     /** @use HasFactory<BackupFactory> */
     use HasFactory;
 
+    /**
+     * @var list<string>
+     */
+    public const array QUOTA_STATUSES = [
+        'creating',
+        'completed',
+        'restoring',
+    ];
+
     public function server(): BelongsTo
     {
         return $this->belongsTo(Server::class);

@@ -8,6 +8,7 @@ use App\Models\NodeCredential;
 use App\Models\Server;
 use App\Models\ServerUser;
 use App\Models\User;
+use Illuminate\Support\Facades\RateLimiter;
 
 use function Pest\Laravel\postJson;
 
@@ -257,4 +258,202 @@ test('suspended user with wrong password receives invalid credentials message', 
         ->assertJson([
             'message' => 'Invalid credentials.',
         ]);
+});
+
+test('per-account rate limit blocks after 5 failed attempts even with valid password', function () {
+    $deps = sftpAuthDependencies();
+
+    for ($i = 0; $i < 5; $i++) {
+        postJson('/api/daemon/sftp/auth', [
+            'username' => "player@example.com.{$deps['server']->id}",
+            'password' => 'wrongpassword',
+        ], [
+            'Authorization' => 'Bearer sftp-daemon-secret',
+        ])->assertForbidden();
+    }
+
+    $response = postJson('/api/daemon/sftp/auth', [
+        'username' => "player@example.com.{$deps['server']->id}",
+        'password' => 'secret123',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ]);
+
+    $response
+        ->assertTooManyRequests()
+        ->assertHeader('Retry-After')
+        ->assertJson([
+            'message' => 'Too many authentication attempts. Please try again later.',
+        ]);
+
+    expect((int) $response->headers->get('Retry-After'))->toBeGreaterThan(0);
+});
+
+test('per-account rate limit cannot be bypassed via server id rotation or email case variations', function () {
+    $deps = sftpAuthDependencies();
+
+    $variants = [
+        "player@example.com.{$deps['server']->id}",
+        'PLAYER@EXAMPLE.COM.999',
+        'Player@Example.Com.1234',
+        ' player@example.com .42',
+        'pLaYeR@eXaMpLe.CoM.777',
+    ];
+
+    foreach ($variants as $username) {
+        postJson('/api/daemon/sftp/auth', [
+            'username' => $username,
+            'password' => 'wrongpassword',
+        ], [
+            'Authorization' => 'Bearer sftp-daemon-secret',
+        ])->assertForbidden();
+    }
+
+    postJson('/api/daemon/sftp/auth', [
+        'username' => "player@example.com.{$deps['server']->id}",
+        'password' => 'secret123',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])->assertTooManyRequests();
+});
+
+test('rate limiting one account does not block other accounts on the same node', function () {
+    $deps = sftpAuthDependencies();
+
+    $otherUser = User::factory()->create([
+        'email' => 'other@example.com',
+        'password' => bcrypt('otherpass'),
+    ]);
+
+    ServerUser::factory()->create([
+        'server_id' => $deps['server']->id,
+        'user_id' => $otherUser->id,
+        'permissions' => ['files'],
+    ]);
+
+    for ($i = 0; $i < 5; $i++) {
+        postJson('/api/daemon/sftp/auth', [
+            'username' => "player@example.com.{$deps['server']->id}",
+            'password' => 'wrongpassword',
+        ], [
+            'Authorization' => 'Bearer sftp-daemon-secret',
+        ])->assertForbidden();
+    }
+
+    postJson('/api/daemon/sftp/auth', [
+        'username' => "other@example.com.{$deps['server']->id}",
+        'password' => 'otherpass',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])->assertOk();
+});
+
+test('successful authentication clears prior failed attempts and allows concurrent sessions', function () {
+    $deps = sftpAuthDependencies();
+
+    for ($i = 0; $i < 4; $i++) {
+        postJson('/api/daemon/sftp/auth', [
+            'username' => "player@example.com.{$deps['server']->id}",
+            'password' => 'wrongpassword',
+        ], [
+            'Authorization' => 'Bearer sftp-daemon-secret',
+        ])->assertForbidden();
+    }
+
+    // Multiple consecutive valid logins (e.g. parallel SFTP client connections) succeed and clear failures
+    for ($i = 0; $i < 6; $i++) {
+        postJson('/api/daemon/sftp/auth', [
+            'username' => "player@example.com.{$deps['server']->id}",
+            'password' => 'secret123',
+        ], [
+            'Authorization' => 'Bearer sftp-daemon-secret',
+        ])->assertOk();
+    }
+
+    // Prior failures were cleared so a fresh failure is still 403, not 429
+    postJson('/api/daemon/sftp/auth', [
+        'username' => "player@example.com.{$deps['server']->id}",
+        'password' => 'wrongpassword',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])->assertForbidden();
+});
+
+test('invalid daemon secret does not increment per-account rate limit', function () {
+    $deps = sftpAuthDependencies();
+
+    for ($i = 0; $i < 6; $i++) {
+        postJson('/api/daemon/sftp/auth', [
+            'username' => "player@example.com.{$deps['server']->id}",
+            'password' => 'wrongpassword',
+        ], [
+            'Authorization' => 'Bearer wrong-daemon-secret',
+        ])->assertUnauthorized();
+    }
+
+    postJson('/api/daemon/sftp/auth', [
+        'username' => "player@example.com.{$deps['server']->id}",
+        'password' => 'secret123',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])->assertOk();
+});
+
+test('per-account rate limit resets after decay window expires', function () {
+    $deps = sftpAuthDependencies();
+
+    for ($i = 0; $i < 5; $i++) {
+        postJson('/api/daemon/sftp/auth', [
+            'username' => "player@example.com.{$deps['server']->id}",
+            'password' => 'wrongpassword',
+        ], [
+            'Authorization' => 'Bearer sftp-daemon-secret',
+        ])->assertForbidden();
+    }
+
+    postJson('/api/daemon/sftp/auth', [
+        'username' => "player@example.com.{$deps['server']->id}",
+        'password' => 'secret123',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])->assertTooManyRequests();
+
+    $this->travel(61)->seconds();
+
+    postJson('/api/daemon/sftp/auth', [
+        'username' => "player@example.com.{$deps['server']->id}",
+        'password' => 'secret123',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])->assertOk();
+});
+
+test('unicode zero-width characters in email cannot match account or bypass rate limit', function () {
+    $deps = sftpAuthDependencies();
+
+    postJson('/api/daemon/sftp/auth', [
+        'username' => "p\u{200B}layer@example.com.{$deps['server']->id}",
+        'password' => 'secret123',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])->assertForbidden();
+});
+
+test('user-id rate limit bucket blocks authentication as defense in depth', function () {
+    $deps = sftpAuthDependencies();
+
+    $userKey = "sftp-auth|user:{$deps['user']->id}";
+
+    for ($i = 0; $i < 5; $i++) {
+        RateLimiter::hit($userKey, 60);
+    }
+
+    postJson('/api/daemon/sftp/auth', [
+        'username' => "player@example.com.{$deps['server']->id}",
+        'password' => 'secret123',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])
+        ->assertTooManyRequests()
+        ->assertHeader('Retry-After');
 });

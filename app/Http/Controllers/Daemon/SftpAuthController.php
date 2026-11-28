@@ -10,10 +10,16 @@ use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response;
 
 class SftpAuthController extends Controller
 {
+    private const int MAX_FAILED_ATTEMPTS = 5;
+
+    private const int DECAY_SECONDS = 60;
+
     public function store(Request $request): JsonResponse
     {
         $daemonSecret = $request->bearerToken();
@@ -54,10 +60,10 @@ class SftpAuthController extends Controller
             );
         }
 
-        $email = substr($username, 0, $lastDot);
+        $email = Str::lower(trim(substr($username, 0, $lastDot)));
         $serverIdStr = substr($username, $lastDot + 1);
 
-        if (! is_numeric($serverIdStr)) {
+        if ($email === '' || ! is_numeric($serverIdStr)) {
             return response()->json(
                 ['message' => 'Invalid username format. Use email.server_id.'],
                 Response::HTTP_FORBIDDEN,
@@ -65,7 +71,29 @@ class SftpAuthController extends Controller
         }
 
         $serverId = (int) $serverIdStr;
+        $emailThrottleKey = $this->emailThrottleKey($email);
+
+        if (RateLimiter::tooManyAttempts($emailThrottleKey, self::MAX_FAILED_ATTEMPTS)) {
+            return $this->tooManyAttemptsResponse($emailThrottleKey);
+        }
+
         $user = User::query()->where('email', $email)->first();
+
+        if ($user && Str::lower($user->email) !== $email) {
+            $user = null;
+        }
+
+        $userThrottleKey = $user ? $this->userThrottleKey($user->id) : null;
+
+        if ($userThrottleKey !== null && RateLimiter::tooManyAttempts($userThrottleKey, self::MAX_FAILED_ATTEMPTS)) {
+            return $this->tooManyAttemptsResponse($userThrottleKey);
+        }
+
+        RateLimiter::hit($emailThrottleKey, self::DECAY_SECONDS);
+
+        if ($userThrottleKey !== null) {
+            RateLimiter::hit($userThrottleKey, self::DECAY_SECONDS);
+        }
 
         if (! $user || ! Hash::check($password, $user->password)) {
             return response()->json(
@@ -109,11 +137,35 @@ class SftpAuthController extends Controller
             );
         }
 
+        RateLimiter::clear($emailThrottleKey);
+        RateLimiter::clear($userThrottleKey);
+
         return response()->json([
             'server_id' => $server->id,
             'user_id' => $user->id,
             'permissions' => $this->resolvePermissions($user, $server, $serverUser),
         ]);
+    }
+
+    private function emailThrottleKey(string $email): string
+    {
+        return 'sftp-auth|email:'.trim(Str::transliterate(Str::lower(trim($email))));
+    }
+
+    private function userThrottleKey(int $userId): string
+    {
+        return "sftp-auth|user:{$userId}";
+    }
+
+    private function tooManyAttemptsResponse(string $throttleKey): JsonResponse
+    {
+        $retryAfter = max(1, RateLimiter::availableIn($throttleKey));
+
+        return response()->json(
+            ['message' => 'Too many authentication attempts. Please try again later.'],
+            Response::HTTP_TOO_MANY_REQUESTS,
+            ['Retry-After' => (string) $retryAfter],
+        );
     }
 
     /**

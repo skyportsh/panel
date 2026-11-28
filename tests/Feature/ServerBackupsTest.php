@@ -170,3 +170,146 @@ test('backups are listed on the page', function () {
         ->assertOk()
         ->assertInertia(fn (Assert $page) => $page->has('backups', 2));
 });
+
+test('cannot exceed backup limit when backups are in restoring status', function () {
+    Http::fake();
+    $deps = backupTestDependencies();
+
+    Backup::factory()->count(2)->create([
+        'server_id' => $deps['server']->id,
+        'status' => 'completed',
+    ]);
+    Backup::factory()->create([
+        'server_id' => $deps['server']->id,
+        'status' => 'restoring',
+    ]);
+
+    actingAs($deps['user']);
+
+    post("/server/{$deps['server']->id}/backups", [
+        'name' => 'Bypass Attempt',
+    ])->assertSessionHasErrors('name');
+
+    expect(Backup::query()->where('server_id', $deps['server']->id)->count())->toBe(3);
+});
+
+test('cannot bypass backup limit by restoring an existing backup before creating another', function () {
+    Http::fake();
+    $deps = backupTestDependencies();
+    $deps['server']->update(['backup_limit' => 1]);
+
+    $backup = Backup::factory()->create([
+        'server_id' => $deps['server']->id,
+        'status' => 'completed',
+    ]);
+
+    actingAs($deps['user']);
+
+    post("/server/{$deps['server']->id}/backups/{$backup->id}/restore")
+        ->assertRedirect()
+        ->assertSessionHas('success');
+
+    expect($backup->fresh()->status)->toBe('restoring');
+
+    post("/server/{$deps['server']->id}/backups", [
+        'name' => 'Second Backup During Restore',
+    ])->assertSessionHasErrors('name');
+
+    expect(Backup::query()->where('server_id', $deps['server']->id)->count())->toBe(1);
+});
+
+test('creating backups count toward backup limit while failed backups do not', function () {
+    Http::fake();
+    $deps = backupTestDependencies();
+    $deps['server']->update(['backup_limit' => 2]);
+
+    Backup::factory()->create([
+        'server_id' => $deps['server']->id,
+        'status' => 'creating',
+    ]);
+    Backup::factory()->create([
+        'server_id' => $deps['server']->id,
+        'status' => 'failed',
+    ]);
+
+    actingAs($deps['user']);
+
+    // 1 creating + 1 failed on limit 2 => allowed
+    post("/server/{$deps['server']->id}/backups", [
+        'name' => 'Second Active Backup',
+    ])
+        ->assertRedirect()
+        ->assertSessionHas('success', 'Backup is being created.');
+
+    // Now 2 creating + 1 failed on limit 2 => blocked
+    post("/server/{$deps['server']->id}/backups", [
+        'name' => 'Third Active Backup',
+    ])->assertSessionHasErrors('name');
+
+    expect(Backup::query()->where('server_id', $deps['server']->id)->whereIn('status', Backup::QUOTA_STATUSES)->count())->toBe(2);
+});
+
+test('cannot restore a backup that is already restoring', function () {
+    Http::fake();
+    $deps = backupTestDependencies();
+    $backup = Backup::factory()->create([
+        'server_id' => $deps['server']->id,
+        'status' => 'restoring',
+    ]);
+
+    actingAs($deps['user']);
+
+    post("/server/{$deps['server']->id}/backups/{$backup->id}/restore")
+        ->assertUnprocessable();
+});
+
+test('cannot delete an active creating or restoring backup', function (string $status) {
+    Http::fake();
+    $deps = backupTestDependencies();
+    $backup = Backup::factory()->create([
+        'server_id' => $deps['server']->id,
+        'status' => $status,
+    ]);
+
+    actingAs($deps['user']);
+
+    delete("/server/{$deps['server']->id}/backups/{$backup->id}")
+        ->assertUnprocessable();
+
+    expect(Backup::query()->find($backup->id))->not->toBeNull();
+})->with(['creating', 'restoring']);
+
+test('can delete a stale in-progress backup after timeout', function (string $status) {
+    Http::fake();
+    $deps = backupTestDependencies();
+    $backup = Backup::factory()->create([
+        'server_id' => $deps['server']->id,
+        'status' => $status,
+        'updated_at' => now()->subMinutes(31),
+    ]);
+
+    actingAs($deps['user']);
+
+    delete("/server/{$deps['server']->id}/backups/{$backup->id}")
+        ->assertRedirect()
+        ->assertSessionHas('success', 'Backup deleted.');
+
+    expect(Backup::query()->find($backup->id))->toBeNull();
+})->with(['creating', 'restoring']);
+
+test('can delete a failed backup', function () {
+    Http::fake();
+    $deps = backupTestDependencies();
+    $backup = Backup::factory()->create([
+        'server_id' => $deps['server']->id,
+        'status' => 'failed',
+    ]);
+
+    actingAs($deps['user']);
+
+    delete("/server/{$deps['server']->id}/backups/{$backup->id}")
+        ->assertRedirect()
+        ->assertSessionHas('success', 'Backup deleted.');
+
+    expect(Backup::query()->find($backup->id))->toBeNull();
+});

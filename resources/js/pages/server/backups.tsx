@@ -413,11 +413,13 @@ export default function ServerBackups({ server, backups }: Props) {
 		{ title: "Backups", href: `/server/${server.id}/backups` },
 	];
 
-	const completedCount = backups.filter(
-		(b) => b.status === "completed" || b.status === "creating",
+	const usedCount = backups.filter(
+		(b) =>
+			b.status === "completed" ||
+			b.status === "creating" ||
+			b.status === "restoring",
 	).length;
-	const canCreate =
-		server.backup_limit > 0 && completedCount < server.backup_limit;
+	const canCreate = server.backup_limit > 0 && usedCount < server.backup_limit;
 
 	return (
 		<AppLayout breadcrumbs={breadcrumbs}>
@@ -437,16 +439,16 @@ export default function ServerBackups({ server, backups }: Props) {
 									variant="small"
 									title="Server backups"
 									description={
-										server.backup_limit === 0
+										server.backup_limit <= 0
 											? "Backups are disabled for this server. Ask an administrator to increase the limit."
-											: `${completedCount} of ${server.backup_limit} backups used.`
+											: `${usedCount} of ${server.backup_limit} backups used.`
 									}
 								/>
 								<CreateBackupDialog
 									serverId={server.id}
 									canCreate={canCreate}
 									backupLimit={server.backup_limit}
-									currentCount={completedCount}
+									currentCount={usedCount}
 								/>
 							</div>
 
@@ -463,7 +465,7 @@ export default function ServerBackups({ server, backups }: Props) {
 							) : (
 								<div className="mt-4 rounded-xl border border-dashed border-sidebar-border/70 px-4 py-6 text-center dark:border-sidebar-border">
 									<p className="text-xs text-muted-foreground">
-										{server.backup_limit === 0
+										{server.backup_limit <= 0
 											? "Backups are not enabled for this server."
 											: "No backups yet. Create one to snapshot your server files."}
 									</p>
