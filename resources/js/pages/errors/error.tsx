@@ -31,6 +31,12 @@ const errorMeta: Record<number, ErrorMeta> = {
         description:
             "This page or server doesn't exist — it may have been deleted, moved, or the link is wrong.",
     },
+    405: {
+        reason: 'Method Not Allowed',
+        title: 'Method not allowed',
+        description:
+            'This request method is not supported for this route. Go back or return to the dashboard and try again.',
+    },
     500: {
         reason: 'Internal Server Error',
         title: 'Something broke on our side',
@@ -117,7 +123,11 @@ export default function ErrorPage({ status, appName, path, method }: Props) {
                             <Home className="h-4 w-4" />
                             Back to Dashboard
                         </Link>
-                        <Button type="button" variant="outline" onClick={goBack}>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            onClick={goBack}
+                        >
                             <ArrowLeft className="h-4 w-4" />
                             Go back
                         </Button>
@@ -129,7 +139,10 @@ export default function ErrorPage({ status, appName, path, method }: Props) {
                                 <div className="flex min-w-0 items-center gap-2 text-muted-foreground">
                                     <span className="text-brand">$</span>
                                     <span>{method ?? 'GET'}</span>
-                                    <span className="truncate text-foreground" title={path}>
+                                    <span
+                                        className="truncate text-foreground"
+                                        title={path}
+                                    >
                                         {path}
                                     </span>
                                 </div>

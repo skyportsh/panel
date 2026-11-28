@@ -556,7 +556,7 @@ function CreateUserModal({
                 </DialogHeader>
 
                 <Form
-                    {...store()}
+                    {...store.form()}
                     options={{ preserveScroll: true }}
                     onStart={() => {
                         submitStart.current = Date.now();

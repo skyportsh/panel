@@ -53,7 +53,7 @@ export default function DeleteUser() {
                         </DialogDescription>
 
                         <Form
-                            {...destroyProfile()}
+                            {...destroyProfile.form()}
                             options={{
                                 preserveScroll: true,
                             }}

@@ -55,7 +55,7 @@ export default function Profile({ status }: { status?: string }) {
                     />
 
                     <Form
-                        {...updateProfile()}
+                        {...updateProfile.form()}
                         options={{ preserveScroll: true }}
                         resetOnSuccess={['current_password']}
                         onStart={() => {

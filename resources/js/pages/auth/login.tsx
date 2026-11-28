@@ -129,7 +129,7 @@ export default function Login({
             <Head title="Log in" />
 
             <Form
-                {...store()}
+                {...store.form()}
                 resetOnSuccess={['password']}
                 onStart={() => {
                     abortController.current?.abort();

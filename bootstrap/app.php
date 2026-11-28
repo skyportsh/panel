@@ -92,7 +92,7 @@ return Application::configure(basePath: dirname(__DIR__))
             }
 
             $status = $response->getStatusCode();
-            $shouldRenderClientError = in_array($status, [403, 404], true);
+            $shouldRenderClientError = in_array($status, [403, 404, 405], true);
             $shouldRenderServerError = in_array($status, [500, 503], true)
                 && ! config('app.debug')
                 && ! app()->environment(['local', 'testing']);
@@ -110,7 +110,7 @@ return Application::configure(basePath: dirname(__DIR__))
                 } catch (Throwable) {
                 }
 
-                return Inertia::render('errors/error', [
+                $inertiaResponse = Inertia::render('errors/error', [
                     'status' => $status,
                     'name' => $appName,
                     'appName' => $appName,
@@ -120,6 +120,12 @@ return Application::configure(basePath: dirname(__DIR__))
                 ])
                     ->toResponse($request)
                     ->setStatusCode($status);
+
+                if ($status === 405 && $response->headers->has('Allow')) {
+                    $inertiaResponse->headers->set('Allow', (string) $response->headers->get('Allow'));
+                }
+
+                return $inertiaResponse;
             }
 
             return $response;

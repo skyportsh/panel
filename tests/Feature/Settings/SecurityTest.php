@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\User;
+use App\Models\UserActivity;
 use Illuminate\Support\Facades\Hash;
 use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Fortify\Features;
@@ -98,4 +99,42 @@ test('correct password must be provided to update password', function () {
     $response
         ->assertSessionHasErrors('current_password')
         ->assertRedirect(route('security.edit'));
+});
+
+test('password can be updated via form method spoofing and records activity', function () {
+    $user = User::factory()->create();
+
+    $response = $this
+        ->actingAs($user)
+        ->from(route('security.edit'))
+        ->post(route('user-password.update', ['_method' => 'PUT']), [
+            'current_password' => 'password',
+            'password' => 'StrongPass123!',
+            'password_confirmation' => 'StrongPass123!',
+        ]);
+
+    $response
+        ->assertSessionHasNoErrors()
+        ->assertRedirect(route('security.edit'));
+
+    expect(Hash::check('StrongPass123!', $user->refresh()->password))->toBeTrue();
+
+    $activity = UserActivity::query()->whereBelongsTo($user)->latest()->first();
+
+    expect($activity)->not->toBeNull();
+    expect($activity?->action)->toBe('Changed password');
+    expect($activity?->route_name)->toBe('user-password.update');
+});
+
+test('method not allowed on security view route renders inertia 405 error page', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->put(route('security.edit'))
+        ->assertMethodNotAllowed()
+        ->assertHeader('Allow', 'GET, HEAD')
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('errors/error')
+            ->where('status', 405)
+            ->where('method', 'PUT'));
 });

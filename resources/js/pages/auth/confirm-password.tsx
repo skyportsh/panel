@@ -32,7 +32,7 @@ export default function ConfirmPassword() {
                     />
 
                     <Form
-                        {...store()}
+                        {...store.form()}
                         resetOnSuccess={['password']}
                         onError={(errors) => {
                             Object.values(errors).forEach((message) => {

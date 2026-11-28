@@ -284,7 +284,7 @@ export default function Security({
                     />
 
                     <Form
-                        {...updateUserPassword()}
+                        {...updateUserPassword.form()}
                         options={{ preserveScroll: true }}
                         resetOnError={[
                             'password',
@@ -409,7 +409,7 @@ export default function Security({
                                 </p>
 
                                 <div className="relative inline">
-                                    <Form {...disable()}>
+                                    <Form {...disable.form()}>
                                         {({ processing }) => (
                                             <Button
                                                 variant="destructive"
@@ -450,7 +450,7 @@ export default function Security({
                                         </Button>
                                     ) : (
                                         <Form
-                                            {...enable()}
+                                            {...enable.form()}
                                             onSuccess={() =>
                                                 setShowSetupModal(true)
                                             }
