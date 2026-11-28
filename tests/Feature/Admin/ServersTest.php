@@ -269,7 +269,8 @@ test('admin can download an install log from skyportd', function () {
             && str_contains($request->url(), "http://node.example.com:2800/api/daemon/servers/{$server->id}/install-log")
             && $request->hasHeader('Authorization', 'Bearer callback-token')
             && $request['uuid'] === '550e8400-e29b-41d4-a716-446655440001'
-            && $request['panel_version'] === config('app.version');
+            && $request['panel_version'] === config('app.version')
+            && (int) $request['protocol_version'] === config('app.protocol_version');
     });
 });
 

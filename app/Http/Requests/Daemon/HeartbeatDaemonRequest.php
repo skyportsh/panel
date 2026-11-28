@@ -20,6 +20,7 @@ class HeartbeatDaemonRequest extends FormRequest
         return [
             'uuid' => ['required', 'uuid'],
             'version' => ['required', 'string', 'max:50'],
+            'protocol_version' => ['required', 'integer', 'min:1'],
         ];
     }
 }

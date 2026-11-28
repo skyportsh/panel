@@ -35,6 +35,7 @@ class NodeRemoteUpdateService
                         $configurationNode,
                     ),
                     'panel_version' => config('app.version'),
+                    'protocol_version' => config('app.protocol_version'),
                     'uuid' => $targetNode->daemon_uuid,
                 ]);
 

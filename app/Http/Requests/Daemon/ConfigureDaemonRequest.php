@@ -21,6 +21,7 @@ class ConfigureDaemonRequest extends FormRequest
             'token' => ['required', 'string'],
             'uuid' => ['required', 'uuid'],
             'version' => ['required', 'string', 'max:50'],
+            'protocol_version' => ['required', 'integer', 'min:1'],
             'hostname' => ['nullable', 'string', 'max:255'],
             'reported_ip' => ['nullable', 'ip'],
             'os' => ['nullable', 'string', 'max:100'],

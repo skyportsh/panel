@@ -77,7 +77,7 @@ class NodeConfigurationService
             );
         }
 
-        $this->panelVersionService->ensureCompatible($payload['version']);
+        $this->panelVersionService->ensureCompatible((int) $payload['protocol_version']);
 
         $issuedAt = CarbonImmutable::now();
         $secret = Str::random(64);
@@ -114,6 +114,7 @@ class NodeConfigurationService
             'node_id' => $node->id,
             'panel_time' => $issuedAt->toIso8601String(),
             'panel_version' => $this->panelVersionService->current(),
+            'protocol_version' => $this->panelVersionService->protocol(),
             'task_poll_interval_seconds' => 5,
         ];
     }

@@ -37,6 +37,7 @@ class ServerRemoteUpdateService
                 ->withToken($callbackToken)
                 ->get($url, [
                     'panel_version' => config('app.version'),
+                    'protocol_version' => config('app.protocol_version'),
                     'uuid' => $daemonUuid,
                 ]);
 
@@ -84,6 +85,7 @@ class ServerRemoteUpdateService
                 ->withToken($callbackToken)
                 ->post($url, [
                     'panel_version' => config('app.version'),
+                    'protocol_version' => config('app.protocol_version'),
                     'server' => $this->serverConfigurationService->payload(
                         $configurationServer,
                     ),
@@ -119,6 +121,7 @@ class ServerRemoteUpdateService
                 ->send('DELETE', $url, [
                     'json' => [
                         'panel_version' => config('app.version'),
+                        'protocol_version' => config('app.protocol_version'),
                         'uuid' => $daemonUuid,
                     ],
                 ]);

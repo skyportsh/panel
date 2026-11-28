@@ -28,7 +28,7 @@ class ServerRuntimeUpdateService
             throw new InvalidArgumentException('The daemon secret is invalid.');
         }
 
-        $this->panelVersionService->ensureCompatible($payload['version']);
+        $this->panelVersionService->ensureCompatible((int) $payload['protocol_version']);
 
         if (
             $credential->node->daemon_uuid &&

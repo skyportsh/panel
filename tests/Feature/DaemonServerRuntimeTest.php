@@ -49,6 +49,7 @@ test('daemon can report an install failure for a server', function () {
         [
             'uuid' => '550e8400-e29b-41d4-a716-446655440000',
             'version' => config('app.version'),
+            'protocol_version' => config('app.protocol_version'),
             'status' => 'install_failed',
             'last_error' => 'Installation failed with exit code 2.',
         ],
@@ -86,6 +87,7 @@ test(
             [
                 'uuid' => '550e8400-e29b-41d4-a716-446655440000',
                 'version' => config('app.version'),
+                'protocol_version' => config('app.protocol_version'),
                 'status' => 'running',
                 'last_error' => null,
             ],
@@ -114,6 +116,7 @@ test('daemon can record stopping and restarting runtime states', function () {
         [
             'uuid' => '550e8400-e29b-41d4-a716-446655440000',
             'version' => config('app.version'),
+            'protocol_version' => config('app.protocol_version'),
             'status' => 'stopping',
             'last_error' => null,
         ],
@@ -129,6 +132,7 @@ test('daemon can record stopping and restarting runtime states', function () {
         [
             'uuid' => '550e8400-e29b-41d4-a716-446655440000',
             'version' => config('app.version'),
+            'protocol_version' => config('app.protocol_version'),
             'status' => 'restarting',
             'last_error' => null,
         ],
@@ -157,6 +161,7 @@ test(
             [
                 'uuid' => '550e8400-e29b-41d4-a716-446655440001',
                 'version' => config('app.version'),
+                'protocol_version' => config('app.protocol_version'),
                 'status' => 'install_failed',
                 'last_error' => 'Nope.',
             ],
@@ -214,6 +219,7 @@ test('replayed completed callback for a cancelled transfer is ignored and does n
         [
             'uuid' => '550e8400-e29b-41d4-a716-446655440000',
             'version' => config('app.version'),
+            'protocol_version' => config('app.protocol_version'),
             'transfer_id' => $cancelledTransfer->id,
             'transfer_status' => 'completed',
             'transfer_progress' => 100,
@@ -273,6 +279,7 @@ test('replayed completed callback for a cancelled transfer with unassigned targe
         [
             'uuid' => '550e8400-e29b-41d4-a716-446655440000',
             'version' => config('app.version'),
+            'protocol_version' => config('app.protocol_version'),
             'transfer_id' => $cancelledTransfer->id,
             'transfer_status' => 'completed',
             'transfer_progress' => 100,
@@ -315,6 +322,7 @@ test('replayed progress or failure callbacks cannot resurrect or mutate terminal
         [
             'uuid' => '550e8400-e29b-41d4-a716-446655440000',
             'version' => config('app.version'),
+            'protocol_version' => config('app.protocol_version'),
             'transfer_id' => $transfer->id,
             'transfer_status' => $replayedStatus,
             'transfer_progress' => 80,
@@ -377,6 +385,7 @@ test('active transfer fails cleanly if target allocation was reassigned to anoth
         [
             'uuid' => '550e8400-e29b-41d4-a716-446655440000',
             'version' => config('app.version'),
+            'protocol_version' => config('app.protocol_version'),
             'transfer_id' => $transfer->id,
             'transfer_status' => 'completed',
             'transfer_progress' => 100,
@@ -435,6 +444,7 @@ test('valid active transfer completes atomically and notifies target and source 
         [
             'uuid' => '550e8400-e29b-41d4-a716-446655440000',
             'version' => config('app.version'),
+            'protocol_version' => config('app.protocol_version'),
             'transfer_id' => $transfer->id,
             'transfer_status' => 'completed',
             'transfer_progress' => 50,

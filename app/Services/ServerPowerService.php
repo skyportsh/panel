@@ -33,6 +33,7 @@ class ServerPowerService
                 ->withToken($callbackToken)
                 ->post($url, [
                     'panel_version' => config('app.version'),
+                    'protocol_version' => config('app.protocol_version'),
                     'signal' => $signal,
                     'uuid' => $daemonUuid,
                 ]);

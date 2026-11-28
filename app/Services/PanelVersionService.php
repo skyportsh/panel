@@ -6,9 +6,16 @@ use InvalidArgumentException;
 
 class PanelVersionService
 {
+    public const int PROTOCOL_VERSION = 1;
+
     public function current(): string
     {
         return (string) config('app.version');
+    }
+
+    public function protocol(): int
+    {
+        return (int) config('app.protocol_version', self::PROTOCOL_VERSION);
     }
 
     public function commit(): string
@@ -23,9 +30,9 @@ class PanelVersionService
         }, 'unknown', false);
     }
 
-    public function ensureCompatible(string $daemonVersion): void
+    public function ensureCompatible(int $daemonProtocolVersion): void
     {
-        if ($daemonVersion === $this->current()) {
+        if ($daemonProtocolVersion === $this->protocol()) {
             return;
         }
 
@@ -35,8 +42,8 @@ class PanelVersionService
     public function incompatibleMessage(): string
     {
         return sprintf(
-            "This version of skyportd isn't compatible with Skyport panel %s.",
-            $this->current(),
+            "This version of skyportd isn't compatible with Skyport panel protocol v%d.",
+            $this->protocol(),
         );
     }
 }

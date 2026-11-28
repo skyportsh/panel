@@ -21,6 +21,7 @@ class ServerFilesystemService
             $this->url($server, '/files'),
             [
                 'panel_version' => config('app.version'),
+                'protocol_version' => config('app.protocol_version'),
                 'path' => $path,
                 'uuid' => $server->node->daemon_uuid,
             ],
@@ -36,6 +37,7 @@ class ServerFilesystemService
             $this->url($server, '/files/contents'),
             [
                 'panel_version' => config('app.version'),
+                'protocol_version' => config('app.protocol_version'),
                 'path' => $path,
                 'uuid' => $server->node->daemon_uuid,
             ],
@@ -52,6 +54,7 @@ class ServerFilesystemService
             [
                 'contents' => $contents,
                 'panel_version' => config('app.version'),
+                'protocol_version' => config('app.protocol_version'),
                 'path' => $path,
                 'uuid' => $server->node->daemon_uuid,
             ],
@@ -68,6 +71,7 @@ class ServerFilesystemService
             [
                 'name' => $name,
                 'panel_version' => config('app.version'),
+                'protocol_version' => config('app.protocol_version'),
                 'path' => $path,
                 'uuid' => $server->node->daemon_uuid,
             ],
@@ -84,6 +88,7 @@ class ServerFilesystemService
             [
                 'name' => $name,
                 'panel_version' => config('app.version'),
+                'protocol_version' => config('app.protocol_version'),
                 'path' => $path,
                 'uuid' => $server->node->daemon_uuid,
             ],
@@ -98,6 +103,8 @@ class ServerFilesystemService
             [
                 'json' => [
                     'panel_version' => config('app.version'),
+                    'protocol_version' => config('app.protocol_version'),
+                    'protocol_version' => config('app.protocol_version'),
                     'paths' => $paths,
                     'uuid' => $server->node->daemon_uuid,
                 ],
@@ -112,6 +119,7 @@ class ServerFilesystemService
             [
                 'name' => $name,
                 'panel_version' => config('app.version'),
+                'protocol_version' => config('app.protocol_version'),
                 'path' => $path,
                 'uuid' => $server->node->daemon_uuid,
             ],
@@ -125,6 +133,7 @@ class ServerFilesystemService
             [
                 'destination' => $destination,
                 'panel_version' => config('app.version'),
+                'protocol_version' => config('app.protocol_version'),
                 'paths' => $paths,
                 'uuid' => $server->node->daemon_uuid,
             ],
@@ -138,6 +147,7 @@ class ServerFilesystemService
             [
                 'destination' => $destination,
                 'panel_version' => config('app.version'),
+                'protocol_version' => config('app.protocol_version'),
                 'paths' => $paths,
                 'uuid' => $server->node->daemon_uuid,
             ],
@@ -153,6 +163,7 @@ class ServerFilesystemService
             $this->url($server, '/files/permissions'),
             [
                 'panel_version' => config('app.version'),
+                'protocol_version' => config('app.protocol_version'),
                 'paths' => $paths,
                 'permissions' => $permissions,
                 'uuid' => $server->node->daemon_uuid,
@@ -171,6 +182,7 @@ class ServerFilesystemService
             [
                 'name' => $name,
                 'panel_version' => config('app.version'),
+                'protocol_version' => config('app.protocol_version'),
                 'path' => $path,
                 'paths' => $paths,
                 'uuid' => $server->node->daemon_uuid,
@@ -188,6 +200,7 @@ class ServerFilesystemService
             [
                 'destination' => $destination,
                 'panel_version' => config('app.version'),
+                'protocol_version' => config('app.protocol_version'),
                 'path' => $path,
                 'uuid' => $server->node->daemon_uuid,
             ],
@@ -215,6 +228,7 @@ class ServerFilesystemService
         $url = $this->url($server, '/files/upload').'?'.http_build_query([
             'name' => $filename,
             'panel_version' => config('app.version'),
+            'protocol_version' => config('app.protocol_version'),
             'path' => $path,
             'uuid' => $daemonUuid,
         ]);

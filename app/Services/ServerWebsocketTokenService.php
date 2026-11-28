@@ -32,6 +32,7 @@ class ServerWebsocketTokenService
             'exp' => $expiresAt->timestamp,
             'panel_version' => config('app.version'),
             'permissions' => $permissions,
+            'protocol_version' => (int) config('app.protocol_version'),
             'server_id' => $server->id,
         ];
 
@@ -47,10 +48,11 @@ class ServerWebsocketTokenService
         $signature = hash_hmac('sha256', $payloadHex, $callbackToken);
         $socket = $server->node->daemonUrl(
             sprintf(
-                '/api/daemon/servers/%d/ws?uuid=%s&panel_version=%s',
+                '/api/daemon/servers/%d/ws?uuid=%s&panel_version=%s&protocol_version=%d',
                 $server->id,
                 rawurlencode($daemonUuid),
                 rawurlencode((string) config('app.version')),
+                (int) config('app.protocol_version'),
             ),
             websocket: true,
         );

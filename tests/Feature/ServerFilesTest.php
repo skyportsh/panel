@@ -98,7 +98,7 @@ test('server owner can view the files page', function () {
             ->where('directory.entries.0.name', 'plugins')
             ->where('directory.entries.1.name', 'server.properties'));
 
-    Http::assertSent(fn ($request) => $request->url() === "https://node.example.com:2800/api/daemon/servers/{$dependencies['server']->id}/files?panel_version=".rawurlencode((string) config('app.version')).'&path=&uuid=550e8400-e29b-41d4-a716-446655440000'
+    Http::assertSent(fn ($request) => $request->url() === "https://node.example.com:2800/api/daemon/servers/{$dependencies['server']->id}/files?panel_version=".rawurlencode((string) config('app.version')).'&protocol_version='.config('app.protocol_version').'&path=&uuid=550e8400-e29b-41d4-a716-446655440000'
         && $request->hasHeader('Authorization', 'Bearer callback-token'));
 });
 
@@ -289,7 +289,7 @@ test('server owner can rename move copy chmod archive extract and upload files',
         ->assertJsonPath('message', 'File uploaded successfully.');
 
     Http::assertSentCount(7);
-    Http::assertSent(fn ($request) => $request->url() === "https://node.example.com:2800/api/daemon/servers/{$dependencies['server']->id}/files/upload?name=plugin.jar&panel_version=".rawurlencode((string) config('app.version')).'&path=plugins&uuid=550e8400-e29b-41d4-a716-446655440000');
+    Http::assertSent(fn ($request) => $request->url() === "https://node.example.com:2800/api/daemon/servers/{$dependencies['server']->id}/files/upload?name=plugin.jar&panel_version=".rawurlencode((string) config('app.version')).'&protocol_version='.config('app.protocol_version').'&path=plugins&uuid=550e8400-e29b-41d4-a716-446655440000');
 });
 
 test('other users cannot access the files page', function () {

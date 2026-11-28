@@ -162,7 +162,11 @@ class ServerBackupsController extends Controller
                 ->withoutRedirecting()
                 ->withToken($callbackToken)
                 ->withOptions(['stream' => true])
-                ->get($url);
+                ->get($url, [
+                    'panel_version' => config('app.version'),
+                    'protocol_version' => config('app.protocol_version'),
+                    'uuid' => $daemonUuid,
+                ]);
         } catch (Throwable) {
             return Redirect::back()->with('warning', 'Could not connect to the daemon.');
         }
@@ -249,6 +253,7 @@ class ServerBackupsController extends Controller
                     'backup_uuid' => $backup->uuid,
                     'backup_name' => $backup->name,
                     'panel_version' => config('app.version'),
+                    'protocol_version' => config('app.protocol_version'),
                     'uuid' => $daemonUuid,
                 ]);
         } catch (Throwable) {

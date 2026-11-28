@@ -53,7 +53,9 @@ return [
 
     'url' => env('APP_URL', 'http://localhost'),
 
-    'version' => env('APP_VERSION', '1.0.0-dev'),
+    'version' => env('APP_VERSION') ?: (json_decode((string) @file_get_contents(__DIR__.'/../composer.json'), true)['version'] ?? '1.0.0-dev'),
+
+    'protocol_version' => 1,
 
     /*
     |--------------------------------------------------------------------------

@@ -253,6 +253,7 @@ class ServerTransferService
                     'action' => 'archive',
                     'transfer_id' => $transfer->id,
                     'panel_version' => config('app.version'),
+                    'protocol_version' => config('app.protocol_version'),
                     'uuid' => $server->node->daemon_uuid,
                 ]);
         } catch (Throwable) {
@@ -282,6 +283,7 @@ class ServerTransferService
                     'action' => 'cancel',
                     'transfer_id' => $transfer->id,
                     'panel_version' => config('app.version'),
+                    'protocol_version' => config('app.protocol_version'),
                     'uuid' => $server->node->daemon_uuid,
                 ]);
         } catch (Throwable) {
@@ -312,6 +314,7 @@ class ServerTransferService
                 ->withToken($callbackToken)
                 ->post($url, [
                     'panel_version' => config('app.version'),
+                    'protocol_version' => config('app.protocol_version'),
                     'server' => $this->serverConfigurationService->payload($server),
                     'uuid' => $daemonUuid,
                 ]);
@@ -343,6 +346,7 @@ class ServerTransferService
                 ->send('DELETE', $url, [
                     'json' => [
                         'panel_version' => config('app.version'),
+                        'protocol_version' => config('app.protocol_version'),
                         'uuid' => $daemonUuid,
                     ],
                 ]);

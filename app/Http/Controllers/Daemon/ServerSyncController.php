@@ -9,6 +9,7 @@ use App\Services\PanelVersionService;
 use App\Services\ServerConfigurationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\Response;
 
 class ServerSyncController extends Controller
@@ -51,9 +52,17 @@ class ServerSyncController extends Controller
         $request->validate([
             'uuid' => ['required', 'uuid'],
             'version' => ['required', 'string', 'max:50'],
+            'protocol_version' => ['required', 'integer', 'min:1'],
         ]);
 
-        $this->panelVersionService->ensureCompatible($request->input('version'));
+        try {
+            $this->panelVersionService->ensureCompatible($request->integer('protocol_version'));
+        } catch (InvalidArgumentException $exception) {
+            return response()->json(
+                ['message' => $exception->getMessage()],
+                Response::HTTP_UNPROCESSABLE_ENTITY,
+            );
+        }
 
         return response()->json([
             'server' => $this->serverConfigurationService->payload($server),

@@ -42,7 +42,7 @@ class NodeHeartbeatService
             throw new InvalidArgumentException('The daemon secret is invalid.');
         }
 
-        $this->panelVersionService->ensureCompatible($payload['version']);
+        $this->panelVersionService->ensureCompatible((int) $payload['protocol_version']);
 
         $node = $credential->node;
 
