@@ -1,4 +1,4 @@
-﻿<laravel-boost-guidelines>
+<laravel-boost-guidelines>
 === foundation rules ===
 # Laravel Boost Guidelines
 
@@ -290,10 +290,10 @@ The detailed project rules live in `.agents/rules/`. Read the relevant file befo
 - **Telemetry Security** - [.agents/rules/telemetry-security.md](.agents/rules/telemetry-security.md) - Secret-free `config/telemetry.php` auth, redirect/HTTPS enforcement, and mandatory `laravel.log` sanitization
 - **Theme & Path Security** - [.agents/rules/theme-and-path-security.md](.agents/rules/theme-and-path-security.md) - Strict allowlists, `realpath()` confinement, and CSS sanitization for file-backed themes
 - **User & Server Deletion Cleanup** - [.agents/rules/user-and-server-deletion.md](.agents/rules/user-and-server-deletion.md) - Mandatory `UserDeletionService` daemon notification, allocation release, and lock ordering before SQL cascade deletes
+- **User & Server Deletion Cleanup** - [.agents/rules/user-and-server-deletion.md](.agents/rules/user-and-server-deletion.md) - Mandatory `UserDeletionService` daemon notification, allocation release, and lock ordering before SQL cascade deletes
 - **WebAuthn Security** - [.agents/rules/webauthn-security.md](.agents/rules/webauthn-security.md) - Trusted server-configured `rpId`/origins (never request headers) and mandatory `UV` (`0x04`) enforcement
 - **WebAuthn & CBOR Security** - [.agents/rules/webauthn-cbor-security.md](.agents/rules/webauthn-cbor-security.md) - Bounded CBOR recursion/memory-amplification caps, uint64/map-key safety, and 422 error handling for WebAuthn payloads
 
 ## Universal Rules
 
 - **CRITICAL**: NEVER add installation, update, backup, migration, or server management shell scripts to this repository. All install/update/migration scripts belong exclusively in `skyportsh/installer` (`install-panel.sh`, `update-panel.sh`, `migrate-panel.sh`).
-
