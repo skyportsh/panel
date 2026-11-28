@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Allocation;
 use App\Models\Server;
 use App\Models\User;
+use App\Services\Database\ServerDatabaseCleanupService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -12,6 +13,7 @@ class UserDeletionService
 {
     public function __construct(
         private ServerRemoteUpdateService $serverRemoteUpdateService,
+        private ServerDatabaseCleanupService $serverDatabaseCleanupService,
     ) {}
 
     /**
@@ -77,6 +79,8 @@ class UserDeletionService
                         'node_id' => $server->node_id,
                     ]);
                 }
+
+                $remoteFailures += $this->serverDatabaseCleanupService->dropAllForServer($server);
             }
 
             $isFinalAttempt = $attempt === $maxAttempts;

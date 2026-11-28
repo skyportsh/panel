@@ -120,6 +120,7 @@ class HomeController extends Controller
         $routes = [
             ServerUser::PERMISSION_FILE_READ => 'client.servers.files',
             ServerUser::PERMISSION_BACKUP_READ => 'client.servers.backups',
+            ServerUser::PERMISSION_DATABASE_READ => 'client.servers.databases',
             ServerUser::PERMISSION_ALLOCATION_READ => 'client.servers.allocations',
             ServerUser::PERMISSION_FIREWALL_READ => 'client.servers.firewall',
             ServerUser::PERMISSION_SETTINGS_READ => 'client.servers.settings',

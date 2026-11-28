@@ -47,6 +47,11 @@ class Node extends Model
         return $this->hasMany(Allocation::class);
     }
 
+    public function databaseHosts(): HasMany
+    {
+        return $this->hasMany(DatabaseHost::class);
+    }
+
     public function isOnline(): bool
     {
         if ($this->status === 'draft' || $this->status === 'configured') {

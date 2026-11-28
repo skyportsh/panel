@@ -45,6 +45,16 @@ class ServerUser extends Model
 
     public const PERMISSION_BACKUP_DELETE = 'backup.delete';
 
+    public const PERMISSION_DATABASE_READ = 'database.read';
+
+    public const PERMISSION_DATABASE_CREATE = 'database.create';
+
+    public const PERMISSION_DATABASE_UPDATE = 'database.update';
+
+    public const PERMISSION_DATABASE_DELETE = 'database.delete';
+
+    public const PERMISSION_DATABASE_VIEW_PASSWORD = 'database.view_password';
+
     public const PERMISSION_ALLOCATION_READ = 'allocation.read';
 
     public const PERMISSION_ALLOCATION_CREATE = 'allocation.create';
@@ -232,6 +242,38 @@ class ServerUser extends Model
                         'key' => self::PERMISSION_BACKUP_DELETE,
                         'label' => 'Delete backups',
                         'description' => 'Delete server backups permanently.',
+                    ],
+                ],
+            ],
+            [
+                'id' => 'database',
+                'label' => 'Databases',
+                'description' => 'Database creation, connection details, password rotation, and removal.',
+                'permissions' => [
+                    [
+                        'key' => self::PERMISSION_DATABASE_READ,
+                        'label' => 'View databases',
+                        'description' => 'List server databases, hosts, usernames, and allowed connection hosts.',
+                    ],
+                    [
+                        'key' => self::PERMISSION_DATABASE_CREATE,
+                        'label' => 'Create databases',
+                        'description' => 'Provision new databases within the server database limit.',
+                    ],
+                    [
+                        'key' => self::PERMISSION_DATABASE_UPDATE,
+                        'label' => 'Rotate passwords',
+                        'description' => 'Regenerate credentials for existing server databases.',
+                    ],
+                    [
+                        'key' => self::PERMISSION_DATABASE_DELETE,
+                        'label' => 'Delete databases',
+                        'description' => 'Permanently drop server databases and their users.',
+                    ],
+                    [
+                        'key' => self::PERMISSION_DATABASE_VIEW_PASSWORD,
+                        'label' => 'View passwords',
+                        'description' => 'Reveal and copy database passwords and full connection strings.',
                     ],
                 ],
             ],

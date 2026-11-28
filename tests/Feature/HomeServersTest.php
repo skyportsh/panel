@@ -257,3 +257,31 @@ test('subusers see shared servers on the home page with permission-appropriate e
             ->has('serverSwitcher', 1)
             ->where('serverSwitcher.0.id', $sharedServer->id));
 });
+
+test('subuser with only database read permission gets databases entry url', function () {
+    $dependencies = homeServerDependencies();
+    $owner = User::factory()->create();
+    $subuser = User::factory()->create();
+
+    $sharedServer = Server::factory()->create([
+        'allocation_id' => Allocation::factory()->create(['node_id' => $dependencies['node']->id])->id,
+        'cargo_id' => $dependencies['cargo']->id,
+        'name' => 'DB Server',
+        'node_id' => $dependencies['node']->id,
+        'user_id' => $owner->id,
+    ]);
+
+    ServerUser::factory()->create([
+        'server_id' => $sharedServer->id,
+        'user_id' => $subuser->id,
+        'email' => $subuser->email,
+        'permissions' => [ServerUser::PERMISSION_DATABASE_READ],
+    ]);
+
+    actingAs($subuser);
+
+    get('/home')
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('servers.data.0.entry_url', "/server/{$sharedServer->id}/databases"));
+});

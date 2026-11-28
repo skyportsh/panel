@@ -2,7 +2,9 @@
 
 namespace App\Providers;
 
+use App\Contracts\DatabaseProvisioner;
 use App\Hashing\CompatibleArgon2IdHasher;
+use App\Services\Database\PdoDatabaseProvisioner;
 use App\Support\AuditContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -22,6 +24,7 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->app->scoped(AuditContext::class);
+        $this->app->bind(DatabaseProvisioner::class, PdoDatabaseProvisioner::class);
 
         Hash::extend('argon2id', function ($app): CompatibleArgon2IdHasher {
             return new CompatibleArgon2IdHasher(

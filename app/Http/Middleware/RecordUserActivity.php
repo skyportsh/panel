@@ -187,6 +187,13 @@ class RecordUserActivity
             'admin.locations.destroy' => 'Deleted a location',
             'admin.locations.bulk-destroy' => 'Bulk deleted locations',
 
+            // Admin: Databases
+            'admin.databases.store' => 'Created a database host',
+            'admin.databases.update' => 'Updated a database host',
+            'admin.databases.test' => 'Tested a database host connection',
+            'admin.databases.destroy' => 'Deleted a database host',
+            'admin.databases.bulk-destroy' => 'Bulk deleted database hosts',
+
             // Admin: Settings
             'admin.settings.update' => 'Updated panel settings',
 
@@ -202,6 +209,9 @@ class RecordUserActivity
             'client.servers.backups.store' => 'Created server backup',
             'client.servers.backups.restore' => 'Restored server backup',
             'client.servers.backups.destroy' => 'Deleted server backup',
+            'client.servers.databases.store' => 'Created server database',
+            'client.servers.databases.rotate-password' => 'Rotated server database password',
+            'client.servers.databases.destroy' => 'Deleted server database',
             'client.servers.allocations.store' => 'Added server allocation',
             'client.servers.allocations.primary.update' => 'Updated primary allocation',
             'client.servers.allocations.destroy' => 'Released server allocation',

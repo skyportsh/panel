@@ -12,6 +12,7 @@ use App\Models\Interconnect;
 use App\Models\Node;
 use App\Models\Server;
 use App\Models\User;
+use App\Services\Database\ServerDatabaseCleanupService;
 use App\Services\ServerPowerService;
 use App\Services\ServerRemoteUpdateService;
 use App\Services\ServerTransferService;
@@ -35,6 +36,7 @@ class ServersController extends Controller
         private ServerRemoteUpdateService $serverRemoteUpdateService,
         private ServerPowerService $serverPowerService,
         private ServerTransferService $serverTransferService,
+        private ServerDatabaseCleanupService $serverDatabaseCleanupService,
         private AuditContext $auditContext,
     ) {}
 
@@ -99,6 +101,8 @@ class ServersController extends Controller
             return $this->emptyServersPaginator($request);
         }
 
+        $hasServerDatabases = Schema::hasTable('server_databases');
+
         return Server::query()
             ->with([
                 'activeTransfer.sourceNode:id,name',
@@ -108,6 +112,7 @@ class ServersController extends Controller
                 'node:id,name',
                 'user:id,name,email',
             ])
+            ->when($hasServerDatabases, fn ($query) => $query->withCount('databases'))
             ->when($request->input('search'), function (
                 $query,
                 string $search,
@@ -161,6 +166,8 @@ class ServersController extends Controller
                     'disk_mib' => $server->disk_mib,
                     'backup_limit' => $server->backup_limit,
                     'allocation_limit' => $server->allocation_limit,
+                    'database_limit' => $server->database_limit ?? 0,
+                    'databases_count' => $hasServerDatabases ? (int) $server->databases_count : 0,
                     'id' => $server->id,
                     'last_error' => $server->last_error,
                     'memory_mib' => $server->memory_mib,
@@ -232,6 +239,8 @@ class ServersController extends Controller
     public function store(StoreServerRequest $request): RedirectResponse
     {
         $validated = $request->validated();
+        $validated['backup_limit'] = $validated['backup_limit'] ?? 0;
+        $validated['database_limit'] = $validated['database_limit'] ?? 0;
         $validated['variables'] = ServerVariables::overrides(
             Cargo::query()->find($validated['cargo_id']),
             $validated['variables'] ?? [],
@@ -442,6 +451,7 @@ class ServersController extends Controller
     {
         $server->loadMissing(['node.credential']);
         $deletedRemotely = $this->serverRemoteUpdateService->delete($server);
+        $databaseCleanupFailures = $this->serverDatabaseCleanupService->dropAllForServer($server);
 
         DB::transaction(function () use ($server): void {
             Allocation::query()
@@ -451,11 +461,29 @@ class ServersController extends Controller
             $server->delete();
         });
 
-        if ($deletedRemotely) {
+        if ($deletedRemotely && $databaseCleanupFailures === 0) {
             return Redirect::back()->with(
                 'success',
                 'Server deleted. skyportd removed the server state.',
             );
+        }
+
+        if (! $deletedRemotely && $databaseCleanupFailures > 0) {
+            return Redirect::back()
+                ->with('success', 'Server deleted.')
+                ->with(
+                    'warning',
+                    'skyportd and one or more database hosts could not be updated automatically.',
+                );
+        }
+
+        if ($databaseCleanupFailures > 0) {
+            return Redirect::back()
+                ->with('success', 'Server deleted.')
+                ->with(
+                    'warning',
+                    'Some server databases could not be dropped on their database host automatically.',
+                );
         }
 
         return Redirect::back()
@@ -516,15 +544,18 @@ class ServersController extends Controller
         $ids = $validated['ids'];
         $count = count($ids);
         $remoteFailures = 0;
+        $databaseCleanupFailures = 0;
 
         Server::query()
             ->with(['node.credential'])
             ->whereIn('id', $ids)
             ->get()
-            ->each(function (Server $server) use (&$remoteFailures): void {
+            ->each(function (Server $server) use (&$remoteFailures, &$databaseCleanupFailures): void {
                 if (! $this->serverRemoteUpdateService->delete($server)) {
                     $remoteFailures++;
                 }
+
+                $databaseCleanupFailures += $this->serverDatabaseCleanupService->dropAllForServer($server);
 
                 DB::transaction(function () use ($server): void {
                     Allocation::query()
@@ -540,10 +571,10 @@ class ServersController extends Controller
             $count.' '.Str::plural('server', $count).' deleted.',
         );
 
-        if ($remoteFailures > 0) {
+        if ($remoteFailures > 0 || $databaseCleanupFailures > 0) {
             return $response->with(
                 'warning',
-                'Some servers could not be removed from skyportd automatically.',
+                'Some servers or databases could not be cleaned up remotely.',
             );
         }
 

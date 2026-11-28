@@ -4,6 +4,7 @@ use App\Http\Controllers\Auth\PasskeyAuthenticationController;
 use App\Http\Controllers\Client\ServerAllocationsController;
 use App\Http\Controllers\Client\ServerBackupsController;
 use App\Http\Controllers\Client\ServerConsoleController;
+use App\Http\Controllers\Client\ServerDatabasesController;
 use App\Http\Controllers\Client\ServerFilesController;
 use App\Http\Controllers\Client\ServerFirewallController;
 use App\Http\Controllers\Client\ServerInterconnectController;
@@ -123,6 +124,22 @@ Route::middleware(['auth'])->group(function () {
         ServerBackupsController::class,
         'destroy',
     ])->name('client.servers.backups.destroy');
+    Route::get('server/{server}/databases', [
+        ServerDatabasesController::class,
+        'index',
+    ])->name('client.servers.databases');
+    Route::post('server/{server}/databases', [
+        ServerDatabasesController::class,
+        'store',
+    ])->name('client.servers.databases.store');
+    Route::post('server/{server}/databases/{database}/rotate-password', [
+        ServerDatabasesController::class,
+        'rotatePassword',
+    ])->name('client.servers.databases.rotate-password');
+    Route::delete('server/{server}/databases/{database}', [
+        ServerDatabasesController::class,
+        'destroy',
+    ])->name('client.servers.databases.destroy');
     Route::get('server/{server}/users', [
         ServerUsersController::class,
         'index',

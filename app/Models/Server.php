@@ -27,6 +27,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
         'disk_mib',
         'backup_limit',
         'allocation_limit',
+        'database_limit',
         'status',
         'last_error',
     ]),
@@ -76,6 +77,11 @@ class Server extends Model
         return $this->hasMany(Backup::class);
     }
 
+    public function databases(): HasMany
+    {
+        return $this->hasMany(ServerDatabase::class);
+    }
+
     public function workflows(): HasMany
     {
         return $this->hasMany(Workflow::class);
@@ -104,6 +110,7 @@ class Server extends Model
             'disk_mib' => 'integer',
             'backup_limit' => 'integer',
             'allocation_limit' => 'integer',
+            'database_limit' => 'integer',
             'variables' => 'array',
         ];
     }

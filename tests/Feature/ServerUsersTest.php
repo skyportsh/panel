@@ -63,7 +63,7 @@ test('server owner can view the users page with granular permission groups', fun
             ->where('isOwner', true)
             ->where('canManage', true)
             ->has('subusers', 0)
-            ->has('permissionGroups', 6)
+            ->has('permissionGroups', count(ServerUser::permissionGroups()))
             ->has('availablePermissions', count(ServerUser::availablePermissions())));
 });
 

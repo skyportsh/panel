@@ -202,6 +202,8 @@ test('admin can create a server and push it to skyportd', function () {
         'memory_mib' => 4096,
         'cpu_limit' => 200,
         'disk_mib' => 20480,
+        'backup_limit' => 2,
+        'database_limit' => 4,
     ])
         ->assertRedirect()
         ->assertSessionHas('success', 'Server created. skyportd saved the server state.');
@@ -213,6 +215,8 @@ test('admin can create a server and push it to skyportd', function () {
     expect($server?->node_id)->toBe($dependencies['node']->id);
     expect($server?->cargo_id)->toBe($dependencies['cargo']->id);
     expect($server?->allocation_id)->toBe($dependencies['allocation']->id);
+    expect($server?->backup_limit)->toBe(2);
+    expect($server?->database_limit)->toBe(4);
     expect($server?->status)->toBe('installing');
     expect($dependencies['allocation']->fresh()?->server_id)->toBe($server?->id);
 

@@ -3,6 +3,7 @@
 use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\CargoController;
 use App\Http\Controllers\Admin\DashboardController;
+use App\Http\Controllers\Admin\DatabaseHostsController;
 use App\Http\Controllers\Admin\DepotController;
 use App\Http\Controllers\Admin\LocationsController;
 use App\Http\Controllers\Admin\NodesController;
@@ -172,6 +173,29 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
             ServersController::class,
             'destroy',
         ])->name('servers.destroy');
+
+        Route::get('databases', [DatabaseHostsController::class, 'index'])->name(
+            'databases.index',
+        );
+        Route::post('databases', [DatabaseHostsController::class, 'store'])->name(
+            'databases.store',
+        );
+        Route::post('databases/{databaseHost}/test', [
+            DatabaseHostsController::class,
+            'testConnection',
+        ])->name('databases.test');
+        Route::patch('databases/{databaseHost}', [
+            DatabaseHostsController::class,
+            'update',
+        ])->name('databases.update');
+        Route::delete('databases/bulk-destroy', [
+            DatabaseHostsController::class,
+            'bulkDestroy',
+        ])->name('databases.bulk-destroy');
+        Route::delete('databases/{databaseHost}', [
+            DatabaseHostsController::class,
+            'destroy',
+        ])->name('databases.destroy');
 
         Route::get('activity', [AuditLogController::class, 'index'])->name(
             'activity.index',

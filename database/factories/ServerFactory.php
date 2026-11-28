@@ -25,6 +25,7 @@ class ServerFactory extends Factory
             'memory_mib' => fake()->randomElement([1024, 2048, 4096, 8192]),
             'cpu_limit' => fake()->randomElement([100, 200, 400]),
             'disk_mib' => fake()->randomElement([5120, 10240, 20480]),
+            'database_limit' => 0,
             'status' => 'pending',
             'last_error' => null,
         ];

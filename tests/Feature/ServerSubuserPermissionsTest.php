@@ -76,6 +76,7 @@ test('subuser with console permission can access console but not other pages', f
     get("/server/{$deps['server']->id}/files")->assertForbidden();
     get("/server/{$deps['server']->id}/settings")->assertForbidden();
     get("/server/{$deps['server']->id}/backups")->assertForbidden();
+    get("/server/{$deps['server']->id}/databases")->assertForbidden();
     get("/server/{$deps['server']->id}/networking/allocations")->assertForbidden();
     get("/server/{$deps['server']->id}/networking/firewall")->assertForbidden();
     get("/server/{$deps['server']->id}/users")->assertForbidden();

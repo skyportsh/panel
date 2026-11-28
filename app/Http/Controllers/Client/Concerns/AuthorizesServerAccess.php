@@ -68,6 +68,15 @@ trait AuthorizesServerAccess
         return $user !== null && ($user->is_admin || $user->id === $server->user_id);
     }
 
+    protected function hasServerPermission(Request $request, Server $server, string $permission): bool
+    {
+        if ($this->isOwnerOrAdmin($request, $server)) {
+            return true;
+        }
+
+        return $this->findServerUser($request, $server)?->hasPermission($permission) ?? false;
+    }
+
     protected function authorizeOwnerOrAdmin(Request $request, Server $server, string $message = 'Only the server owner or an administrator can perform this action.'): void
     {
         abort_unless(
