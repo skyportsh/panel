@@ -75,23 +75,25 @@ return [
             'install_entrypoint' => 'bash',
             'install_script' => <<<'BASH'
 #!/bin/bash
+set -eo pipefail
+
 apt update
 apt install -y curl jq
 
 cd /mnt/server
 
 if [ -z "${MINECRAFT_VERSION}" ] || [ "${MINECRAFT_VERSION}" == "latest" ]; then
-    MINECRAFT_VERSION=$(curl -sSL https://launchermeta.mojang.com/mc/game/version_manifest.json | jq -r '.latest.release')
+    MINECRAFT_VERSION=$(curl -fsSL https://launchermeta.mojang.com/mc/game/version_manifest.json | jq -r '.latest.release')
 fi
 
-MANIFEST_URL=$(curl -sSL https://launchermeta.mojang.com/mc/game/version_manifest.json | jq -r --arg V "${MINECRAFT_VERSION}" '.versions[] | select(.id==$V) | .url')
+MANIFEST_URL=$(curl -fsSL https://launchermeta.mojang.com/mc/game/version_manifest.json | jq -r --arg V "${MINECRAFT_VERSION}" '.versions[] | select(.id==$V) | .url')
 
 if [ -z "${MANIFEST_URL}" ] || [ "${MANIFEST_URL}" == "null" ]; then
     echo "Could not resolve Minecraft version ${MINECRAFT_VERSION}."
     exit 1
 fi
 
-DOWNLOAD_URL=$(curl -sSL "${MANIFEST_URL}" | jq -r '.downloads.server.url')
+DOWNLOAD_URL=$(curl -fsSL "${MANIFEST_URL}" | jq -r '.downloads.server.url')
 curl -fsSL -o "${SERVER_JARFILE}" "${DOWNLOAD_URL}"
 echo "eula=true" > eula.txt
 BASH,
@@ -141,6 +143,8 @@ BASH,
             'install_entrypoint' => 'bash',
             'install_script' => <<<'BASH'
 #!/bin/bash
+set -eo pipefail
+
 apt update
 apt install -y curl jq
 
@@ -233,6 +237,8 @@ BASH,
             'install_entrypoint' => 'bash',
             'install_script' => <<<'BASH'
 #!/bin/bash
+set -eo pipefail
+
 apt update
 apt install -y curl jq openjdk-21-jre-headless
 
@@ -655,14 +661,23 @@ BASH,
             'install_entrypoint' => 'bash',
             'install_script' => <<<'BASH'
 #!/bin/bash
+set -eo pipefail
+
 apt update
 apt install -y curl tar lib32gcc-s1
 
 mkdir -p /mnt/server/steamcmd
 cd /mnt/server/steamcmd
-curl -sSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz
+curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz
 
-./steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update 258550 validate +quit
+# SteamCMD often fails its first run while it updates itself, so retry.
+for attempt in 1 2 3; do
+    if ./steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update 258550 validate +quit; then
+        exit 0
+    fi
+    echo "SteamCMD attempt ${attempt} failed."
+done
+exit 1
 BASH,
             'variables' => [
                 [
@@ -788,14 +803,23 @@ BASH,
             'install_entrypoint' => 'bash',
             'install_script' => <<<'BASH'
 #!/bin/bash
+set -eo pipefail
+
 apt update
 apt install -y curl tar lib32gcc-s1 lib32stdc++6
 
 mkdir -p /mnt/server/steamcmd
 cd /mnt/server/steamcmd
-curl -sSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz
+curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz
 
-./steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update 4020 validate +quit
+# SteamCMD often fails its first run while it updates itself, so retry.
+for attempt in 1 2 3; do
+    if ./steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update 4020 validate +quit; then
+        exit 0
+    fi
+    echo "SteamCMD attempt ${attempt} failed."
+done
+exit 1
 BASH,
             'variables' => [
                 [
@@ -851,14 +875,23 @@ BASH,
             'install_entrypoint' => 'bash',
             'install_script' => <<<'BASH'
 #!/bin/bash
+set -eo pipefail
+
 apt update
 apt install -y curl tar lib32gcc-s1 lib32stdc++6
 
 mkdir -p /mnt/server/steamcmd
 cd /mnt/server/steamcmd
-curl -sSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz
+curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz
 
-./steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update 232250 validate +quit
+# SteamCMD often fails its first run while it updates itself, so retry.
+for attempt in 1 2 3; do
+    if ./steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update 232250 validate +quit; then
+        exit 0
+    fi
+    echo "SteamCMD attempt ${attempt} failed."
+done
+exit 1
 BASH,
             'variables' => [
                 [
@@ -904,6 +937,8 @@ BASH,
             'install_entrypoint' => 'bash',
             'install_script' => <<<'BASH'
 #!/bin/bash
+set -eo pipefail
+
 cd /mnt/server
 cat > start.sh <<'SH'
 #!/bin/bash
@@ -938,6 +973,8 @@ BASH,
             'install_entrypoint' => 'bash',
             'install_script' => <<<'BASH'
 #!/bin/bash
+set -eo pipefail
+
 cd /mnt/server
 cat > index.js <<'JS'
 const port = process.env.SERVER_PORT || 3000;
@@ -983,6 +1020,8 @@ BASH,
             'install_entrypoint' => 'bash',
             'install_script' => <<<'BASH'
 #!/bin/bash
+set -eo pipefail
+
 cd /mnt/server
 cat > main.py <<'PY'
 import os
