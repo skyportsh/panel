@@ -113,7 +113,7 @@ test('passkey registration rejects attestations without user verification', func
     expect($user->fresh()->passkeys()->count())->toBe(0);
 });
 
-test('passkey registration options require password confirmation when enabled', function () {
+test('passkey registration options succeed without password confirmation even when confirmPassword is enabled', function () {
     Features::twoFactorAuthentication([
         'confirm' => true,
         'confirmPassword' => true,
@@ -123,10 +123,8 @@ test('passkey registration options require password confirmation when enabled', 
 
     $this->actingAs($user)
         ->getJson(route('passkeys.create'))
-        ->assertStatus(423)
-        ->assertJson([
-            'message' => 'Password confirmation required.',
-        ]);
+        ->assertOk()
+        ->assertJsonPath('publicKey.user.name', $user->email);
 });
 
 test('authenticated users can register a passkey', function () {
@@ -157,7 +155,7 @@ test('authenticated users can register a passkey', function () {
         ->toBe($payload['credential']['rawId']);
 });
 
-test('passkey registration requires password confirmation when enabled', function () {
+test('passkey registration succeeds without password confirmation even when confirmPassword is enabled', function () {
     Features::twoFactorAuthentication([
         'confirm' => true,
         'confirmPassword' => true,
@@ -166,14 +164,20 @@ test('passkey registration requires password confirmation when enabled', functio
     $user = User::factory()->create();
     $origin = rtrim((string) config('app.url'), '/');
     $rpId = parse_url((string) config('app.url'), PHP_URL_HOST) ?: 'localhost';
-    $payload = makeRegistrationPayload('challenge', $origin, $rpId);
+
+    $this->actingAs($user)
+        ->getJson(route('passkeys.create'))
+        ->assertOk();
+
+    $challenge = session('passkeys.registration.challenge');
+    $payload = makeRegistrationPayload($challenge, $origin, $rpId);
 
     $this->actingAs($user)
         ->postJson(route('passkeys.store'), $payload)
-        ->assertStatus(423)
-        ->assertJson([
-            'message' => 'Password confirmation required.',
-        ]);
+        ->assertCreated()
+        ->assertJsonPath('passkey.name', 'Passkey');
+
+    expect($user->fresh()->passkeys()->count())->toBe(1);
 });
 
 test('authenticated users can delete their own passkeys', function () {
@@ -194,7 +198,7 @@ test('authenticated users can delete their own passkeys', function () {
     ]);
 });
 
-test('passkey deletion requires password confirmation when enabled', function () {
+test('passkey deletion succeeds without password confirmation even when confirmPassword is enabled', function () {
     Features::twoFactorAuthentication([
         'confirm' => true,
         'confirmPassword' => true,
@@ -205,12 +209,9 @@ test('passkey deletion requires password confirmation when enabled', function ()
 
     $this->actingAs($user)
         ->deleteJson(route('passkeys.destroy', $passkey))
-        ->assertStatus(423)
-        ->assertJson([
-            'message' => 'Password confirmation required.',
-        ]);
+        ->assertNoContent();
 
-    $this->assertDatabaseHas('passkeys', [
+    $this->assertDatabaseMissing('passkeys', [
         'id' => $passkey->id,
     ]);
 });

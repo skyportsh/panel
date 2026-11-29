@@ -1,5 +1,5 @@
 import { Link, router } from '@inertiajs/react';
-import { BookOpen, KeyRound, LogOut, Settings } from 'lucide-react';
+import { KeyRound, LogOut, Settings } from 'lucide-react';
 import {
     DropdownMenuGroup,
     DropdownMenuItem,
@@ -11,7 +11,6 @@ import { useMobileNavigation } from '@/hooks/use-mobile-navigation';
 import { logout } from '@/routes';
 import { dashboard as adminDashboard } from '@/routes/admin';
 import { index as apiKeysIndex } from '@/routes/api-keys';
-import { api as docsApi } from '@/routes/docs';
 import { edit } from '@/routes/profile';
 import type { User } from '@/types';
 
@@ -101,18 +100,6 @@ export function UserMenuContent({ user }: Props) {
                     >
                         <KeyRound className="mr-2" />
                         API Keys
-                    </Link>
-                </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                    <Link
-                        className="block w-full cursor-pointer"
-                        href={docsApi()}
-                        prefetch
-                        cacheFor="30s"
-                        onClick={cleanup}
-                    >
-                        <BookOpen className="mr-2" />
-                        API Docs
                     </Link>
                 </DropdownMenuItem>
             </DropdownMenuGroup>

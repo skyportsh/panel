@@ -1,6 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
 import {
-    BookOpen,
     Check,
     ChevronsUpDown,
     Ellipsis,
@@ -73,7 +72,6 @@ import {
     console as serverConsole,
     settings as serverSettings,
 } from '@/routes/client/servers';
-import { api as docsApi } from '@/routes/docs';
 import type { NavItem } from '@/types';
 
 type ServerPowerSignal = 'kill' | 'restart' | 'start' | 'stop';
@@ -609,11 +607,6 @@ export function AppSidebar() {
                 title: 'Home',
                 href: home(),
                 icon: DashboardIcon,
-            },
-            {
-                title: 'API Docs',
-                href: docsApi(),
-                icon: BookOpen,
             },
         ];
     }, [isAdminSidebar, isServerSidebar, serverId, serverAccess]);
