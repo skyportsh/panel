@@ -472,3 +472,13 @@ it('prints telemetry JSON without sending when --dry-run is passed', function ()
 
     Http::assertNothingSent();
 });
+
+it('omits nodes on heartbeat payloads when APP_KEY is empty', function (): void {
+    config()->set('app.key', '');
+    Node::factory()->create(['status' => 'online', 'last_seen_at' => now()]);
+
+    $payload = app(TelemetryService::class)->buildHeartbeatPayload();
+
+    expect($payload)->not->toHaveKey('instance_id')
+        ->and($payload['nodes'])->toBe([]);
+});

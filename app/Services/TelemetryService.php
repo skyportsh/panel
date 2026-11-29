@@ -509,6 +509,11 @@ class TelemetryService
      */
     private function collectNodes(): array
     {
+        $appKey = trim((string) config('app.key', ''));
+        if ($appKey === '') {
+            return [];
+        }
+
         try {
             if (! Schema::hasTable('nodes')) {
                 return [];
@@ -543,7 +548,7 @@ class TelemetryService
 
         foreach ($nodes as $node) {
             $entry = [
-                'node_id' => $this->anonymizedNodeId((int) $node->id),
+                'node_id' => $this->anonymizedNodeId($appKey, (int) $node->id),
                 'status' => $node->connectionStatus(),
                 'daemon_version' => is_string($node->daemon_version) && trim($node->daemon_version) !== ''
                     ? mb_substr(trim($node->daemon_version), 0, 50)
@@ -575,11 +580,8 @@ class TelemetryService
         return $result;
     }
 
-    private function anonymizedNodeId(int $nodeId): string
+    private function anonymizedNodeId(string $appKey, int $nodeId): string
     {
-        $appKey = trim((string) config('app.key', ''));
-        $salt = $appKey !== '' ? $appKey : 'ephemeral';
-
-        return hash('sha256', $salt.':node:'.$nodeId);
+        return hash('sha256', $appKey.':node:'.$nodeId);
     }
 }
