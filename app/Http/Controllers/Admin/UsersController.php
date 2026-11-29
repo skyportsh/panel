@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreUserRequest;
 use App\Http\Requests\Admin\UpdateUserRequest;
 use App\Models\User;
+use App\Services\Api\ApiKeyService;
 use App\Services\UserDeletionService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,6 +22,7 @@ class UsersController extends Controller
 {
     public function __construct(
         private UserDeletionService $userDeletionService,
+        private ApiKeyService $apiKeyService,
     ) {}
 
     public function index(Request $request): Response
@@ -71,6 +73,7 @@ class UsersController extends Controller
         User $user,
     ): RedirectResponse {
         $user->update($request->validated());
+        $this->apiKeyService->flushCacheForUser($user);
 
         return Redirect::back()->with('success', 'User updated.');
     }
@@ -84,6 +87,7 @@ class UsersController extends Controller
         }
 
         $user->update(['suspended_at' => now()]);
+        $this->apiKeyService->flushCacheForUser($user);
 
         return Redirect::back()->with('success', "{$user->name} has been suspended.");
     }
@@ -91,6 +95,7 @@ class UsersController extends Controller
     public function unsuspend(User $user): RedirectResponse
     {
         $user->update(['suspended_at' => null]);
+        $this->apiKeyService->flushCacheForUser($user);
 
         return Redirect::back()->with('success', "{$user->name} has been unsuspended.");
     }

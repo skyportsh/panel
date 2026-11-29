@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Admin\ApiKeysController;
 use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\CargoController;
 use App\Http\Controllers\Admin\DashboardController;
@@ -199,6 +200,22 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
 
         Route::get('activity', [AuditLogController::class, 'index'])->name(
             'activity.index',
+        );
+
+        Route::get('api-keys', [ApiKeysController::class, 'index'])->name(
+            'api-keys.index',
+        );
+        Route::post('api-keys', [ApiKeysController::class, 'store'])->name(
+            'api-keys.store',
+        );
+        Route::patch('api-keys/{apiKey}', [ApiKeysController::class, 'update'])->name(
+            'api-keys.update',
+        );
+        Route::delete('api-keys/bulk-destroy', [ApiKeysController::class, 'bulkDestroy'])->name(
+            'api-keys.bulk-destroy',
+        );
+        Route::delete('api-keys/{apiKey}', [ApiKeysController::class, 'destroy'])->name(
+            'api-keys.destroy',
         );
 
         Route::get('settings', [SettingsController::class, 'index'])->name(

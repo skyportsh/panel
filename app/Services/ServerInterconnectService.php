@@ -1,0 +1,185 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Interconnect;
+use App\Models\Server;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class ServerInterconnectService
+{
+    public function create(Server $server, User $actor, string $name): Interconnect
+    {
+        $interconnect = DB::transaction(function () use ($server, $actor, $name): ?Interconnect {
+            $lockedServer = Server::query()->lockForUpdate()->findOrFail($server->id);
+            $this->authorizeOwnerOrAdmin($actor, $lockedServer);
+
+            $existing = Interconnect::query()
+                ->where('user_id', $lockedServer->user_id)
+                ->where('node_id', $lockedServer->node_id)
+                ->where('name', $name)
+                ->exists();
+
+            if ($existing) {
+                return null;
+            }
+
+            $interconnect = Interconnect::query()->create([
+                'user_id' => $lockedServer->user_id,
+                'node_id' => $lockedServer->node_id,
+                'name' => $name,
+            ]);
+
+            $interconnect->servers()->attach($lockedServer->id);
+
+            return $interconnect;
+        });
+
+        if ($interconnect === null) {
+            throw ValidationException::withMessages([
+                'name' => 'An interconnect with this name already exists on this node.',
+            ]);
+        }
+
+        return $interconnect->load('servers:id,name,status');
+    }
+
+    public function join(Server $server, User $actor, Interconnect $interconnect): bool
+    {
+        return DB::transaction(function () use ($server, $actor, $interconnect): bool {
+            $lockedServer = Server::query()->lockForUpdate()->findOrFail($server->id);
+            $this->authorizeOwnerOrAdmin($actor, $lockedServer);
+            $this->authorizeInterconnectAccess($lockedServer, $interconnect);
+
+            if ($interconnect->servers()->where('server_id', $lockedServer->id)->exists()) {
+                return true;
+            }
+
+            $interconnect->servers()->attach($lockedServer->id);
+
+            return false;
+        });
+    }
+
+    /**
+     * @return bool True when the interconnect became empty and was deleted.
+     */
+    public function leave(Server $server, User $actor, Interconnect $interconnect): bool
+    {
+        $this->authorizeOwnerOrAdmin($actor, $server);
+        $this->authorizeInterconnectAccess($server, $interconnect);
+
+        $interconnect->servers()->detach($server->id);
+
+        if ($interconnect->servers()->count() === 0) {
+            $interconnect->delete();
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * @return array{alreadyMember: bool, targetServerName: string}
+     */
+    public function addServer(Server $server, User $actor, Interconnect $interconnect, int $targetServerId): array
+    {
+        $this->authorizeOwnerOrAdmin($actor, $server);
+        $this->authorizeInterconnectAccess($server, $interconnect);
+
+        [$alreadyMember, $targetServerName] = DB::transaction(function () use ($server, $actor, $interconnect, $targetServerId): array {
+            $serverIds = array_values(array_unique([$server->id, $targetServerId]));
+            sort($serverIds);
+
+            $lockedServers = Server::query()
+                ->whereIn('id', $serverIds)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+
+            $lockedServer = $lockedServers->get($server->id);
+            $lockedTargetServer = $lockedServers->get($targetServerId);
+
+            abort_if($lockedServer === null || $lockedTargetServer === null, 404);
+
+            $this->authorizeOwnerOrAdmin($actor, $lockedServer);
+            $this->authorizeInterconnectAccess($lockedServer, $interconnect);
+
+            abort_unless(
+                $lockedTargetServer->user_id === $lockedServer->user_id && $lockedTargetServer->node_id === $lockedServer->node_id,
+                422,
+                'The server must belong to the same owner and be on the same node.',
+            );
+
+            if ($interconnect->servers()->where('server_id', $lockedTargetServer->id)->exists()) {
+                return [true, $lockedTargetServer->name];
+            }
+
+            $interconnect->servers()->attach($lockedTargetServer->id);
+
+            return [false, $lockedTargetServer->name];
+        });
+
+        return [
+            'alreadyMember' => $alreadyMember,
+            'targetServerName' => $targetServerName,
+        ];
+    }
+
+    /**
+     * @return bool True when the interconnect became empty and was deleted.
+     */
+    public function removeServer(Server $server, User $actor, Interconnect $interconnect, int $targetServerId): bool
+    {
+        $this->authorizeOwnerOrAdmin($actor, $server);
+        $this->authorizeInterconnectAccess($server, $interconnect);
+
+        $targetServer = Server::query()->findOrFail($targetServerId);
+
+        abort_unless(
+            $targetServer->user_id === $server->user_id && $targetServer->node_id === $server->node_id,
+            422,
+            'The server must belong to the same owner and be on the same node.',
+        );
+
+        $interconnect->servers()->detach($targetServer->id);
+
+        if ($interconnect->servers()->count() === 0) {
+            $interconnect->delete();
+
+            return true;
+        }
+
+        return false;
+    }
+
+    public function delete(Server $server, User $actor, Interconnect $interconnect): void
+    {
+        $this->authorizeOwnerOrAdmin($actor, $server);
+        $this->authorizeInterconnectAccess($server, $interconnect);
+
+        $interconnect->delete();
+    }
+
+    public function authorizeInterconnectAccess(Server $server, Interconnect $interconnect): void
+    {
+        abort_unless(
+            $interconnect->user_id === $server->user_id && $interconnect->node_id === $server->node_id,
+            422,
+            'This interconnect does not belong to this server\'s owner on this node.',
+        );
+    }
+
+    private function authorizeOwnerOrAdmin(User $actor, Server $server): void
+    {
+        abort_unless(
+            $actor->is_admin || $actor->id === $server->user_id,
+            403,
+            'Only the server owner or an administrator can manage interconnects.',
+        );
+    }
+}

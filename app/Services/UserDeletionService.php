@@ -3,17 +3,21 @@
 namespace App\Services;
 
 use App\Models\Allocation;
+use App\Models\ApiKey;
 use App\Models\Server;
 use App\Models\User;
+use App\Services\Api\ApiKeyService;
 use App\Services\Database\ServerDatabaseCleanupService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class UserDeletionService
 {
     public function __construct(
         private ServerRemoteUpdateService $serverRemoteUpdateService,
         private ServerDatabaseCleanupService $serverDatabaseCleanupService,
+        private ApiKeyService $apiKeyService,
     ) {}
 
     /**
@@ -102,6 +106,7 @@ class UserDeletionService
                         'deleted_users' => 0,
                         'deleted_servers' => 0,
                         'unnotified_server_ids' => [],
+                        'api_key_identifiers' => [],
                     ];
                 }
 
@@ -134,6 +139,13 @@ class UserDeletionService
                         ->delete();
                 }
 
+                $lockedApiKeyIdentifiers = Schema::hasTable('api_keys')
+                    ? ApiKey::query()
+                        ->whereIn('user_id', $lockedUserIds)
+                        ->pluck('identifier')
+                        ->all()
+                    : [];
+
                 $deletedUsers = User::query()
                     ->whereIn('id', $lockedUserIds)
                     ->delete();
@@ -142,10 +154,15 @@ class UserDeletionService
                     'deleted_users' => $deletedUsers,
                     'deleted_servers' => count($lockedServerIds),
                     'unnotified_server_ids' => $unnotifiedServerIds,
+                    'api_key_identifiers' => $lockedApiKeyIdentifiers,
                 ];
             });
 
             if ($committed !== null) {
+                foreach ($committed['api_key_identifiers'] as $identifier) {
+                    $this->apiKeyService->flushCacheForIdentifier((string) $identifier);
+                }
+
                 foreach ($committed['unnotified_server_ids'] as $unnotifiedServerId) {
                     $remoteFailures++;
 

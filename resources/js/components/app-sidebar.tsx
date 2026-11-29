@@ -1,8 +1,10 @@
 import { Link, usePage } from '@inertiajs/react';
 import {
+    BookOpen,
     Check,
     ChevronsUpDown,
     Ellipsis,
+    KeyRound,
     Play,
     RotateCw,
     Square,
@@ -58,6 +60,7 @@ import {
 } from '@/lib/server-runtime';
 import { cn } from '@/lib/utils';
 import { home } from '@/routes';
+import { index as adminApiKeys } from '@/routes/admin/api-keys';
 import { index as adminCargo } from '@/routes/admin/cargo';
 import { index as adminDatabases } from '@/routes/admin/databases';
 import { index as adminLocations } from '@/routes/admin/locations';
@@ -70,6 +73,7 @@ import {
     console as serverConsole,
     settings as serverSettings,
 } from '@/routes/client/servers';
+import { api as docsApi } from '@/routes/docs';
 import type { NavItem } from '@/types';
 
 type ServerPowerSignal = 'kill' | 'restart' | 'start' | 'stop';
@@ -491,6 +495,11 @@ export function AppSidebar() {
                     icon: AuditLogIcon,
                 },
                 {
+                    title: 'API Keys',
+                    href: adminApiKeys.url(),
+                    icon: KeyRound,
+                },
+                {
                     title: 'Settings',
                     href: adminSettings.url(),
                     icon: SettingsIcon,
@@ -600,6 +609,11 @@ export function AppSidebar() {
                 title: 'Home',
                 href: home(),
                 icon: DashboardIcon,
+            },
+            {
+                title: 'API Docs',
+                href: docsApi(),
+                icon: BookOpen,
             },
         ];
     }, [isAdminSidebar, isServerSidebar, serverId, serverAccess]);

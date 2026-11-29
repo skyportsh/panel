@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\ApiDocsController;
 use App\Http\Controllers\Auth\PasskeyAuthenticationController;
 use App\Http\Controllers\Client\ServerAllocationsController;
 use App\Http\Controllers\Client\ServerBackupsController;
@@ -24,6 +25,8 @@ Route::get('/', function () {
 
     return to_route('login');
 });
+
+Route::get('docs/api', [ApiDocsController::class, 'show'])->name('docs.api');
 
 Route::middleware('guest')->group(function () {
     Route::get('login/passkeys/options', [

@@ -8,20 +8,17 @@ use App\Http\Requests\Admin\UpdateServerRequest;
 use App\Http\Requests\Admin\UpdateServerStartupRequest;
 use App\Models\Allocation;
 use App\Models\Cargo;
-use App\Models\Interconnect;
 use App\Models\Node;
 use App\Models\Server;
 use App\Models\User;
-use App\Services\Database\ServerDatabaseCleanupService;
+use App\Services\ServerManagementService;
 use App\Services\ServerPowerService;
 use App\Services\ServerRemoteUpdateService;
 use App\Services\ServerTransferService;
 use App\Support\AuditContext;
-use App\Support\ServerVariables;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redirect;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -33,10 +30,10 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 class ServersController extends Controller
 {
     public function __construct(
+        private ServerManagementService $serverManagementService,
         private ServerRemoteUpdateService $serverRemoteUpdateService,
         private ServerPowerService $serverPowerService,
         private ServerTransferService $serverTransferService,
-        private ServerDatabaseCleanupService $serverDatabaseCleanupService,
         private AuditContext $auditContext,
     ) {}
 
@@ -238,30 +235,9 @@ class ServersController extends Controller
 
     public function store(StoreServerRequest $request): RedirectResponse
     {
-        $validated = $request->validated();
-        $validated['backup_limit'] = $validated['backup_limit'] ?? 0;
-        $validated['database_limit'] = $validated['database_limit'] ?? 0;
-        $validated['variables'] = ServerVariables::overrides(
-            Cargo::query()->find($validated['cargo_id']),
-            $validated['variables'] ?? [],
-        );
+        $result = $this->serverManagementService->create($request->validated());
 
-        $server = DB::transaction(function () use ($validated): Server {
-            $allocation = $this->ensureAllocationIsAvailable(
-                (int) $validated['allocation_id'],
-                (int) $validated['node_id'],
-            );
-            $this->ensureNodeIsOnline((int) $validated['node_id']);
-
-            $server = Server::query()->create($validated + ['status' => 'installing']);
-            $allocation->update(['server_id' => $server->id]);
-
-            return $server;
-        });
-
-        $server->loadMissing(['allocation', 'cargo', 'node.credential', 'user']);
-
-        if ($this->serverRemoteUpdateService->push($server)) {
+        if ($result['synced']) {
             return Redirect::back()->with(
                 'success',
                 'Server created. skyportd saved the server state.',
@@ -280,74 +256,17 @@ class ServersController extends Controller
         UpdateServerRequest $request,
         Server $server,
     ): RedirectResponse {
-        $server->loadMissing(['cargo', 'node.credential', 'user']);
-        $targetServer = clone $server;
-        $validated = $request->validated();
+        $result = $this->serverManagementService->update($server, $request->validated());
 
-        $revokedSubusers = DB::transaction(function () use ($server, $validated): int {
-            $lockedServer = Server::query()->lockForUpdate()->findOrFail($server->id);
-            $previousUserId = (int) $lockedServer->user_id;
-            $newUserId = (int) $validated['user_id'];
-            $previousAllocationId = $lockedServer->allocation_id;
-            $newAllocationId = (int) $validated['allocation_id'];
-
-            $newAllocation = $this->ensureAllocationIsAvailable(
-                $newAllocationId,
-                (int) $validated['node_id'],
-                $lockedServer,
-            );
-
-            $lockedServer->update($validated);
-            $revokedSubusers = 0;
-
-            if ($previousUserId !== $newUserId) {
-                $attachedInterconnectIds = $lockedServer->interconnects()
-                    ->pluck('interconnects.id')
-                    ->all();
-
-                $lockedServer->interconnects()->detach();
-
-                if ($attachedInterconnectIds !== []) {
-                    Interconnect::query()
-                        ->whereIn('id', $attachedInterconnectIds)
-                        ->doesntHave('servers')
-                        ->delete();
-                }
-
-                $revokedSubusers = $lockedServer->serverUsers()->count();
-                $lockedServer->serverUsers()->delete();
-            }
-
-            if ($previousAllocationId !== null && $previousAllocationId !== $newAllocationId) {
-                Allocation::query()
-                    ->whereKey($previousAllocationId)
-                    ->where('server_id', $lockedServer->id)
-                    ->update(['server_id' => null]);
-            }
-
-            if ($newAllocation->server_id !== $lockedServer->id) {
-                $newAllocation->update(['server_id' => $lockedServer->id]);
-            }
-
-            return $revokedSubusers;
-        });
-
-        if ($revokedSubusers > 0) {
+        if ($result['revokedSubusers'] > 0) {
             $this->auditContext->put([
-                'server_id' => $server->id,
-                'server_name' => $server->name,
-                'revoked_subusers_count' => $revokedSubusers,
+                'server_id' => $result['server']->id,
+                'server_name' => $result['server']->name,
+                'revoked_subusers_count' => $result['revokedSubusers'],
             ]);
         }
 
-        $server->refresh()->loadMissing(['allocation', 'cargo', 'node.credential', 'user']);
-
-        $synced = $this->serverRemoteUpdateService->push(
-            $targetServer,
-            $server,
-        );
-
-        if ($synced) {
+        if ($result['synced']) {
             return Redirect::back()->with(
                 'success',
                 'Server updated. skyportd saved the new server state.',
@@ -366,31 +285,13 @@ class ServersController extends Controller
         UpdateServerStartupRequest $request,
         Server $server,
     ): RedirectResponse {
-        $validated = $request->validated();
+        $result = $this->serverManagementService->updateStartup(
+            $server,
+            $request->validated(),
+            $request->has('variables'),
+        );
 
-        $server->loadMissing(['allocation', 'cargo', 'node.credential', 'user']);
-        $targetServer = clone $server;
-
-        $attributes = [
-            'startup_command_override' => ($validated['startup_command_override'] ?? null) ?: null,
-            'docker_image_override' => ($validated['docker_image_override'] ?? null) ?: null,
-        ];
-
-        if ($request->has('variables')) {
-            $attributes['variables'] = [
-                ...($server->variables ?? []),
-                ...($validated['variables'] ?? []),
-            ];
-            $attributes['variables'] = ServerVariables::overrides($server->cargo, $attributes['variables']);
-        }
-
-        $server->update($attributes);
-
-        $server->refresh()->loadMissing(['allocation', 'cargo', 'node.credential', 'user']);
-
-        $synced = $this->serverRemoteUpdateService->push($targetServer, $server);
-
-        if ($synced) {
+        if ($result['synced']) {
             return Redirect::back()->with('success', 'Startup settings updated. skyportd saved the new server state.');
         }
 
@@ -406,24 +307,7 @@ class ServersController extends Controller
             'target_allocation_id' => ['required', 'integer', 'exists:allocations,id'],
         ]);
 
-        abort_if(
-            $server->status === 'transferring',
-            422,
-            'This server is already being transferred.',
-        );
-
-        abort_if(
-            (int) $validated['target_node_id'] === $server->node_id,
-            422,
-            'The target node must be different from the current node.',
-        );
-
-        $this->ensureAllocationIsAvailable(
-            (int) $validated['target_allocation_id'],
-            (int) $validated['target_node_id'],
-        );
-
-        $this->serverTransferService->initiate(
+        $this->serverManagementService->initiateTransfer(
             $server,
             (int) $validated['target_node_id'],
             (int) $validated['target_allocation_id'],
@@ -449,17 +333,9 @@ class ServersController extends Controller
 
     public function destroy(Server $server): RedirectResponse
     {
-        $server->loadMissing(['node.credential']);
-        $deletedRemotely = $this->serverRemoteUpdateService->delete($server);
-        $databaseCleanupFailures = $this->serverDatabaseCleanupService->dropAllForServer($server);
-
-        DB::transaction(function () use ($server): void {
-            Allocation::query()
-                ->where('server_id', $server->id)
-                ->update(['server_id' => null]);
-
-            $server->delete();
-        });
+        $result = $this->serverManagementService->delete($server);
+        $deletedRemotely = $result['deletedRemotely'];
+        $databaseCleanupFailures = $result['databaseCleanupFailures'];
 
         if ($deletedRemotely && $databaseCleanupFailures === 0) {
             return Redirect::back()->with(
@@ -541,37 +417,15 @@ class ServersController extends Controller
             'ids.*' => ['required', 'integer', 'exists:servers,id'],
         ]);
 
-        $ids = $validated['ids'];
-        $count = count($ids);
-        $remoteFailures = 0;
-        $databaseCleanupFailures = 0;
-
-        Server::query()
-            ->with(['node.credential'])
-            ->whereIn('id', $ids)
-            ->get()
-            ->each(function (Server $server) use (&$remoteFailures, &$databaseCleanupFailures): void {
-                if (! $this->serverRemoteUpdateService->delete($server)) {
-                    $remoteFailures++;
-                }
-
-                $databaseCleanupFailures += $this->serverDatabaseCleanupService->dropAllForServer($server);
-
-                DB::transaction(function () use ($server): void {
-                    Allocation::query()
-                        ->where('server_id', $server->id)
-                        ->update(['server_id' => null]);
-
-                    $server->delete();
-                });
-            });
+        $result = $this->serverManagementService->bulkDelete($validated['ids']);
+        $count = count($validated['ids']);
 
         $response = Redirect::back()->with(
             'success',
             $count.' '.Str::plural('server', $count).' deleted.',
         );
 
-        if ($remoteFailures > 0 || $databaseCleanupFailures > 0) {
+        if ($result['remoteFailures'] > 0 || $result['databaseCleanupFailures'] > 0) {
             return $response->with(
                 'warning',
                 'Some servers or databases could not be cleaned up remotely.',
@@ -579,57 +433,5 @@ class ServersController extends Controller
         }
 
         return $response;
-    }
-
-    private function ensureAllocationIsAvailable(
-        int $allocationId,
-        int $nodeId,
-        ?Server $server = null,
-    ): Allocation {
-        $allocation = Allocation::query()
-            ->lockForUpdate()
-            ->findOrFail($allocationId);
-
-        abort_if(
-            $allocation->node_id !== $nodeId,
-            422,
-            'The selected allocation does not belong to the selected node.',
-        );
-
-        $assignedViaServer = Server::query()
-            ->where('allocation_id', $allocationId)
-            ->when(
-                $server !== null,
-                fn ($query) => $query->where('id', '!=', $server->id),
-            )
-            ->exists();
-
-        $assignedViaAllocation = Allocation::query()
-            ->whereKey($allocationId)
-            ->whereNotNull('server_id')
-            ->when(
-                $server !== null,
-                fn ($query) => $query->where('server_id', '!=', $server->id),
-            )
-            ->exists();
-
-        abort_if(
-            $assignedViaServer || $assignedViaAllocation,
-            422,
-            'The selected allocation is already assigned to another server.',
-        );
-
-        return $allocation;
-    }
-
-    private function ensureNodeIsOnline(int $nodeId): void
-    {
-        $node = Node::query()->findOrFail($nodeId);
-
-        abort_if(
-            ! $node->isOnline(),
-            422,
-            'The selected node is not online. Servers can only be created on nodes that are currently connected.',
-        );
     }
 }

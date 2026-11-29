@@ -30,3 +30,5 @@ Route::prefix('daemon')
             'store',
         ])->name('sftp.auth');
     });
+
+require __DIR__.'/api_v1.php';

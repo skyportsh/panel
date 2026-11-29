@@ -6,6 +6,7 @@ import { buttonVariants } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { useCurrentUrl } from '@/hooks/use-current-url';
 import { cn, toUrl } from '@/lib/utils';
+import { index as editApiKeys } from '@/routes/api-keys';
 import { edit } from '@/routes/profile';
 import { edit as editSecurity } from '@/routes/security';
 import { edit as editSessions } from '@/routes/sessions';
@@ -24,6 +25,11 @@ const sidebarNavItems: Array<NavItem & { href: NonNullable<NavItem['href']> }> =
         {
             title: 'Security',
             href: editSecurity(),
+            icon: null,
+        },
+        {
+            title: 'API Keys',
+            href: editApiKeys(),
             icon: null,
         },
         {

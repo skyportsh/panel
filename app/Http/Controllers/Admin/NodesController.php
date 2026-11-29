@@ -9,6 +9,7 @@ use App\Http\Requests\Admin\UpdateNodeRequest;
 use App\Models\Allocation;
 use App\Models\Location;
 use App\Models\Node;
+use App\Services\NodeAllocationService;
 use App\Services\NodeConfigurationService;
 use App\Services\NodeRemoteUpdateService;
 use Illuminate\Http\JsonResponse;
@@ -24,6 +25,7 @@ class NodesController extends Controller
     public function __construct(
         private NodeConfigurationService $nodeConfigurationService,
         private NodeRemoteUpdateService $nodeRemoteUpdateService,
+        private NodeAllocationService $nodeAllocationService,
     ) {}
 
     public function index(Request $request): Response
@@ -128,50 +130,18 @@ class NodesController extends Controller
         StoreNodeAllocationRequest $request,
         Node $node,
     ): RedirectResponse {
-        $validated = $request->validated();
-        $bindIp = $validated['bind_ip'];
-        $ipAlias = $validated['ip_alias'] ?: $node->fqdn;
-        $ports =
-            $validated['mode'] === 'range'
-                ? range(
-                    (int) $validated['start_port'],
-                    (int) $validated['end_port'],
-                )
-                : [(int) $validated['port']];
-
-        foreach ($ports as $port) {
-            Allocation::query()->firstOrCreate(
-                [
-                    'node_id' => $node->id,
-                    'bind_ip' => $bindIp,
-                    'port' => $port,
-                ],
-                [
-                    'ip_alias' => $ipAlias,
-                ],
-            );
-        }
+        $created = $this->nodeAllocationService->create($node, $request->validated());
+        $count = $created->count();
 
         return Redirect::back()->with(
             'success',
-            count($ports).
-                ' '.
-                Str::plural('allocation', count($ports)).
-                ' created.',
+            $count.' '.Str::plural('allocation', $count).' created.',
         );
     }
 
     public function destroyAllocation(Node $node, Allocation $allocation): RedirectResponse
     {
-        if ($allocation->node_id !== $node->id) {
-            return Redirect::back()->withErrors(['allocation' => 'This allocation does not belong to this node.']);
-        }
-
-        if ($allocation->server_id !== null || $allocation->server()->exists()) {
-            return Redirect::back()->withErrors(['allocation' => 'This allocation is assigned to a server and cannot be deleted.']);
-        }
-
-        $allocation->delete();
+        $this->nodeAllocationService->delete($node, $allocation);
 
         return Redirect::back()->with('success', 'Allocation deleted.');
     }
@@ -183,29 +153,7 @@ class NodesController extends Controller
             'ids.*' => ['required', 'integer', 'exists:allocations,id'],
         ]);
 
-        $ids = $validated['ids'];
-
-        $assignedCount = Allocation::query()
-            ->whereIn('id', $ids)
-            ->where('node_id', $node->id)
-            ->where(function ($query): void {
-                $query->whereNotNull('server_id')
-                    ->orWhereHas('server');
-            })
-            ->count();
-
-        if ($assignedCount > 0) {
-            return Redirect::back()->withErrors([
-                'allocation' => $assignedCount.' '.Str::plural('allocation', $assignedCount).' assigned to a server and cannot be deleted.',
-            ]);
-        }
-
-        $count = Allocation::query()
-            ->whereIn('id', $ids)
-            ->where('node_id', $node->id)
-            ->whereNull('server_id')
-            ->doesntHave('server')
-            ->delete();
+        $count = $this->nodeAllocationService->bulkDelete($node, $validated['ids']);
 
         return Redirect::back()->with(
             'success',

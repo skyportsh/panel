@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Settings\ActivityController;
+use App\Http\Controllers\Settings\ApiKeysController;
 use App\Http\Controllers\Settings\PasskeyController;
 use App\Http\Controllers\Settings\ProfileController;
 use App\Http\Controllers\Settings\SecurityController;
@@ -70,4 +71,17 @@ Route::middleware(['auth'])->group(function () {
     Route::inertia('settings/preferences', 'settings/preferences')->name(
         'preferences.edit',
     );
+
+    Route::get('settings/api-keys', [ApiKeysController::class, 'index'])->name(
+        'api-keys.index',
+    );
+    Route::post('settings/api-keys', [ApiKeysController::class, 'store'])
+        ->middleware('throttle:20,1')
+        ->name('api-keys.store');
+    Route::patch('settings/api-keys/{apiKey}', [ApiKeysController::class, 'update'])
+        ->middleware('throttle:20,1')
+        ->name('api-keys.update');
+    Route::delete('settings/api-keys/{apiKey}', [ApiKeysController::class, 'destroy'])
+        ->middleware('throttle:20,1')
+        ->name('api-keys.destroy');
 });

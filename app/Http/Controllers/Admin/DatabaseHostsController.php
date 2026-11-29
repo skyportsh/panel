@@ -2,26 +2,28 @@
 
 namespace App\Http\Controllers\Admin;
 
-use App\Contracts\DatabaseProvisioner;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreDatabaseHostRequest;
 use App\Http\Requests\Admin\UpdateDatabaseHostRequest;
 use App\Models\DatabaseHost;
 use App\Models\Node;
 use App\Models\ServerDatabase;
+use App\Services\DatabaseHostService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redirect;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
-use Throwable;
 
 class DatabaseHostsController extends Controller
 {
+    public function __construct(
+        private DatabaseHostService $databaseHostService,
+    ) {}
+
     public function index(Request $request): Response
     {
         $search = $request->input('search', '');
@@ -119,7 +121,7 @@ class DatabaseHostsController extends Controller
 
     public function store(StoreDatabaseHostRequest $request): RedirectResponse
     {
-        DatabaseHost::query()->create($request->validated());
+        $this->databaseHostService->create($request->validated());
 
         return Redirect::back()->with('success', 'Database host created.');
     }
@@ -128,49 +130,21 @@ class DatabaseHostsController extends Controller
         UpdateDatabaseHostRequest $request,
         DatabaseHost $databaseHost,
     ): RedirectResponse {
-        $validated = $request->validated();
-
-        if (! isset($validated['password']) || $validated['password'] === null) {
-            unset($validated['password']);
-        }
-
-        $databaseHost->update($validated);
+        $this->databaseHostService->update($databaseHost, $request->validated());
 
         return Redirect::back()->with('success', 'Database host updated.');
     }
 
     public function testConnection(DatabaseHost $databaseHost): RedirectResponse
     {
-        try {
-            app(DatabaseProvisioner::class)->testConnection($databaseHost);
-        } catch (Throwable $exception) {
-            return Redirect::back()->withErrors([
-                'host' => $exception->getMessage(),
-            ]);
-        }
+        $this->databaseHostService->testConnection($databaseHost);
 
         return Redirect::back()->with('success', 'Connection to database host succeeded.');
     }
 
     public function destroy(DatabaseHost $databaseHost): RedirectResponse
     {
-        $blocked = DB::transaction(function () use ($databaseHost): bool {
-            $locked = DatabaseHost::query()->lockForUpdate()->findOrFail($databaseHost->id);
-
-            if ($locked->databases()->exists()) {
-                return true;
-            }
-
-            $locked->delete();
-
-            return false;
-        });
-
-        if ($blocked) {
-            return Redirect::back()->withErrors([
-                'host' => 'Cannot delete a database host that still has active server databases.',
-            ]);
-        }
+        $this->databaseHostService->delete($databaseHost);
 
         return Redirect::back()->with('success', 'Database host deleted.');
     }
@@ -182,38 +156,7 @@ class DatabaseHostsController extends Controller
             'ids.*' => ['required', 'integer', 'exists:database_hosts,id'],
         ]);
 
-        $ids = collect($validated['ids'])
-            ->map(static fn (int|string $id): int => (int) $id)
-            ->unique()
-            ->sort()
-            ->values()
-            ->all();
-
-        $blocked = DB::transaction(function () use ($ids): bool {
-            $lockedHosts = DatabaseHost::query()
-                ->whereIn('id', $ids)
-                ->orderBy('id')
-                ->lockForUpdate()
-                ->get();
-
-            foreach ($lockedHosts as $host) {
-                if ($host->databases()->exists()) {
-                    return true;
-                }
-            }
-
-            DatabaseHost::query()->whereIn('id', $ids)->delete();
-
-            return false;
-        });
-
-        if ($blocked) {
-            return Redirect::back()->withErrors([
-                'host' => 'Cannot delete database hosts that still have active server databases.',
-            ]);
-        }
-
-        $count = count($ids);
+        $count = $this->databaseHostService->bulkDelete($validated['ids']);
 
         return Redirect::back()->with(
             'success',

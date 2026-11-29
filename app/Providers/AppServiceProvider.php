@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Contracts\DatabaseProvisioner;
 use App\Hashing\CompatibleArgon2IdHasher;
+use App\Models\ApiKey;
 use App\Services\Database\PdoDatabaseProvisioner;
 use App\Support\AuditContext;
 use Carbon\CarbonImmutable;
@@ -48,6 +49,32 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(300)->by(
                 $request->bearerToken() ?: $request->ip(),
             );
+        });
+
+        RateLimiter::for('api-v1', function (Request $request): Limit {
+            $apiKey = $request->attributes->get('api_key');
+
+            if ($apiKey instanceof ApiKey) {
+                $defaultLimit = $apiKey->type === ApiKey::TYPE_APPLICATION
+                    ? (int) config('api.rate_limits.application', 300)
+                    : (int) config('api.rate_limits.client', 120);
+                $maxCustom = (int) config('api.rate_limits.max_custom', 2000);
+                $perMinute = $apiKey->rate_limit !== null
+                    ? max(1, min($apiKey->rate_limit, $maxCustom))
+                    : max(1, $defaultLimit);
+
+                return Limit::perMinute($perMinute)->by("api-key:{$apiKey->id}");
+            }
+
+            return Limit::perMinute(
+                max(1, (int) config('api.rate_limits.unauthenticated', 30)),
+            )->by('api-ip:'.$request->ip());
+        });
+
+        RateLimiter::for('api-docs', function (Request $request): Limit {
+            return Limit::perMinute(
+                max(1, (int) config('api.rate_limits.docs', 120)),
+            )->by('api-docs:'.$request->ip());
         });
 
         Password::defaults(

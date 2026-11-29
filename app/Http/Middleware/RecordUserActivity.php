@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\ApiKey;
 use App\Models\UserActivity;
 use App\Support\AuditContext;
 use Closure;
@@ -50,7 +51,8 @@ class RecordUserActivity
             return $response;
         }
 
-        $isSessionRevoke = $request->route()->named('sessions.destroy');
+        $isSessionRevoke = $request->route()->named('sessions.destroy')
+            || $request->route()->named('api.v1.client.account.sessions.destroy');
         $routeParameters = Arr::where(
             $request->route()->parameters(),
             fn (mixed $value, string $key): bool => is_scalar($value)
@@ -58,17 +60,36 @@ class RecordUserActivity
         );
 
         $path = $isSessionRevoke
-            ? '/settings/sessions/[redacted]'
+            ? ($request->route()->named('api.v1.client.account.sessions.destroy')
+                ? '/api/v1/client/account/sessions/[redacted]'
+                : '/settings/sessions/[redacted]')
             : '/'.$request->path();
+
+        $query = Arr::except($request->query(), [
+            'token',
+            'secret',
+            'password',
+            'current_password',
+            'password_confirmation',
+            'api_key',
+        ]);
 
         $context = [
             'full_url' => $isSessionRevoke
                 ? $request->getSchemeAndHttpHost().$path
-                : $request->fullUrl(),
-            'query' => $request->query(),
+                : $request->url(),
+            'query' => $query,
             'referer' => $request->headers->get('referer'),
             'route_parameters' => $routeParameters,
         ];
+
+        $apiKey = $request->attributes->get('api_key');
+
+        if ($apiKey instanceof ApiKey) {
+            $context['api_key_id'] = $apiKey->id;
+            $context['api_key_identifier'] = $apiKey->identifier;
+            $context['api_key_type'] = $apiKey->type;
+        }
 
         if ($impersonatorId !== null) {
             $context['impersonator_id'] = $impersonatorId;
@@ -143,6 +164,15 @@ class RecordUserActivity
             'sessions.destroy-others' => 'Revoked other sessions',
             'passkeys.store' => 'Registered a passkey',
             'passkeys.destroy' => 'Deleted a passkey',
+            'api-keys.store' => 'Created a Client API key',
+            'api-keys.update' => 'Updated a Client API key',
+            'api-keys.destroy' => 'Deleted a Client API key',
+
+            // Admin: API Keys
+            'admin.api-keys.store' => 'Created an Application API key',
+            'admin.api-keys.update' => 'Updated an API key',
+            'admin.api-keys.destroy' => 'Deleted an API key',
+            'admin.api-keys.bulk-destroy' => 'Bulk deleted API keys',
 
             // Admin: Users
             'admin.users.store' => 'Created a user',
