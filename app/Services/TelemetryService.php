@@ -2,10 +2,22 @@
 
 namespace App\Services;
 
+use App\Models\Allocation;
+use App\Models\Backup;
+use App\Models\Cargo;
+use App\Models\Interconnect;
+use App\Models\Location;
+use App\Models\Node;
+use App\Models\Server;
+use App\Models\User;
+use App\Models\Workflow;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
+use PDO;
 
 class TelemetryService
 {
@@ -13,6 +25,11 @@ class TelemetryService
      * Maximum number of error reports to include per telemetry payload.
      */
     public const MAX_ERRORS_PER_REPORT = 50;
+
+    /**
+     * Maximum number of node entries to include per telemetry payload.
+     */
+    public const MAX_NODES_PER_REPORT = 100;
 
     /**
      * Maximum allowed length for sanitized error messages.
@@ -62,32 +79,68 @@ class TelemetryService
      */
     public function reportInstall(): bool
     {
-        $instanceId = $this->instanceId();
-        if ($instanceId === null) {
+        $payload = $this->buildInstallPayload();
+        if ($payload === null) {
             return false;
         }
 
-        return $this->send([
+        return $this->send($payload);
+    }
+
+    /**
+     * Build the anonymous install telemetry payload, or null when APP_KEY is missing.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function buildInstallPayload(): ?array
+    {
+        $instanceId = $this->instanceId();
+        if ($instanceId === null) {
+            return null;
+        }
+
+        return [
             'event' => 'install',
             'instance_id' => $instanceId,
             'panel_version' => $this->panelVersion(),
             'php_version' => PHP_MAJOR_VERSION.'.'.PHP_MINOR_VERSION,
-        ]);
+        ];
     }
 
     /**
-     * Report a periodic heartbeat with sanitized, aggregated error/issue data.
+     * Report a periodic heartbeat with sanitized errors and anonymous fleet metrics.
      *
      * @param  array<int, array{type: string, message: string, count: int}>  $errors
      */
     public function reportHeartbeat(array $errors = []): bool
     {
-        return $this->send([
+        return $this->send($this->buildHeartbeatPayload($errors));
+    }
+
+    /**
+     * Build the anonymous heartbeat telemetry payload without transmitting it.
+     *
+     * @param  array<int, array{type: string, message: string, count: int}>  $errors
+     * @return array<string, mixed>
+     */
+    public function buildHeartbeatPayload(array $errors = []): array
+    {
+        $payload = [
             'event' => 'heartbeat',
             'panel_version' => $this->panelVersion(),
             'php_version' => PHP_MAJOR_VERSION.'.'.PHP_MINOR_VERSION,
+            'panel' => $this->collectPanelMetadata(),
+            'totals' => $this->collectTotals(),
+            'nodes' => $this->collectNodes(),
             'errors' => $this->sanitizeErrors($errors),
-        ]);
+        ];
+
+        $instanceId = $this->instanceId();
+        if ($instanceId !== null) {
+            $payload['instance_id'] = $instanceId;
+        }
+
+        return $payload;
     }
 
     /**
@@ -100,12 +153,19 @@ class TelemetryService
             return false;
         }
 
-        return $this->send([
+        $payload = [
             'event' => 'error',
             'panel_version' => $this->panelVersion(),
             'error_type' => $this->sanitizeErrorType($type),
             'error_message' => $sanitizedMessage,
-        ]);
+        ];
+
+        $instanceId = $this->instanceId();
+        if ($instanceId !== null) {
+            $payload['instance_id'] = $instanceId;
+        }
+
+        return $this->send($payload);
     }
 
     /**
@@ -363,5 +423,163 @@ class TelemetryService
         }
 
         return hash('sha256', $appKey);
+    }
+
+    /**
+     * Collect non-sensitive runtime driver and version metadata for this panel.
+     *
+     * @return array<string, string|null>
+     */
+    private function collectPanelMetadata(): array
+    {
+        $connection = (string) config('database.default', 'unknown');
+        $databaseDriver = (string) config("database.connections.{$connection}.driver", $connection);
+
+        return [
+            'database_driver' => mb_substr($databaseDriver, 0, 50),
+            'database_version' => $this->databaseVersion(),
+            'cache_driver' => mb_substr((string) config('cache.default', 'unknown'), 0, 50),
+            'queue_driver' => mb_substr((string) config('queue.default', 'unknown'), 0, 50),
+            'session_driver' => mb_substr((string) config('session.driver', 'unknown'), 0, 50),
+            'filesystem_driver' => mb_substr((string) config('filesystems.default', 'unknown'), 0, 50),
+        ];
+    }
+
+    private function databaseVersion(): ?string
+    {
+        try {
+            $version = DB::connection()->getPdo()->getAttribute(PDO::ATTR_SERVER_VERSION);
+            if (! is_string($version) || trim($version) === '') {
+                return null;
+            }
+
+            return mb_substr(trim($version), 0, 64);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Collect aggregate resource counts across the panel database.
+     *
+     * @return array<string, int>
+     */
+    private function collectTotals(): array
+    {
+        return [
+            'users' => $this->safeCount('users', static fn (): int => User::query()->count()),
+            'admins' => $this->safeCount('users', static fn (): int => User::query()->where('is_admin', true)->count()),
+            'locations' => $this->safeCount('locations', static fn (): int => Location::query()->count()),
+            'nodes' => $this->safeCount('nodes', static fn (): int => Node::query()->count()),
+            'online_nodes' => $this->safeCount('nodes', static fn (): int => Node::query()
+                ->where('status', 'online')
+                ->where('last_seen_at', '>=', now()->subMinutes(2))
+                ->count()),
+            'servers' => $this->safeCount('servers', static fn (): int => Server::query()->count()),
+            'allocations' => $this->safeCount('allocations', static fn (): int => Allocation::query()->count()),
+            'allocated_allocations' => $this->safeCount('allocations', static fn (): int => Allocation::query()->whereNotNull('server_id')->count()),
+            'cargos' => $this->safeCount('cargos', static fn (): int => Cargo::query()->count()),
+            'backups' => $this->safeCount('backups', static fn (): int => Backup::query()->count()),
+            'backup_size_bytes' => $this->safeCount('backups', static fn (): int => (int) Backup::query()->sum('size_bytes')),
+            'workflows' => $this->safeCount('workflows', static fn (): int => Workflow::query()->count()),
+            'interconnects' => $this->safeCount('interconnects', static fn (): int => Interconnect::query()->count()),
+        ];
+    }
+
+    /**
+     * @param  callable(): int  $callback
+     */
+    private function safeCount(string $table, callable $callback): int
+    {
+        try {
+            if (! Schema::hasTable($table)) {
+                return 0;
+            }
+
+            return max(0, $callback());
+        } catch (\Throwable) {
+            return 0;
+        }
+    }
+
+    /**
+     * Collect anonymized node summaries without hostnames, IPs, names, or raw daemon UUIDs.
+     *
+     * @return list<array<string, int|string|null>>
+     */
+    private function collectNodes(): array
+    {
+        try {
+            if (! Schema::hasTable('nodes')) {
+                return [];
+            }
+
+            $nodes = Node::query()
+                ->orderByDesc('last_seen_at')
+                ->orderBy('id')
+                ->limit(self::MAX_NODES_PER_REPORT)
+                ->get(['id', 'status', 'last_seen_at', 'daemon_version', 'system_info']);
+        } catch (\Throwable) {
+            return [];
+        }
+
+        $result = [];
+        $stringFields = [
+            'os' => 128,
+            'kernel_version' => 128,
+            'arch' => 64,
+            'docker_version' => 128,
+            'cgroup_driver' => 64,
+            'cgroup_version' => 32,
+            'storage_driver' => 64,
+        ];
+        $integerFields = [
+            'cpu_threads',
+            'memory_mb',
+            'containers_running',
+            'containers_stopped',
+            'containers_total',
+        ];
+
+        foreach ($nodes as $node) {
+            $entry = [
+                'node_id' => $this->anonymizedNodeId((int) $node->id),
+                'status' => $node->connectionStatus(),
+                'daemon_version' => is_string($node->daemon_version) && trim($node->daemon_version) !== ''
+                    ? mb_substr(trim($node->daemon_version), 0, 50)
+                    : null,
+            ];
+
+            $systemInfo = is_array($node->system_info) ? $node->system_info : [];
+
+            foreach ($stringFields as $field => $maxLength) {
+                $val = $systemInfo[$field] ?? null;
+                if (is_string($val)) {
+                    $cleaned = trim(preg_replace('/[\x00-\x1F\x7F]+/', ' ', $val) ?? $val);
+                    if ($cleaned !== '') {
+                        $entry[$field] = mb_substr($cleaned, 0, $maxLength);
+                    }
+                }
+            }
+
+            foreach ($integerFields as $field) {
+                $val = $systemInfo[$field] ?? null;
+                if (is_int($val) || (is_numeric($val) && (string) (int) $val === (string) $val)) {
+                    $entry[$field] = max(0, (int) $val);
+                }
+            }
+
+            $result[] = $entry;
+        }
+
+        return $result;
+    }
+
+    private function anonymizedNodeId(int $nodeId): string
+    {
+        $appKey = trim((string) config('app.key', ''));
+        $salt = $appKey !== '' ? $appKey : 'ephemeral';
+
+        return hash('sha256', $salt.':node:'.$nodeId);
     }
 }

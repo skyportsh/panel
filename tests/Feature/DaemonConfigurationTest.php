@@ -170,6 +170,84 @@ test('daemon heartbeat updates last seen time', function () {
     expect($node->last_seen_at)->not->toBeNull();
 });
 
+test('daemon heartbeat persists allowlisted system info and preserves it when omitted later', function () {
+    $node = Node::factory()->create();
+    $issued = app(NodeConfigurationService::class)->issue($node);
+
+    $configuration = postJson('/api/daemon/enroll', [
+        'token' => $issued['token'],
+        'uuid' => '550e8400-e29b-41d4-a716-446655440000',
+        'version' => config('app.version'),
+        'protocol_version' => config('app.protocol_version'),
+    ])->assertCreated()->json();
+
+    postJson(
+        '/api/daemon/heartbeat',
+        [
+            'uuid' => '550e8400-e29b-41d4-a716-446655440000',
+            'version' => config('app.version'),
+            'protocol_version' => config('app.protocol_version'),
+            'system' => [
+                'os' => 'Debian GNU/Linux 12 (bookworm)',
+                'kernel_version' => '6.1.0-25-amd64',
+                'arch' => 'x86_64',
+                'cpu_threads' => 8,
+                'memory_mb' => 16384,
+                'docker_version' => '27.1.1',
+                'cgroup_driver' => 'systemd',
+                'cgroup_version' => '2',
+                'storage_driver' => 'overlay2',
+                'containers_running' => 2,
+                'containers_stopped' => 0,
+                'containers_total' => 2,
+                'unexpected_secret' => 'should-be-ignored',
+            ],
+        ],
+        ['Authorization' => 'Bearer '.$configuration['daemon_secret']],
+    )->assertSuccessful();
+
+    $node->refresh();
+    expect($node->system_info)->toMatchArray([
+        'os' => 'Debian GNU/Linux 12 (bookworm)',
+        'arch' => 'x86_64',
+        'cpu_threads' => 8,
+        'memory_mb' => 16384,
+        'docker_version' => '27.1.1',
+        'containers_running' => 2,
+        'containers_stopped' => 0,
+        'containers_total' => 2,
+    ]);
+    expect($node->system_info)->not->toHaveKey('unexpected_secret');
+
+    // Subsequent heartbeat without system keeps previously recorded system_info
+    postJson(
+        '/api/daemon/heartbeat',
+        [
+            'uuid' => '550e8400-e29b-41d4-a716-446655440000',
+            'version' => config('app.version'),
+            'protocol_version' => config('app.protocol_version'),
+        ],
+        ['Authorization' => 'Bearer '.$configuration['daemon_secret']],
+    )->assertSuccessful();
+
+    $node->refresh();
+    expect($node->system_info['os'] ?? null)->toBe('Debian GNU/Linux 12 (bookworm)');
+
+    // Invalid system field is rejected with 422
+    postJson(
+        '/api/daemon/heartbeat',
+        [
+            'uuid' => '550e8400-e29b-41d4-a716-446655440000',
+            'version' => config('app.version'),
+            'protocol_version' => config('app.protocol_version'),
+            'system' => [
+                'cpu_threads' => -5,
+            ],
+        ],
+        ['Authorization' => 'Bearer '.$configuration['daemon_secret']],
+    )->assertUnprocessable();
+});
+
 test('daemon heartbeat rejects an incompatible daemon protocol version', function () {
     $node = Node::factory()->create();
     $issued = app(NodeConfigurationService::class)->issue($node);

@@ -124,6 +124,7 @@ class Node extends Model
             'use_ssl' => 'boolean',
             'enrolled_at' => 'datetime',
             'last_seen_at' => 'datetime',
+            'system_info' => 'array',
         ];
     }
 }

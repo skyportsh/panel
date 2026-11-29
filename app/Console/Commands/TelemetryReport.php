@@ -8,12 +8,23 @@ use Illuminate\Console\Command;
 class TelemetryReport extends Command
 {
     protected $signature = 'telemetry:report
-                            {--event=heartbeat : The event type to report (install, heartbeat)}';
+                            {--event=heartbeat : The event type to report (install, heartbeat)}
+                            {--dry-run : Print the telemetry payload as JSON without sending it}';
 
     protected $description = 'Send anonymous telemetry report to help improve Skyport';
 
     public function handle(TelemetryService $telemetry): int
     {
+        $event = (string) $this->option('event');
+
+        if ($this->option('dry-run')) {
+            return match ($event) {
+                'install' => $this->dryRunInstall($telemetry),
+                'heartbeat' => $this->dryRunHeartbeat($telemetry),
+                default => $this->invalidEvent($event),
+            };
+        }
+
         if (! $telemetry->isEnabled()) {
             $this->components->info('Telemetry is disabled — skipping.');
 
@@ -26,13 +37,37 @@ class TelemetryReport extends Command
             return self::SUCCESS;
         }
 
-        $event = $this->option('event');
-
         return match ($event) {
             'install' => $this->reportInstall($telemetry),
             'heartbeat' => $this->reportHeartbeat($telemetry),
             default => $this->invalidEvent($event),
         };
+    }
+
+    private function dryRunInstall(TelemetryService $telemetry): int
+    {
+        $payload = $telemetry->buildInstallPayload();
+        if ($payload === null) {
+            $this->components->warn('APP_KEY is empty — install telemetry payload cannot be generated.');
+
+            return self::SUCCESS;
+        }
+
+        $payload['timestamp'] = now()->toIso8601String();
+        $this->line((string) json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+        return self::SUCCESS;
+    }
+
+    private function dryRunHeartbeat(TelemetryService $telemetry): int
+    {
+        $errors = $this->collectRecentErrors($telemetry);
+        $payload = $telemetry->buildHeartbeatPayload($errors);
+        $payload['timestamp'] = now()->toIso8601String();
+
+        $this->line((string) json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+        return self::SUCCESS;
     }
 
     private function reportInstall(TelemetryService $telemetry): int

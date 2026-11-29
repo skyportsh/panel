@@ -52,12 +52,19 @@ class NodeHeartbeatService
             );
         }
 
+        $updates = [
+            'status' => 'online',
+            'daemon_version' => $payload['version'],
+            'last_seen_at' => Carbon::now(),
+        ];
+
+        $systemInfo = $this->extractSystemInfo($payload['system'] ?? null);
+        if ($systemInfo !== null) {
+            $updates['system_info'] = $systemInfo;
+        }
+
         $node
-            ->forceFill([
-                'status' => 'online',
-                'daemon_version' => $payload['version'],
-                'last_seen_at' => Carbon::now(),
-            ])
+            ->forceFill($updates)
             ->save();
 
         $node = $node->fresh(['location']) ?? $node;
@@ -74,5 +81,53 @@ class NodeHeartbeatService
             'node' => $node,
             'server_ids' => $serverIds,
         ];
+    }
+
+    /**
+     * Extract allowlisted host and Docker metadata from a daemon heartbeat payload.
+     *
+     * @return array<string, int|string>|null
+     */
+    private function extractSystemInfo(mixed $system): ?array
+    {
+        if (! is_array($system)) {
+            return null;
+        }
+
+        $stringKeys = [
+            'os' => 128,
+            'kernel_version' => 128,
+            'arch' => 64,
+            'docker_version' => 128,
+            'cgroup_driver' => 64,
+            'cgroup_version' => 32,
+            'storage_driver' => 64,
+        ];
+
+        $integerKeys = [
+            'cpu_threads',
+            'memory_mb',
+            'containers_running',
+            'containers_stopped',
+            'containers_total',
+        ];
+
+        $extracted = [];
+
+        foreach ($stringKeys as $key => $maxLength) {
+            $value = $system[$key] ?? null;
+            if (is_string($value) && trim($value) !== '') {
+                $extracted[$key] = mb_substr(trim($value), 0, $maxLength);
+            }
+        }
+
+        foreach ($integerKeys as $key) {
+            $value = $system[$key] ?? null;
+            if (is_int($value) || (is_numeric($value) && (string) (int) $value === (string) $value)) {
+                $extracted[$key] = max(0, (int) $value);
+            }
+        }
+
+        return $extracted === [] ? null : $extracted;
     }
 }

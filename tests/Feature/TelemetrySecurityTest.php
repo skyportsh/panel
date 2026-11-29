@@ -1,8 +1,11 @@
 <?php
 
+use App\Models\Node;
+use App\Models\User;
 use App\Services\AppSettingsService;
 use App\Services\TelemetryService;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 
@@ -371,4 +374,101 @@ it('reads telemetry enabled state from config with database fallback', function 
 
     $service->setTelemetryEnabled(true);
     expect($service->telemetryEnabled())->toBeTrue();
+});
+
+it('includes instance_id, panel metadata, totals, and anonymized nodes without PII in heartbeat payloads', function (): void {
+    Http::fake([
+        'https://telemetry.skyport.dev/v1/report' => Http::response(['ok' => true], 201),
+    ]);
+
+    config()->set('app.key', 'base64:dGVzdC1hcHAta2V5LXNlY3JldC0xMjM0NTY3ODkwMTI=');
+
+    $admin = User::factory()->create([
+        'email' => 'secret-admin@example.com',
+        'is_admin' => true,
+    ]);
+    $user = User::factory()->create([
+        'email' => 'secret-user@example.com',
+        'is_admin' => false,
+    ]);
+    $node = Node::factory()->create([
+        'name' => 'Secret-Node-EU-01',
+        'fqdn' => 'secret-node.internal.example.net',
+        'status' => 'online',
+        'last_seen_at' => now(),
+        'daemon_uuid' => '550e8400-e29b-41d4-a716-446655440000',
+        'daemon_version' => '1.0.0-alpha8',
+        'system_info' => [
+            'os' => 'Ubuntu 24.04 LTS',
+            'kernel_version' => '6.8.0-31-generic',
+            'arch' => 'x86_64',
+            'cpu_threads' => 16,
+            'memory_mb' => 65536,
+            'docker_version' => '27.1.1',
+            'cgroup_driver' => 'systemd',
+            'cgroup_version' => '2',
+            'storage_driver' => 'overlay2',
+            'containers_running' => 4,
+            'containers_stopped' => 1,
+            'containers_total' => 5,
+        ],
+    ]);
+
+    $service = app(TelemetryService::class);
+    expect($service->reportHeartbeat())->toBeTrue();
+
+    Http::assertSent(function (Request $request) use ($node): bool {
+        $data = $request->data();
+        $serialized = json_encode($data, JSON_THROW_ON_ERROR);
+        $expectedInstanceId = hash('sha256', (string) config('app.key'));
+        $expectedNodeId = hash('sha256', config('app.key').':node:'.$node->id);
+
+        return $data['event'] === 'heartbeat'
+            && $data['instance_id'] === $expectedInstanceId
+            && is_array($data['panel'] ?? null)
+            && ($data['panel']['database_driver'] ?? null) === 'sqlite'
+            && ($data['totals']['users'] ?? null) === 2
+            && ($data['totals']['admins'] ?? null) === 1
+            && ($data['totals']['nodes'] ?? null) === 1
+            && ($data['totals']['online_nodes'] ?? null) === 1
+            && count($data['nodes'] ?? []) === 1
+            && $data['nodes'][0]['node_id'] === $expectedNodeId
+            && $data['nodes'][0]['daemon_version'] === '1.0.0-alpha8'
+            && $data['nodes'][0]['os'] === 'Ubuntu 24.04 LTS'
+            && $data['nodes'][0]['cpu_threads'] === 16
+            && $data['nodes'][0]['memory_mb'] === 65536
+            && ! str_contains($serialized, 'Secret-Node-EU-01')
+            && ! str_contains($serialized, 'secret-node.internal.example.net')
+            && ! str_contains($serialized, '550e8400-e29b-41d4-a716-446655440000')
+            && ! str_contains($serialized, 'secret-admin@example.com')
+            && ! str_contains($serialized, 'secret-user@example.com')
+            && ! str_contains($serialized, 'dGVzdC1hcHAta2V5');
+    });
+});
+
+it('prints telemetry JSON without sending when --dry-run is passed', function (): void {
+    Http::fake();
+    config()->set('telemetry.enabled', false);
+    config()->set('telemetry.endpoint', '');
+    config()->set('app.key', 'base64:ZHJ5LXJ1bi10ZXN0LWtleS0xMjM0NTY3ODkwMTIzNDU=');
+
+    expect(Artisan::call('telemetry:report', [
+        '--event' => 'heartbeat',
+        '--dry-run' => true,
+    ]))->toBe(0);
+
+    $heartbeatJson = json_decode(Artisan::output(), true, 512, JSON_THROW_ON_ERROR);
+    expect($heartbeatJson['event'] ?? null)->toBe('heartbeat')
+        ->and($heartbeatJson)->toHaveKeys(['panel', 'totals', 'nodes', 'instance_id', 'timestamp']);
+
+    expect(Artisan::call('telemetry:report', [
+        '--event' => 'install',
+        '--dry-run' => true,
+    ]))->toBe(0);
+
+    $installJson = json_decode(Artisan::output(), true, 512, JSON_THROW_ON_ERROR);
+    expect($installJson['event'] ?? null)->toBe('install')
+        ->and($installJson['instance_id'] ?? null)->toBe(hash('sha256', (string) config('app.key')));
+
+    Http::assertNothingSent();
 });
