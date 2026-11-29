@@ -49,7 +49,7 @@ type Props = {
     baseUrl: string;
     openApiUrl: string;
     version: string;
-    protocolVersion: number;
+    protocolVersion: string | number;
     rateLimits: {
         client: number;
         application: number;
@@ -226,6 +226,14 @@ export default function ApiDocumentation({
         [filteredEndpoints, selectedOperation],
     );
 
+    const formattedVersion = String(version).startsWith('v')
+        ? String(version)
+        : `v${version}`;
+    const versionSummary =
+        String(protocolVersion) === String(version)
+            ? formattedVersion
+            : `${formattedVersion} · protocol v${protocolVersion}`;
+
     const content = (
         <div
             className={
@@ -235,7 +243,7 @@ export default function ApiDocumentation({
             <div className="flex flex-wrap items-start justify-between gap-4">
                 <Heading
                     title="Skyport REST API Documentation"
-                    description={`OpenAPI 3.1.0 reference for ${appName} v${version} (protocol v${protocolVersion}) — ${endpoints.length} endpoints across Client and Application scopes.`}
+                    description={`OpenAPI 3.1.0 reference for ${appName} (${versionSummary}) — ${endpoints.length} endpoints across Client and Application scopes.`}
                 />
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -317,7 +325,7 @@ export default function ApiDocumentation({
 
             {activeTab === 'overview' ? (
                 <div className="grid gap-6 lg:grid-cols-2">
-                    <div className="rounded-md bg-sidebar p-1">
+                    <div className="min-w-0 rounded-md bg-sidebar p-1">
                         <div className="h-full space-y-4 rounded-md border border-sidebar-accent bg-background p-6">
                             <div className="flex items-center gap-2">
                                 <Lock className="h-4 w-4 text-primary" />
@@ -372,9 +380,9 @@ export default function ApiDocumentation({
                         </div>
                     </div>
 
-                    <div className="rounded-md bg-sidebar p-1">
+                    <div className="min-w-0 rounded-md bg-sidebar p-1">
                         <div className="h-full space-y-4 rounded-md border border-sidebar-accent bg-background p-6">
-                            <div className="flex items-center justify-between">
+                            <div className="flex items-center justify-between gap-2">
                                 <h2 className="text-sm font-semibold text-foreground">
                                     Quickstart Request & Response Envelope
                                 </h2>
@@ -382,12 +390,12 @@ export default function ApiDocumentation({
                                     text={`curl -s "${baseUrl}/api/v1/client/servers?pagination=cursor&per_page=50" \\\n  -H "Authorization: Bearer ${prefixes.client}IDENTIFIER_SECRET" \\\n  -H "Accept: application/json"`}
                                 />
                             </div>
-                            <pre className="overflow-x-auto rounded-md border border-border/70 bg-muted/30 p-3 font-mono text-[11px] text-foreground">
+                            <pre className="overflow-x-auto rounded-md border border-border/70 bg-muted/30 p-3 font-mono text-[11px] leading-relaxed text-foreground whitespace-pre-wrap break-all">
                                 {`curl -s "${baseUrl}/api/v1/client/servers?pagination=cursor&per_page=50" \\
   -H "Authorization: Bearer ${prefixes.client}IDENTIFIER_SECRET" \\
   -H "Accept: application/json"`}
                             </pre>
-                            <pre className="overflow-x-auto rounded-md border border-border/70 bg-muted/30 p-3 font-mono text-[11px] text-muted-foreground">
+                            <pre className="overflow-x-auto rounded-md border border-border/70 bg-muted/30 p-3 font-mono text-[11px] leading-relaxed text-muted-foreground">
                                 {`{
   "object": "list",
   "data": [
@@ -496,7 +504,7 @@ export default function ApiDocumentation({
 
             {activeTab === 'scale' ? (
                 <div className="grid gap-6 lg:grid-cols-2">
-                    <div className="rounded-md bg-sidebar p-1">
+                    <div className="min-w-0 rounded-md bg-sidebar p-1">
                         <div className="space-y-3 rounded-md border border-sidebar-accent bg-background p-6">
                             <div className="flex items-center gap-2">
                                 <Zap className="h-4 w-4 text-primary" />
@@ -567,7 +575,7 @@ export default function ApiDocumentation({
                         </div>
                     </div>
 
-                    <div className="rounded-md bg-sidebar p-1">
+                    <div className="min-w-0 rounded-md bg-sidebar p-1">
                         <div className="space-y-3 rounded-md border border-sidebar-accent bg-background p-6">
                             <div className="flex items-center gap-2">
                                 <Server className="h-4 w-4 text-primary" />
@@ -605,9 +613,9 @@ ws.send(JSON.stringify({ event: "send command", args: ["say Hello!"] }));`}
             ) : null}
 
             {activeTab === 'reference' ? (
-                <div className="grid gap-4 lg:grid-cols-[360px_1fr]">
+                <div className="grid gap-4 lg:grid-cols-[340px_1fr]">
                     {/* Left sidebar list */}
-                    <div className="rounded-md bg-sidebar p-1">
+                    <div className="min-w-0 rounded-md bg-sidebar p-1">
                         <div className="space-y-3 rounded-md border border-sidebar-accent bg-background p-4">
                             <div className="relative">
                                 <Search className="pointer-events-none absolute top-2.5 left-2.5 h-3.5 w-3.5 text-muted-foreground" />
@@ -695,7 +703,7 @@ ws.send(JSON.stringify({ event: "send command", args: ["say Hello!"] }));`}
                     </div>
 
                     {/* Right detail panel */}
-                    <div className="rounded-md bg-sidebar p-1">
+                    <div className="min-w-0 rounded-md bg-sidebar p-1">
                         <div className="h-full space-y-5 rounded-md border border-sidebar-accent bg-background p-6">
                             {activeEndpoint ? (
                                 <>
@@ -836,7 +844,7 @@ ws.send(JSON.stringify({ event: "send command", args: ["say Hello!"] }));`}
             <AppLayout breadcrumbs={breadcrumbs}>
                 <Head title="API Documentation" />
                 <SettingsLayout
-                    contentClassName="min-w-0 max-w-5xl"
+                    contentClassName="min-w-0 max-w-none"
                     sectionClassName="max-w-none space-y-6"
                 >
                     {content}

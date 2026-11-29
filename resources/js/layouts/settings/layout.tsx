@@ -62,8 +62,8 @@ type SettingsLayoutProps = PropsWithChildren<{
 
 export default function SettingsLayout({
     children,
-    contentClassName,
-    sectionClassName,
+    contentClassName = 'md:max-w-2xl',
+    sectionClassName = 'max-w-xl space-y-12',
 }: SettingsLayoutProps) {
     const { currentUrl, isCurrentOrParentUrl } = useCurrentUrl();
     const navRef = useRef<HTMLElement | null>(null);
@@ -257,7 +257,7 @@ export default function SettingsLayout({
             />
 
             <div className="flex flex-col lg:flex-row lg:space-x-12">
-                <aside className="w-full max-w-xl lg:w-48">
+                <aside className="w-full max-w-xl lg:w-48 lg:shrink-0">
                     <nav
                         ref={navRef}
                         className="relative flex flex-col space-y-1 space-x-0"
@@ -297,10 +297,8 @@ export default function SettingsLayout({
 
                 <Separator className="my-6 lg:hidden" />
 
-                <div className={cn('flex-1 md:max-w-2xl', contentClassName)}>
-                    <section
-                        className={cn('max-w-xl space-y-12', sectionClassName)}
-                    >
+                <div className={cn('min-w-0 flex-1', contentClassName)}>
+                    <section className={cn(sectionClassName)}>
                         {children}
                     </section>
                 </div>
