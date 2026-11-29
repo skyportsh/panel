@@ -2,17 +2,20 @@
 
 namespace App\Models;
 
+use App\Services\Api\ApiKeyService;
 use Database\Factories\ApiKeyFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Symfony\Component\HttpFoundation\IpUtils;
 
 #[
     Fillable([
         'user_id',
+        'parent_id',
         'type',
         'identifier',
         'token_hash',
@@ -45,9 +48,77 @@ class ApiKey extends Model
 
     public const int SECRET_LENGTH = 48;
 
+    /**
+     * Runtime-computed allowlists from active ancestors (not persisted on the child model).
+     *
+     * @var list<list<string>>
+     */
+    private array $ancestorIpAllowlists = [];
+
+    protected static function booted(): void
+    {
+        static::updated(function (ApiKey $apiKey): void {
+            if ($apiKey->wasChanged([
+                'permissions',
+                'allowed_ips',
+                'allowed_servers',
+                'rate_limit',
+                'expires_at',
+                'revoked_at',
+                'type',
+                'user_id',
+                'parent_id',
+            ])) {
+                app(ApiKeyService::class)->flushCacheTree($apiKey);
+            }
+        });
+
+        static::deleted(function (ApiKey $apiKey): void {
+            app(ApiKeyService::class)->flushCacheTree($apiKey);
+        });
+    }
+
+    /**
+     * @param  list<list<string>>  $lists
+     */
+    public function setAncestorIpAllowlists(array $lists): void
+    {
+        $this->ancestorIpAllowlists = $lists;
+    }
+
+    /**
+     * @return list<list<string>>
+     */
+    public function ancestorIpAllowlists(): array
+    {
+        return $this->ancestorIpAllowlists;
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function parent(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'parent_id');
+    }
+
+    public function children(): HasMany
+    {
+        return $this->hasMany(self::class, 'parent_id');
+    }
+
+    public function effectiveRateLimit(): int
+    {
+        $defaultLimit = $this->type === self::TYPE_APPLICATION
+            ? (int) config('api.rate_limits.application', 300)
+            : (int) config('api.rate_limits.client', 120);
+        $maxCustom = (int) config('api.rate_limits.max_custom', 2000);
+
+        return $this->rate_limit !== null
+            ? max(1, min($this->rate_limit, $maxCustom))
+            : max(1, $defaultLimit);
     }
 
     public function prefix(): string
@@ -135,9 +206,17 @@ class ApiKey extends Model
 
     public function allowsIp(?string $ip): bool
     {
-        $allowedIps = $this->allowed_ips;
+        $constraints = [];
 
-        if ($allowedIps === null || $allowedIps === []) {
+        if ($this->allowed_ips !== null) {
+            $constraints[] = $this->allowed_ips;
+        }
+
+        foreach ($this->ancestorIpAllowlists as $ancestorIps) {
+            $constraints[] = $ancestorIps;
+        }
+
+        if ($constraints === []) {
             return true;
         }
 
@@ -145,7 +224,17 @@ class ApiKey extends Model
             return false;
         }
 
-        return IpUtils::checkIp($ip, array_values(array_filter($allowedIps, 'is_string')));
+        foreach ($constraints as $list) {
+            if ($list === []) {
+                return false;
+            }
+
+            if (! IpUtils::checkIp($ip, array_values(array_filter($list, 'is_string')))) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -155,6 +244,7 @@ class ApiKey extends Model
     {
         return [
             'user_id' => 'integer',
+            'parent_id' => 'integer',
             'permissions' => 'array',
             'allowed_ips' => 'array',
             'allowed_servers' => 'array',

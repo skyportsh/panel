@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\Client;
 
+use App\Http\Controllers\Api\V1\Concerns\AuthorizesApiKeyDelegation;
 use App\Http\Controllers\Api\V1\Concerns\AuthorizesApiServerAccess;
 use App\Http\Controllers\Api\V1\Concerns\FormatsApiResponses;
 use App\Http\Controllers\Controller;
@@ -18,6 +19,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 class AccountApiKeyController extends Controller
 {
+    use AuthorizesApiKeyDelegation;
     use AuthorizesApiServerAccess;
     use FormatsApiResponses;
 
@@ -66,32 +68,22 @@ class AccountApiKeyController extends Controller
             );
         }
 
-        if (! $this->permissionRegistry->isSubsetOf(
+        $envelopeError = $this->validateDelegatedKeyEnvelope(
+            $currentKey,
             ApiKey::TYPE_CLIENT,
-            $validated['permissions'],
-            $currentKey->permissionList(),
-        )) {
+            $validated,
+            isCreate: true,
+        );
+
+        if ($envelopeError !== null) {
             return $this->errorResponse(
                 'PrivilegeEscalationDenied',
                 Response::HTTP_FORBIDDEN,
-                'Cannot create an API key with permissions beyond the authenticating API key.',
+                $envelopeError,
             );
         }
 
-        if ($currentKey->allowed_servers !== null) {
-            $requestedServers = $validated['allowed_servers'] ?? null;
-
-            if (
-                $requestedServers === null
-                || array_diff(array_map('intval', $requestedServers), array_map('intval', $currentKey->allowed_servers)) !== []
-            ) {
-                return $this->errorResponse(
-                    'PrivilegeEscalationDenied',
-                    Response::HTTP_FORBIDDEN,
-                    'Cannot create an API key scoped to servers outside the authenticating API key.',
-                );
-            }
-        }
+        $validated['parent_id'] = $currentKey->id;
 
         $created = $this->apiKeyService->create($user, ApiKey::TYPE_CLIENT, $validated);
 
@@ -115,38 +107,23 @@ class AccountApiKeyController extends Controller
         $this->ensureOwnedClientKey($request, $apiKey);
 
         $currentKey = $this->apiKey($request);
-        $this->ensureTargetKeyWithinEnvelope($currentKey, $apiKey);
+        $this->ensureTargetKeyWithinDelegationEnvelope($currentKey, $apiKey, ApiKey::TYPE_CLIENT);
 
         $validated = $request->validated();
 
-        if (
-            isset($validated['permissions'])
-            && ! $this->permissionRegistry->isSubsetOf(
-                ApiKey::TYPE_CLIENT,
-                $validated['permissions'],
-                $currentKey->permissionList(),
-            )
-        ) {
+        $envelopeError = $this->validateDelegatedKeyEnvelope(
+            $currentKey,
+            ApiKey::TYPE_CLIENT,
+            $validated,
+            isCreate: false,
+        );
+
+        if ($envelopeError !== null) {
             return $this->errorResponse(
                 'PrivilegeEscalationDenied',
                 Response::HTTP_FORBIDDEN,
-                'Cannot grant permissions beyond the authenticating API key.',
+                $envelopeError,
             );
-        }
-
-        if ($currentKey->allowed_servers !== null && array_key_exists('allowed_servers', $validated)) {
-            $requestedServers = $validated['allowed_servers'];
-
-            if (
-                $requestedServers === null
-                || array_diff(array_map('intval', $requestedServers), array_map('intval', $currentKey->allowed_servers)) !== []
-            ) {
-                return $this->errorResponse(
-                    'PrivilegeEscalationDenied',
-                    Response::HTTP_FORBIDDEN,
-                    'Cannot widen server scope beyond the authenticating API key.',
-                );
-            }
         }
 
         $updated = $this->apiKeyService->update($apiKey, $validated);
@@ -157,7 +134,7 @@ class AccountApiKeyController extends Controller
     public function destroy(Request $request, ApiKey $apiKey): JsonResponse
     {
         $this->ensureOwnedClientKey($request, $apiKey);
-        $this->ensureTargetKeyWithinEnvelope($this->apiKey($request), $apiKey);
+        $this->ensureTargetKeyWithinDelegationEnvelope($this->apiKey($request), $apiKey, ApiKey::TYPE_CLIENT);
 
         $this->apiKeyService->delete($apiKey);
 
@@ -171,29 +148,5 @@ class AccountApiKeyController extends Controller
             Response::HTTP_NOT_FOUND,
             'API key not found.',
         );
-    }
-
-    private function ensureTargetKeyWithinEnvelope(ApiKey $currentKey, ApiKey $targetKey): void
-    {
-        abort_unless(
-            $this->permissionRegistry->isSubsetOf(
-                ApiKey::TYPE_CLIENT,
-                $targetKey->permissionList(),
-                $currentKey->permissionList(),
-            ),
-            Response::HTTP_FORBIDDEN,
-            'Cannot modify or revoke an API key with broader permissions than the authenticating key.',
-        );
-
-        if ($currentKey->allowed_servers !== null) {
-            $targetServers = $targetKey->allowed_servers;
-
-            abort_if(
-                $targetServers === null
-                || array_diff(array_map('intval', $targetServers), array_map('intval', $currentKey->allowed_servers)) !== [],
-                Response::HTTP_FORBIDDEN,
-                'Cannot modify or revoke an API key scoped outside the authenticating key.',
-            );
-        }
     }
 }

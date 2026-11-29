@@ -5,6 +5,8 @@ use App\Models\ApiKey;
 use App\Models\Backup;
 use App\Models\Cargo;
 use App\Models\DatabaseHost;
+use App\Models\FirewallRule;
+use App\Models\Interconnect;
 use App\Models\Location;
 use App\Models\Node;
 use App\Models\NodeCredential;
@@ -12,6 +14,7 @@ use App\Models\Server;
 use App\Models\ServerDatabase;
 use App\Models\ServerUser;
 use App\Models\User;
+use App\Models\Workflow;
 use App\Services\Api\ApiKeyService;
 use Illuminate\Support\Str;
 
@@ -330,4 +333,263 @@ test('client api blocks cross-server interconnect attach and detach when api key
             'server_id' => $server2->id,
         ])
         ->assertForbidden();
+});
+
+test('client api forbids non-owner subuser from triggering reinstall', function () {
+    $owner = User::factory()->create();
+    $subuser = User::factory()->create();
+    $fixture = createServerFixture($owner);
+
+    ServerUser::factory()->create([
+        'server_id' => $fixture['server']->id,
+        'user_id' => $subuser->id,
+        'permissions' => [ServerUser::PERMISSION_CONTROL_START],
+    ]);
+
+    $subKey = app(ApiKeyService::class)->create($subuser, ApiKey::TYPE_CLIENT, [
+        'name' => 'Full Subuser Key',
+        'permissions' => ['*'],
+    ]);
+
+    $this->withToken($subKey['plainTextToken'])
+        ->postJson("/api/v1/client/servers/{$fixture['server']->id}/power", [
+            'signal' => 'reinstall',
+        ])
+        ->assertForbidden();
+});
+
+test('client api child keys inherit parent ip, expiry, rate limit and cascade revoke', function () {
+    $owner = User::factory()->create();
+    $parentExpiry = now()->addDays(5)->startOfSecond();
+
+    $parent = app(ApiKeyService::class)->create($owner, ApiKey::TYPE_CLIENT, [
+        'name' => 'Parent Scoped Key',
+        'permissions' => ['account.api_keys.*', 'account.read'],
+        'allowed_ips' => ['203.0.113.0/24'],
+        'expires_at' => $parentExpiry,
+        'rate_limit' => 20,
+    ]);
+
+    $serverIp = ['REMOTE_ADDR' => '203.0.113.10'];
+
+    // Cannot drop IP restriction or escape parent CIDR.
+    $this->withServerVariables($serverIp)
+        ->withToken($parent['plainTextToken'])
+        ->postJson('/api/v1/client/account/api-keys', [
+            'name' => 'Child Null IP',
+            'permissions' => ['account.read'],
+            'allowed_ips' => null,
+            'expires_at' => now()->addDay()->toIso8601String(),
+            'rate_limit' => 10,
+        ])
+        ->assertForbidden();
+
+    $this->withServerVariables($serverIp)
+        ->withToken($parent['plainTextToken'])
+        ->postJson('/api/v1/client/account/api-keys', [
+            'name' => 'Child Outside CIDR',
+            'permissions' => ['account.read'],
+            'allowed_ips' => ['203.0.114.5'],
+            'expires_at' => now()->addDay()->toIso8601String(),
+            'rate_limit' => 10,
+        ])
+        ->assertForbidden();
+
+    // Cannot extend expiration beyond parent.
+    $this->withServerVariables($serverIp)
+        ->withToken($parent['plainTextToken'])
+        ->postJson('/api/v1/client/account/api-keys', [
+            'name' => 'Child Long Expiry',
+            'permissions' => ['account.read'],
+            'allowed_ips' => ['203.0.113.128/25'],
+            'expires_at' => now()->addDays(10)->toIso8601String(),
+            'rate_limit' => 10,
+        ])
+        ->assertForbidden();
+
+    // Cannot exceed parent rate limit.
+    $this->withServerVariables($serverIp)
+        ->withToken($parent['plainTextToken'])
+        ->postJson('/api/v1/client/account/api-keys', [
+            'name' => 'Child High Rate Limit',
+            'permissions' => ['account.read'],
+            'allowed_ips' => ['203.0.113.128/25'],
+            'expires_at' => now()->addDay()->toIso8601String(),
+            'rate_limit' => 50,
+        ])
+        ->assertForbidden();
+
+    // Valid contained child key stores parent_id and works inside envelope.
+    $childRes = $this->withServerVariables($serverIp)
+        ->withToken($parent['plainTextToken'])
+        ->postJson('/api/v1/client/account/api-keys', [
+            'name' => 'Valid Contained Child',
+            'permissions' => ['account.read'],
+            'allowed_ips' => ['203.0.113.128/25'],
+            'expires_at' => now()->addDay()->toIso8601String(),
+            'rate_limit' => 10,
+        ])
+        ->assertCreated();
+
+    $childId = $childRes->json('attributes.id');
+    $childToken = $childRes->json('meta.secret_token');
+
+    expect(ApiKey::query()->find($childId)?->parent_id)->toBe($parent['apiKey']->id);
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.130'])
+        ->withToken($childToken)
+        ->getJson('/api/v1/client/account')
+        ->assertOk();
+
+    // Revoking parent cascades immediately to child key.
+    app(ApiKeyService::class)->update($parent['apiKey'], ['revoked' => true]);
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.130'])
+        ->withToken($childToken)
+        ->getJson('/api/v1/client/account')
+        ->assertUnauthorized();
+});
+
+test('client api returns uniform 404 on cross-tenant child server resources', function () {
+    $ownerA = User::factory()->create();
+    $ownerB = User::factory()->create();
+
+    $fixtureA = createServerFixture($ownerA);
+    $fixtureB = createServerFixture($ownerB);
+
+    $otherBackup = Backup::factory()->create(['server_id' => $fixtureB['server']->id]);
+    $hostB = DatabaseHost::factory()->create(['node_id' => $fixtureB['node']->id]);
+    $otherDb = ServerDatabase::factory()->create(['server_id' => $fixtureB['server']->id, 'database_host_id' => $hostB->id]);
+    $otherAlloc = Allocation::factory()->create(['node_id' => $fixtureB['node']->id, 'server_id' => $fixtureB['server']->id]);
+    $otherRule = FirewallRule::factory()->create(['server_id' => $fixtureB['server']->id]);
+    $otherSubuser = ServerUser::factory()->create(['server_id' => $fixtureB['server']->id]);
+    $otherWorkflow = Workflow::factory()->create(['server_id' => $fixtureB['server']->id]);
+    $otherIc = Interconnect::query()->create([
+        'user_id' => $ownerB->id,
+        'node_id' => $fixtureB['node']->id,
+        'name' => 'other-tenant-mesh',
+    ]);
+
+    $keyA = app(ApiKeyService::class)->create($ownerA, ApiKey::TYPE_CLIENT, [
+        'name' => 'Tenant A Key',
+        'permissions' => ['*'],
+    ]);
+
+    $sid = $fixtureA['server']->id;
+    $token = $keyA['plainTextToken'];
+
+    $this->withToken($token)->getJson("/api/v1/client/servers/{$sid}/backups/{$otherBackup->id}")->assertNotFound();
+    $this->withToken($token)->postJson("/api/v1/client/servers/{$sid}/backups/{$otherBackup->id}/restore")->assertNotFound();
+    $this->withToken($token)->deleteJson("/api/v1/client/servers/{$sid}/backups/{$otherBackup->id}")->assertNotFound();
+    $this->withToken($token)->postJson("/api/v1/client/servers/{$sid}/databases/{$otherDb->id}/rotate-password")->assertNotFound();
+    $this->withToken($token)->deleteJson("/api/v1/client/servers/{$sid}/databases/{$otherDb->id}")->assertNotFound();
+    $this->withToken($token)->patchJson("/api/v1/client/servers/{$sid}/networking/allocations/primary", ['allocation_id' => $otherAlloc->id])->assertNotFound();
+    $this->withToken($token)->deleteJson("/api/v1/client/servers/{$sid}/networking/allocations/{$otherAlloc->id}")->assertNotFound();
+    $this->withToken($token)->deleteJson("/api/v1/client/servers/{$sid}/networking/firewall/{$otherRule->id}")->assertNotFound();
+    $this->withToken($token)->patchJson("/api/v1/client/servers/{$sid}/users/{$otherSubuser->id}", ['permissions' => ['control.console']])->assertNotFound();
+    $this->withToken($token)->deleteJson("/api/v1/client/servers/{$sid}/users/{$otherSubuser->id}")->assertNotFound();
+    $this->withToken($token)->getJson("/api/v1/client/servers/{$sid}/workflows/{$otherWorkflow->id}")->assertNotFound();
+    $this->withToken($token)->patchJson("/api/v1/client/servers/{$sid}/workflows/{$otherWorkflow->id}", ['name' => 'pwn'])->assertNotFound();
+    $this->withToken($token)->deleteJson("/api/v1/client/servers/{$sid}/workflows/{$otherWorkflow->id}")->assertNotFound();
+    $this->withToken($token)->postJson("/api/v1/client/servers/{$sid}/networking/interconnect/{$otherIc->id}/join")->assertNotFound();
+});
+
+test('client api dynamically enforces narrowed parent ip, permissions, servers, rate limit and expiry on child keys', function () {
+    $owner = User::factory()->create();
+    $fixture1 = createServerFixture($owner);
+    $fixture2 = createServerFixture($owner);
+
+    $service = app(ApiKeyService::class);
+    $parent = $service->create($owner, ApiKey::TYPE_CLIENT, [
+        'name' => 'Dynamic Parent Key',
+        'permissions' => ['account.*', 'server.read', 'backup.read', 'backup.create'],
+        'allowed_ips' => ['203.0.113.0/24'],
+        'allowed_servers' => [$fixture1['server']->id, $fixture2['server']->id],
+        'rate_limit' => 25,
+        'expires_at' => now()->addDays(5),
+    ]);
+
+    $childRes = $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.5'])
+        ->withToken($parent['plainTextToken'])
+        ->postJson('/api/v1/client/account/api-keys', [
+            'name' => 'Dynamic Child Key',
+            'permissions' => ['account.*', 'server.read', 'backup.read'],
+            'allowed_ips' => ['203.0.113.0/24'],
+            'allowed_servers' => [$fixture1['server']->id, $fixture2['server']->id],
+            'rate_limit' => 25,
+            'expires_at' => now()->addDays(4)->toIso8601String(),
+        ])
+        ->assertCreated();
+
+    $childId = $childRes->json('attributes.id');
+    $childToken = $childRes->json('meta.secret_token');
+
+    // Warm auth cache for child key.
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.5'])
+        ->withToken($childToken)
+        ->getJson("/api/v1/client/servers/{$fixture2['server']->id}/backups")
+        ->assertOk();
+
+    // Narrow parent dynamically via service + direct model updates:
+    // 1. Narrow parent IP allowlist away from child's source IP.
+    $service->update($parent['apiKey'], ['allowed_ips' => ['198.51.100.0/24']]);
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.5'])
+        ->withToken($childToken)
+        ->getJson('/api/v1/client/account')
+        ->assertForbidden();
+
+    // Move parent IP to /25 including 203.0.113.130, so 203.0.113.5 still fails while 203.0.113.130 passes,
+    // and verify child cannot delegate 203.0.113.0/24 to grandchild either.
+    $parent['apiKey']->update(['allowed_ips' => ['203.0.113.128/25']]);
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.5'])
+        ->withToken($childToken)
+        ->getJson('/api/v1/client/account')
+        ->assertForbidden();
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.130'])
+        ->withToken($childToken)
+        ->postJson('/api/v1/client/account/api-keys', [
+            'name' => 'Escalated Grandchild',
+            'permissions' => ['account.read'],
+            'allowed_ips' => ['203.0.113.0/24'],
+            'allowed_servers' => [$fixture1['server']->id],
+            'rate_limit' => 10,
+            'expires_at' => now()->addDay()->toIso8601String(),
+        ])
+        ->assertForbidden();
+
+    // 2. Narrow parent permissions (remove backup.read) and allowed_servers (remove server 2).
+    $this->travel(65)->seconds();
+
+    $service->update($parent['apiKey'], [
+        'permissions' => ['account.read', 'server.read'],
+        'allowed_servers' => [$fixture1['server']->id],
+        'rate_limit' => 2,
+    ]);
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.130'])
+        ->withToken($childToken)
+        ->getJson("/api/v1/client/servers/{$fixture2['server']->id}")
+        ->assertForbidden()
+        ->assertHeader('X-RateLimit-Limit', '2');
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.130'])
+        ->withToken($childToken)
+        ->getJson("/api/v1/client/servers/{$fixture1['server']->id}/backups")
+        ->assertForbidden()
+        ->assertHeader('X-RateLimit-Limit', '2');
+
+    // 3. Lowered parent rate_limit (2/min) caps child immediately -> 3rd request hits 429.
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.130'])
+        ->withToken($childToken)
+        ->getJson("/api/v1/client/servers/{$fixture1['server']->id}")
+        ->assertTooManyRequests();
+
+    // 4. Shorten parent expires_at into the past -> child expires immediately.
+    $this->travel(65)->seconds();
+    $parent['apiKey']->update(['expires_at' => now()->subMinute()]);
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.130'])
+        ->withToken($childToken)
+        ->getJson('/api/v1/client/account')
+        ->assertUnauthorized();
 });

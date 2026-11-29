@@ -58,7 +58,7 @@ class UpdateApiKeyRequest extends FormRequest
                 'string',
                 Rule::in($registry->allowedInputPermissionsForType($type)),
             ],
-            'allowed_ips' => ['sometimes', 'nullable', 'array', "max:{$maxIps}"],
+            'allowed_ips' => ['sometimes', 'nullable', 'array', 'min:1', "max:{$maxIps}"],
             'allowed_ips.*' => ['required', 'string', new ValidIpOrCidr],
             'allowed_servers' => ['sometimes', 'nullable', 'array', 'min:1', "max:{$maxServers}"],
             'allowed_servers.*' => ['required', 'integer', 'exists:servers,id'],

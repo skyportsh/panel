@@ -58,7 +58,7 @@ class ServerBackupController extends Controller
     public function show(Request $request, Server $server, Backup $backup): JsonResponse
     {
         $this->authorizeApiServerAccess($request, $server, ServerUser::PERMISSION_BACKUP_READ);
-        abort_unless($backup->server_id === $server->id, 422, 'This backup does not belong to this server.');
+        abort_unless($backup->server_id === $server->id, Response::HTTP_NOT_FOUND, 'The requested backup could not be found.');
 
         return $this->resourceResponse('backup', BackupResource::transform($backup));
     }
@@ -66,6 +66,7 @@ class ServerBackupController extends Controller
     public function download(Request $request, Server $server, Backup $backup): StreamedResponse|JsonResponse
     {
         $this->authorizeApiServerAccess($request, $server, ServerUser::PERMISSION_BACKUP_DOWNLOAD);
+        abort_unless($backup->server_id === $server->id, Response::HTTP_NOT_FOUND, 'The requested backup could not be found.');
 
         $download = $this->serverBackupService->openDownloadStream($server, $backup);
 
@@ -103,6 +104,7 @@ class ServerBackupController extends Controller
     public function restore(Request $request, Server $server, Backup $backup): JsonResponse
     {
         $this->authorizeApiServerAccess($request, $server, ServerUser::PERMISSION_BACKUP_RESTORE);
+        abort_unless($backup->server_id === $server->id, Response::HTTP_NOT_FOUND, 'The requested backup could not be found.');
 
         $restoring = $this->serverBackupService->restore($server, $backup);
 
@@ -112,6 +114,7 @@ class ServerBackupController extends Controller
     public function destroy(Request $request, Server $server, Backup $backup): JsonResponse
     {
         $this->authorizeApiServerAccess($request, $server, ServerUser::PERMISSION_BACKUP_DELETE);
+        abort_unless($backup->server_id === $server->id, Response::HTTP_NOT_FOUND, 'The requested backup could not be found.');
 
         $this->serverBackupService->delete($server, $backup);
 

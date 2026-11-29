@@ -81,6 +81,7 @@ class ServerUserController extends Controller
             'user.update',
             'Only the server owner or an admin can manage users.',
         );
+        abort_unless($serverUser->server_id === $server->id, Response::HTTP_NOT_FOUND, 'The requested subuser could not be found.');
 
         $updated = $this->serverSubuserService->update(
             $server,
@@ -100,6 +101,7 @@ class ServerUserController extends Controller
             'user.delete',
             'Only the server owner or an admin can manage users.',
         );
+        abort_unless($serverUser->server_id === $server->id, Response::HTTP_NOT_FOUND, 'The requested subuser could not be found.');
 
         $this->serverSubuserService->remove($server, $serverUser);
 

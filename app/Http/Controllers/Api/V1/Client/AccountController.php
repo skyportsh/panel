@@ -79,9 +79,19 @@ class AccountController extends Controller
 
         if ($emailChanged) {
             $user->email_verified_at = null;
+            $user->setRememberToken(Str::random(60));
         }
 
         $user->save();
+
+        if ($emailChanged) {
+            $connection = config('session.connection');
+            $table = (string) config('session.table', 'sessions');
+
+            if (config('session.driver') === 'database' && Schema::connection($connection)->hasTable($table)) {
+                DB::connection($connection)->table($table)->where('user_id', $user->id)->delete();
+            }
+        }
 
         return $this->resourceResponse('user', UserResource::transform($user));
     }
@@ -107,6 +117,16 @@ class AccountController extends Controller
         $user->update([
             'password' => $validated['password'],
         ]);
+
+        $user->setRememberToken(Str::random(60));
+        $user->save();
+
+        $connection = config('session.connection');
+        $table = (string) config('session.table', 'sessions');
+
+        if (config('session.driver') === 'database' && Schema::connection($connection)->hasTable($table)) {
+            DB::connection($connection)->table($table)->where('user_id', $user->id)->delete();
+        }
 
         return $this->resourceResponse('account_password', [
             'updated' => true,

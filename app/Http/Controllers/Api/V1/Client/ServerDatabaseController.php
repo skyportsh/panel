@@ -95,6 +95,7 @@ class ServerDatabaseController extends Controller
         ServerDatabase $database,
     ): JsonResponse {
         $this->authorizeApiServerAccess($request, $server, ServerUser::PERMISSION_DATABASE_UPDATE);
+        abort_unless($database->server_id === $server->id, Response::HTTP_NOT_FOUND, 'The requested database could not be found.');
 
         $updated = $this->serverDatabaseService->rotatePassword($server, $database);
         $canViewPassword = $this->hasEffectiveServerPermission(
@@ -115,6 +116,7 @@ class ServerDatabaseController extends Controller
         ServerDatabase $database,
     ): JsonResponse {
         $this->authorizeApiServerAccess($request, $server, ServerUser::PERMISSION_DATABASE_DELETE);
+        abort_unless($database->server_id === $server->id, Response::HTTP_NOT_FOUND, 'The requested database could not be found.');
 
         $this->serverDatabaseService->delete($server, $database);
 

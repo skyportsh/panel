@@ -19,6 +19,7 @@ use App\Models\Workflow;
 use App\Services\Api\ApiKeyService;
 use App\Services\AppSettingsService;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -107,6 +108,19 @@ test('client account endpoints update profile with password check, rotate passwo
         ->assertOk()
         ->assertJsonPath('attributes.email', 'changed@example.com');
 
+    config()->set('session.driver', 'database');
+
+    DB::table(config('session.table', 'sessions'))->insert([
+        'id' => 'sess-to-revoke-1',
+        'user_id' => $user->id,
+        'ip_address' => '127.0.0.1',
+        'user_agent' => 'TestBrowser',
+        'payload' => 'payload',
+        'last_activity' => now()->timestamp,
+    ]);
+    $user->setRememberToken('old-remember-token');
+    $user->save();
+
     $this->withToken($key['plainTextToken'])
         ->putJson('/api/v1/client/account/password', [
             'current_password' => 'password',
@@ -115,7 +129,10 @@ test('client account endpoints update profile with password check, rotate passwo
         ])
         ->assertOk();
 
-    expect(Hash::check('NewStrongPassword!99', $user->fresh()->password))->toBeTrue();
+    $refreshedUser = $user->fresh();
+    expect(Hash::check('NewStrongPassword!99', $refreshedUser->password))->toBeTrue()
+        ->and($refreshedUser->remember_token)->not->toBe('old-remember-token')
+        ->and(DB::table(config('session.table', 'sessions'))->where('user_id', $user->id)->count())->toBe(0);
 
     // Key lifecycle.
     $created = $this->withToken($key['plainTextToken'])

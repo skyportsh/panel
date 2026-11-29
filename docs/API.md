@@ -13,9 +13,9 @@ Unlike legacy Pterodactyl Client keys that carry full user privileges, **both** 
 
 | Surface | URL | Auth | Description |
 | :--- | :--- | :--- | :--- |
-| Health check | `GET /api/v1/health` | Public (`throttle:api-docs`) | API readiness, OpenAPI version, panel version, timestamp |
-| OpenAPI 3.1 Schema | `GET /api/v1/openapi.json` | Public (`throttle:api-docs`, ETag cached) | Machine-readable OpenAPI 3.1.0 specification with full schemas |
-| Interactive Explorer | `GET /docs/api` | Public UI (guest + panel shell) | Interactive searchable endpoint explorer rendered inside Skyport UI |
+| Health check | `GET /api/v1/health` | Public (`throttle:api-docs`) | API readiness and API version (detailed panel/protocol version redacted when `API_EXPOSE_VERSION=false`) |
+| OpenAPI 3.1 Schema | `GET /api/v1/openapi.json` | Public (`throttle:api-docs`, ETag & JSON cached, `X-Robots-Tag: noindex`) | Machine-readable OpenAPI 3.1.0 specification with full schemas (disable via `API_PUBLIC_DOCS_ENABLED=false`) |
+| Interactive Explorer | `GET /docs/api` | Public UI (`throttle:api-docs`, `X-Robots-Tag: noindex`) | Interactive searchable endpoint explorer rendered inside Skyport UI (disable via `API_PUBLIC_DOCS_ENABLED=false`) |
 | Client Key Manager | `GET /settings/api-keys` | Authenticated web session | Create, inspect, edit, revoke, or delete personal Client API keys |
 | Application Key Manager | `GET /admin/api-keys` | Authenticated Admin web session | Create Application API keys and administer keys across the panel |
 
@@ -33,9 +33,11 @@ Every bearer token embeds a cryptographic random 16-character public identifier 
 | **Application API** | `skp_a_<16-alnum-id>_<48-alnum-secret>` | `skp_a_` | `/api/v1/application/*` | Active, non-suspended user with `is_admin = true` |
 
 - Secrets are shown **once** at creation time and stored exclusively as SHA-256 hashes (`token_hash`) paired with the indexed 16-character `identifier`.
-- Authentication compares digests with constant-time `hash_equals()`.
-- Keys are cache-backed (`config('api.cache_ttl_seconds')`, default `60s`) for high-throughput panels and automatically evicted upon key update, revocation, deletion, or user account suspension/role change/deletion.
-- Prefix isolation is strictly enforced: a `skp_c_` token calling `/api/v1/application/*` or a `skp_a_` token calling `/api/v1/client/*` is rejected with `403 Forbidden`.
+- Authentication compares digests with constant-time `hash_equals()` and enforces `type` matching both the bearer token prefix AND the database column (`where('identifier', ...)->where('type', $expectedScope)`), rejecting swapped-prefix forgery attempts with `401 Unauthorized`.
+- Verified auth cache entries are keyed by `(type, identifier, presented_hash)` and **never** store `token_hash` inside cache values (`Arr::except(..., ['token_hash'])`). Negative misses (`5s` TTL via `SKYPORT_API_NEGATIVE_CACHE_TTL`) and pre-auth failure throttling (`30/min` per IP via `SKYPORT_API_AUTH_FAIL_IP_LIMIT`, `15/min` per identifier via `SKYPORT_API_AUTH_FAIL_ID_LIMIT`) run before cache/DB lookups.
+- Keys are cache-backed (`config('api.cache_ttl_seconds')`, default `60s`) for high-throughput panels and automatically evicted (along with recursive descendants) upon key update, revocation, deletion, or user account suspension/role change/deletion.
+- Genuine prefix mismatch (`skp_c_` on `/api/v1/application/*` or `skp_a_` on `/api/v1/client/*`) is rejected with `403 Forbidden`.
+- **Reverse Proxy Trust**: Set `TRUSTED_PROXIES` (comma-separated proxy IPs/CIDRs, empty `[]` by default) so `$request->ip()` and `allowed_ips` cannot be spoofed via forged `X-Forwarded-For` headers.
 
 ### Request Headers
 
@@ -75,10 +77,10 @@ Permissions accept exact keys, domain wildcards, or full wildcard:
 
 On any `/api/v1/client/servers/{server}/*` route, **all four layers** must pass simultaneously (default-deny):
 
-1. **Key IP Allowlist** — If `allowed_ips` is set on the API key, `$request->ip()` must match at least one IPv4, IPv6, or CIDR entry (`203.0.113.0/24`, `2001:db8::/32`).
+1. **Key IP Allowlist** — If `allowed_ips` is set on the API key, `$request->ip()` (resolved strictly from `TRUSTED_PROXIES`) must match at least one IPv4, IPv6, or CIDR entry (`203.0.113.0/24`, `2001:db8::/32`). Note: an explicit empty array `[]` denies all IPs (fail-closed) and API validation requires at least 1 entry (`min:1`) when non-null.
 2. **Key Server Scope** — If `allowed_servers` is non-null, `{server}` must appear in `allowed_servers`. Note: an explicit empty array `[]` denies access to all servers (fail-closed), whereas `null` allows all servers accessible to the user.
 3. **API Key Permission** — The API key itself must grant the required permission (e.g. `database.view_password` is also checked before exposing database credentials).
-4. **User / Subuser Server Access** — The token owner must own `{server}` (or hold `is_admin = true`), OR be an active `ServerUser` whose assigned server permissions also include the required permission. Owner-only modules (such as workflows and interconnects for non-admin subusers) still require ownership.
+4. **User / Subuser Server Access** — The token owner must own `{server}` (or hold `is_admin = true`), OR be an active `ServerUser` whose assigned server permissions also include the required permission. Privileged actions such as `control.reinstall`, `workflow.*`, `interconnect.create|update|delete`, and `user.create|update|delete` always require server ownership or `is_admin = true` (subusers cannot trigger `reinstall`).
 
 ```text
 Effective Server Permissions = (User / Subuser Server Permissions) ∩ (API Key Permissions)
@@ -86,14 +88,19 @@ Effective Server Permissions = (User / Subuser Server Permissions) ∩ (API Key 
 
 - Calling `GET /api/v1/client/servers/{server}/databases` hides database passwords unless **both** the user and the API key grant `database.view_password`.
 - Calling `GET /api/v1/client/servers/{server}/websocket` signs a daemon WebSocket JWT containing only the intersected permissions. The synthetic daemon `'power'` alias is withheld unless the key holds all four individual controls (`control.start`, `control.stop`, `control.restart`, `control.kill`).
+- Cross-tenant server resources (`backups`, `databases`, `allocations`, `firewall`, `subusers`, `workflows`, `interconnects`) belonging to another server return uniform `404 Not Found` rather than `422` existence leaks.
 
-### Anti-Privilege Escalation on Key Management
+### Anti-Privilege Escalation, Delegation Inheritance & Root Isolation
 
 When creating or updating API keys through `/api/v1/client/account/api-keys` or `/api/v1/application/api-keys`:
 
-- The requested permissions must be a subset of the authenticating API key's granted permissions (unless the authenticating key holds `*`).
-- A Client API key **cannot** grant itself or another Client key greater permissions, wider `allowed_servers` than itself, or remove server scoping when the parent key is scoped.
-- An authenticated user managing Client keys can only scope `allowed_servers` to server IDs that user actually accesses.
+- Every API-issued key records `parent_id` pointing to the issuing key.
+- Requested `permissions` and `allowed_servers` must be a strict subset of the authenticating API key's granted permissions/servers.
+- Child keys inherit **all** parent restrictions both at issuance and **dynamically at runtime** across the full `parent_id` ancestor chain: narrowing a parent's `permissions`, `allowed_servers`, `allowed_ips`, `expires_at`, or `rate_limit` evicts all descendant auth caches and immediately narrows effective permissions, server access, IP allowlist matching, deadline, and rate limit on child/grandchild keys.
+- Revoking or deleting a parent key **cascades** automatically to all descendant keys and evicts all descendant auth caches.
+- `/api/v1/application/api-keys*` strictly isolates to `application` (`skp_a_`) keys (`403` on Client key targets; Client keys remain managed under `/api/v1/client/account/api-keys` or the Admin Web UI).
+- **Root User Isolation (`root.*`)**: Neither `admin.users.*` nor `admin.*` includes `root.manage_admins` or `root.manage_passwords`. Creating an administrator (`is_admin: true`), modifying/suspending/unsuspending/deleting an admin account requires `root.manage_admins` (treat `root.manage_admins` as root-equivalent since admin ownership carries password/email privilege); resetting a user password **or changing a user's email address** via Application API requires `root.manage_passwords`. Changing a user's email clears `email_verified_at`, and changing a password or email rotates `remember_token` and revokes active web sessions (database sessions are deleted when `SESSION_DRIVER=database`).
+- **Infrastructure Trust Boundary**: Delegating `admin.nodes.update` or `admin.database_hosts.*` permits changing daemon endpoints / DB connection targets on trusted operator networks (`ValidNodeFqdn` applies hostname hardening, while admin operators retain control over infrastructure addresses); treat these permissions as infrastructure-privileged.
 
 ---
 
@@ -208,7 +215,9 @@ Standard error codes include: `AuthenticationException` (`401` + `WWW-Authentica
 | :--- | :--- | :--- | :--- |
 | Client API key (`skp_c_`) | `120` | `2000` (per key `rate_limit`) | `SKYPORT_API_CLIENT_RATE_LIMIT` |
 | Application API key (`skp_a_`) | `300` | `2000` (per key `rate_limit`) | `SKYPORT_API_APP_RATE_LIMIT` |
-| Unauthenticated / invalid bearer | `30` | — | `SKYPORT_API_UNAUTH_RATE_LIMIT` |
+| Pre-auth brute-force (per IP) | `30` | — | `SKYPORT_API_AUTH_FAIL_IP_LIMIT` |
+| Pre-auth brute-force (per ID) | `15` | — | `SKYPORT_API_AUTH_FAIL_ID_LIMIT` |
+| Route fallback unauthenticated (`throttle:api-v1`) | `30` | — | `SKYPORT_API_UNAUTH_RATE_LIMIT` |
 | Public docs & health endpoints | `120` | — | `SKYPORT_API_DOCS_RATE_LIMIT` |
 
 Every authenticated response includes `X-RateLimit-Limit` and `X-RateLimit-Remaining`, and `429` responses include `Retry-After`.
@@ -421,12 +430,12 @@ Every authenticated response includes `X-RateLimit-Limit` and `X-RateLimit-Remai
 | `GET` | `/activity` | `admin.activity.read` | List panel-wide audit events (`?user_id=`, `?action=`, `?search=`) |
 | `GET` | `/settings` | `admin.settings.read` | Read global panel configuration |
 | `PATCH` | `/settings` | `admin.settings.update` | Update global panel settings |
-| `GET` | `/api-keys` | `admin.api_keys.read` | List Application & Client API keys (`?type=`, `?user_id=`, `?search=`) |
-| `POST` | `/api-keys` | `admin.api_keys.create` | Issue new Application API key |
-| `DELETE` | `/api-keys/bulk` | `admin.api_keys.delete` | Bulk delete API keys (`ids[]`) |
-| `GET` | `/api-keys/{apiKey}` | `admin.api_keys.read` | Show API key metadata |
-| `PATCH` | `/api-keys/{apiKey}` | `admin.api_keys.update` | Update permissions, IP allowlist, rate limit, revocation |
-| `DELETE` | `/api-keys/{apiKey}` | `admin.api_keys.delete` | Delete API key |
+| `GET` | `/api-keys` | `admin.api_keys.read` | List Application API keys (`?user_id=`, `?active_only=`, `?search=`) |
+| `POST` | `/api-keys` | `admin.api_keys.create` | Issue child Application API key (inherits parent envelope) |
+| `DELETE` | `/api-keys/bulk` | `admin.api_keys.delete` | Bulk delete Application API keys (`ids[]`, cascades descendants) |
+| `GET` | `/api-keys/{apiKey}` | `admin.api_keys.read` | Show Application API key metadata (`403` on Client targets) |
+| `PATCH` | `/api-keys/{apiKey}` | `admin.api_keys.update` | Update Application key permissions/constraints or cascade revoke |
+| `DELETE` | `/api-keys/{apiKey}` | `admin.api_keys.delete` | Delete Application API key and cascade descendants |
 
 ---
 

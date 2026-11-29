@@ -72,9 +72,21 @@ class ServerAllocationController extends Controller
     {
         $this->authorizeApiServerAccess($request, $server, ServerUser::PERMISSION_ALLOCATION_UPDATE);
 
+        $allocationId = (int) $request->validated('allocation_id');
+        $ownsAllocation = Allocation::query()
+            ->whereKey($allocationId)
+            ->where('node_id', $server->node_id)
+            ->where(function ($query) use ($server): void {
+                $query->where('server_id', $server->id)
+                    ->orWhere('id', $server->allocation_id);
+            })
+            ->exists();
+
+        abort_unless($ownsAllocation, Response::HTTP_NOT_FOUND, 'The requested allocation could not be found.');
+
         $result = $this->serverAllocationService->setPrimary(
             $server,
-            (int) $request->validated('allocation_id'),
+            $allocationId,
         );
 
         $allocation = Allocation::query()->findOrFail($result['server']->allocation_id);
@@ -90,6 +102,11 @@ class ServerAllocationController extends Controller
     public function destroy(Request $request, Server $server, Allocation $allocation): JsonResponse
     {
         $this->authorizeApiServerAccess($request, $server, ServerUser::PERMISSION_ALLOCATION_DELETE);
+        abort_unless(
+            $allocation->node_id === $server->node_id && $allocation->server_id === $server->id,
+            Response::HTTP_NOT_FOUND,
+            'The requested allocation could not be found.',
+        );
 
         $this->serverAllocationService->release($server, $allocation);
 

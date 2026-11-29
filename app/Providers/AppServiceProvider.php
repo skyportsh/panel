@@ -9,6 +9,7 @@ use App\Services\Database\PdoDatabaseProvisioner;
 use App\Support\AuditContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
@@ -26,6 +27,9 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->scoped(AuditContext::class);
         $this->app->bind(DatabaseProvisioner::class, PdoDatabaseProvisioner::class);
+
+        $trustedProxies = config('api.trusted_proxies', []);
+        TrustProxies::at(is_array($trustedProxies) || is_string($trustedProxies) ? $trustedProxies : []);
 
         Hash::extend('argon2id', function ($app): CompatibleArgon2IdHasher {
             return new CompatibleArgon2IdHasher(

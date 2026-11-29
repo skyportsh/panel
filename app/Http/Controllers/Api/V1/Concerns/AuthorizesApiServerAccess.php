@@ -48,7 +48,6 @@ trait AuthorizesApiServerAccess
 
         $userLevelPermission = match ($requiredPermission) {
             'server.read' => null,
-            'control.reinstall' => ServerUser::PERMISSION_CONTROL_START,
             default => $requiredPermission,
         };
 
@@ -122,7 +121,7 @@ trait AuthorizesApiServerAccess
 
             return array_values(array_intersect(
                 $keyPermissions,
-                ServerUser::availablePermissions(),
+                [...ServerUser::availablePermissions(), 'control.reinstall'],
             ));
         }
 

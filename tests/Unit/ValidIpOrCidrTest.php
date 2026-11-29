@@ -42,3 +42,17 @@ it('rejects malformed IPs and out-of-range CIDR prefixes', function (mixed $valu
     'wildcard pattern' => '192.168.1.*',
     'whitespace only' => '   ',
 ]);
+
+it('verifies mathematical CIDR containment for IPv4 and IPv6 delegation rules', function () {
+    expect(ValidIpOrCidr::cidrContains('203.0.113.0/24', '203.0.113.42'))->toBeTrue()
+        ->and(ValidIpOrCidr::cidrContains('203.0.113.0/24', '203.0.113.128/25'))->toBeTrue()
+        ->and(ValidIpOrCidr::cidrContains('0.0.0.0/0', '198.51.100.0/24'))->toBeTrue()
+        ->and(ValidIpOrCidr::cidrContains('203.0.113.128/25', '203.0.113.0/24'))->toBeFalse()
+        ->and(ValidIpOrCidr::cidrContains('203.0.113.0/24', '203.0.114.0/24'))->toBeFalse()
+        ->and(ValidIpOrCidr::cidrContains('203.0.113.0/24', '2001:db8::/64'))->toBeFalse()
+        ->and(ValidIpOrCidr::cidrContains('2001:db8::/32', '2001:db8:abcd::/48'))->toBeTrue()
+        ->and(ValidIpOrCidr::cidrContains('2001:db8:abcd::/48', '2001:db8::/32'))->toBeFalse()
+        ->and(ValidIpOrCidr::isListContained(['203.0.113.10', '203.0.113.128/25'], ['203.0.113.0/24']))->toBeTrue()
+        ->and(ValidIpOrCidr::isListContained(['203.0.113.10', '198.51.100.5'], ['203.0.113.0/24']))->toBeFalse()
+        ->and(ValidIpOrCidr::isListContained([], ['203.0.113.0/24']))->toBeFalse();
+});

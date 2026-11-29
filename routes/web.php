@@ -26,7 +26,9 @@ Route::get('/', function () {
     return to_route('login');
 });
 
-Route::get('docs/api', [ApiDocsController::class, 'show'])->name('docs.api');
+Route::get('docs/api', [ApiDocsController::class, 'show'])
+    ->middleware('throttle:api-docs')
+    ->name('docs.api');
 
 Route::middleware('guest')->group(function () {
     Route::get('login/passkeys/options', [

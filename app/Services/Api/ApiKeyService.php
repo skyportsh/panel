@@ -20,6 +20,7 @@ class ApiKeyService
      * @param  array{
      *     name: string,
      *     permissions: list<string>,
+     *     parent_id?: int|null,
      *     allowed_ips?: list<string>|null,
      *     allowed_servers?: list<int>|null,
      *     rate_limit?: int|null,
@@ -37,6 +38,7 @@ class ApiKeyService
             throw new InvalidArgumentException('Application API keys may only be issued for administrator accounts.');
         }
 
+        $parentId = isset($attributes['parent_id']) ? (int) $attributes['parent_id'] : null;
         $permissions = $this->normalizePermissions($type, $attributes['permissions']);
         $allowedIps = $this->normalizeAllowedIps($attributes['allowed_ips'] ?? null);
         $allowedServers = $type === ApiKey::TYPE_CLIENT
@@ -54,6 +56,7 @@ class ApiKeyService
         $apiKey = DB::transaction(function () use (
             $user,
             $type,
+            $parentId,
             $identifier,
             $secret,
             $attributes,
@@ -64,6 +67,7 @@ class ApiKeyService
         ): ApiKey {
             return ApiKey::query()->create([
                 'user_id' => $user->id,
+                'parent_id' => $parentId,
                 'type' => $type,
                 'identifier' => $identifier,
                 'token_hash' => hash('sha256', $secret),
@@ -75,6 +79,8 @@ class ApiKeyService
                 'expires_at' => $attributes['expires_at'] ?? null,
             ]);
         });
+
+        Cache::forget(self::negativeCacheKey($type, $identifier));
 
         return [
             'apiKey' => $apiKey,
@@ -119,17 +125,44 @@ class ApiKeyService
             $updates['revoked_at'] = $attributes['revoked'] ? ($apiKey->revoked_at ?? now()) : null;
         }
 
-        $apiKey->update($updates);
-        $this->flushCacheForIdentifier($apiKey->identifier);
+        $descendants = $this->collectDescendantKeys([$apiKey->id]);
+
+        DB::transaction(function () use ($apiKey, $updates, $attributes, $descendants): void {
+            $apiKey->update($updates);
+
+            if (array_key_exists('revoked', $attributes) && (bool) $attributes['revoked'] && $descendants !== []) {
+                $descendantIds = array_map(static fn (ApiKey $child): int => $child->id, $descendants);
+
+                ApiKey::query()
+                    ->whereIn('id', $descendantIds)
+                    ->whereNull('revoked_at')
+                    ->update(['revoked_at' => $updates['revoked_at']]);
+            }
+        });
+
+        $this->flushCacheForKeys([$apiKey, ...$descendants]);
 
         return $apiKey->fresh() ?? $apiKey;
     }
 
     public function delete(ApiKey $apiKey): void
     {
-        $identifier = $apiKey->identifier;
-        $apiKey->delete();
-        $this->flushCacheForIdentifier($identifier);
+        $descendants = $this->collectDescendantKeys([$apiKey->id]);
+
+        DB::transaction(function () use ($apiKey, $descendants): void {
+            if ($descendants !== []) {
+                $descendantIds = array_reverse(array_map(
+                    static fn (ApiKey $child): int => $child->id,
+                    $descendants,
+                ));
+
+                ApiKey::query()->whereIn('id', $descendantIds)->delete();
+            }
+
+            $apiKey->delete();
+        });
+
+        $this->flushCacheForKeys([$apiKey, ...$descendants]);
     }
 
     /**
@@ -153,33 +186,147 @@ class ApiKeyService
             $query->where('user_id', $scopedUser->id);
         }
 
-        $identifiers = (clone $query)->pluck('identifier')->all();
-        $deleted = $query->delete();
+        $rootKeys = $query->get(['id', 'type', 'identifier', 'token_hash'])->all();
 
-        foreach ($identifiers as $identifier) {
-            $this->flushCacheForIdentifier((string) $identifier);
+        if ($rootKeys === []) {
+            return 0;
         }
+
+        $rootIds = array_map(static fn (ApiKey $key): int => $key->id, $rootKeys);
+        $descendants = $this->collectDescendantKeys($rootIds);
+
+        $deleted = DB::transaction(function () use ($rootIds, $descendants): int {
+            if ($descendants !== []) {
+                $descendantIds = array_values(array_diff(
+                    array_reverse(array_map(static fn (ApiKey $child): int => $child->id, $descendants)),
+                    $rootIds,
+                ));
+
+                if ($descendantIds !== []) {
+                    ApiKey::query()->whereIn('id', $descendantIds)->delete();
+                }
+            }
+
+            return ApiKey::query()->whereIn('id', $rootIds)->delete();
+        });
+
+        $this->flushCacheForKeys([...$rootKeys, ...$descendants]);
 
         return $deleted;
     }
 
+    public function flushCacheTree(ApiKey $apiKey): void
+    {
+        $descendants = $this->collectDescendantKeys([$apiKey->id]);
+
+        $this->flushCacheForKeys([$apiKey, ...$descendants]);
+    }
+
+    public function flushCacheForKey(ApiKey $apiKey): void
+    {
+        $this->flushCacheForKeyRecord(
+            (string) $apiKey->type,
+            (string) $apiKey->identifier,
+            (string) $apiKey->token_hash,
+        );
+    }
+
+    public function flushCacheForKeyRecord(string $type, string $identifier, string $tokenHash): void
+    {
+        if ($tokenHash !== '') {
+            Cache::forget(self::verifiedCacheKey($type, $identifier, $tokenHash));
+        }
+
+        Cache::forget(self::negativeCacheKey($type, $identifier));
+    }
+
+    /**
+     * @param  iterable<int, ApiKey>  $keys
+     */
+    public function flushCacheForKeys(iterable $keys): void
+    {
+        foreach ($keys as $key) {
+            $this->flushCacheForKey($key);
+        }
+    }
+
     public function flushCacheForIdentifier(string $identifier): void
     {
-        Cache::forget(self::cacheKey($identifier));
+        $keys = ApiKey::query()
+            ->where('identifier', $identifier)
+            ->get(['id', 'type', 'identifier', 'token_hash']);
+
+        foreach ($keys as $key) {
+            $this->flushCacheForKey($key);
+        }
+
+        Cache::forget(self::negativeCacheKey(ApiKey::TYPE_CLIENT, $identifier));
+        Cache::forget(self::negativeCacheKey(ApiKey::TYPE_APPLICATION, $identifier));
     }
 
     public function flushCacheForUser(User $user): void
     {
-        $identifiers = $user->apiKeys()->pluck('identifier')->all();
+        $keys = $user->apiKeys()
+            ->get(['id', 'type', 'identifier', 'token_hash'])
+            ->all();
 
-        foreach ($identifiers as $identifier) {
-            $this->flushCacheForIdentifier((string) $identifier);
+        if ($keys === []) {
+            return;
         }
+
+        $rootIds = array_map(static fn (ApiKey $key): int => $key->id, $keys);
+        $descendants = $this->collectDescendantKeys($rootIds);
+
+        $this->flushCacheForKeys([...$keys, ...$descendants]);
     }
 
-    public static function cacheKey(string $identifier): string
+    public static function verifiedCacheKey(string $type, string $identifier, string $tokenHash): string
     {
-        return "api_key:v1:{$identifier}";
+        return "api_key:v1:{$type}:{$identifier}:{$tokenHash}";
+    }
+
+    public static function negativeCacheKey(string $type, string $identifier): string
+    {
+        return "api_key:miss:v1:{$type}:{$identifier}";
+    }
+
+    /**
+     * Collect all recursive descendant keys starting from the provided parent IDs.
+     *
+     * @param  list<int>  $parentIds
+     * @return list<ApiKey>
+     */
+    public function collectDescendantKeys(array $parentIds): array
+    {
+        if ($parentIds === []) {
+            return [];
+        }
+
+        $visited = array_fill_keys($parentIds, true);
+        $frontier = $parentIds;
+        $descendants = [];
+
+        while ($frontier !== []) {
+            $children = ApiKey::query()
+                ->whereIn('parent_id', $frontier)
+                ->get(['id', 'type', 'identifier', 'token_hash']);
+
+            $nextFrontier = [];
+
+            foreach ($children as $child) {
+                if (isset($visited[$child->id])) {
+                    continue;
+                }
+
+                $visited[$child->id] = true;
+                $descendants[] = $child;
+                $nextFrontier[] = $child->id;
+            }
+
+            $frontier = $nextFrontier;
+        }
+
+        return $descendants;
     }
 
     /**
@@ -248,7 +395,8 @@ class ApiKeyService
             static fn (string $ip): bool => $ip !== '',
         )));
 
-        return $clean === [] ? null : $clean;
+        // Empty allowlist must fail closed (`[]`) rather than expanding to `null` (any IP).
+        return $clean;
     }
 
     /**

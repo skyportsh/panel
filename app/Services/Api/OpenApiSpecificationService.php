@@ -27,14 +27,16 @@ class OpenApiSpecificationService
             $paths[$path][$method] = $this->buildOperation($endpoint);
         }
 
+        $exposeVersion = (bool) config('api.expose_version', false);
+
         return [
             'openapi' => '3.1.0',
             'info' => [
                 'title' => 'Skyport Panel API',
-                'version' => $this->panelVersionService->current(),
+                'version' => $exposeVersion ? $this->panelVersionService->current() : (string) config('api.version', 'v1'),
                 'summary' => 'Comprehensive Client & Application REST API with fine-grained API key permissions.',
                 'description' => implode("\n\n", [
-                    'Skyport exposes a dual-tier REST API inspired by Pterodactyl while adding granular resource.action permissions, CIDR IP allowlisting, server-scoped Client keys, cursor pagination, and Octane-safe response caching.',
+                    'Skyport exposes a dual-tier REST API inspired by Pterodactyl while adding granular resource.action permissions, CIDR IP allowlisting, server-scoped Client keys, parent-child key inheritance, cursor pagination, and Octane-safe response caching.',
                     '### Authentication',
                     '- **Client API** (`/api/v1/client/*`): Authenticate with a Client API key (`Authorization: Bearer skp_c_<identifier>_<secret>`). Effective permissions equal the intersection of the user\'s panel/subuser access and the API key\'s granted permissions & allowed servers.',
                     '- **Application API** (`/api/v1/application/*`): Authenticate with an Application API key (`Authorization: Bearer skp_a_<identifier>_<secret>`) owned by an active administrator account.',
@@ -43,7 +45,7 @@ class OpenApiSpecificationService
                     '- Supports selective eager loading (`?include=...`) and bounded bulk actions (up to 100 IDs per request).',
                     '- Emits `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `Retry-After` (429), and `X-Request-Id` headers.',
                 ]),
-                'x-protocol-version' => $this->panelVersionService->protocol(),
+                ...($exposeVersion ? ['x-protocol-version' => $this->panelVersionService->protocol()] : []),
             ],
             'servers' => [
                 [
@@ -150,11 +152,17 @@ class OpenApiSpecificationService
 
         if (isset($endpoint['requestSchema']) || isset($endpoint['requestExample'])) {
             $contentType = $endpoint['contentType'] ?? 'application/json';
+            $schema = $endpoint['requestSchema'] ?? (
+                is_array($endpoint['requestExample'] ?? null)
+                    ? $this->inferRequestSchema($endpoint['requestExample'])
+                    : ['type' => 'object']
+            );
+
             $operation['requestBody'] = [
                 'required' => true,
                 'content' => [
                     $contentType => [
-                        'schema' => $endpoint['requestSchema'] ?? ['type' => 'object'],
+                        'schema' => $schema,
                         ...(isset($endpoint['requestExample']) ? ['example' => $endpoint['requestExample']] : []),
                     ],
                 ],
@@ -165,7 +173,9 @@ class OpenApiSpecificationService
             $status => $this->successResponseDefinition($endpoint, $status),
         ];
 
-        if ($scope !== 'public') {
+        if ($scope === 'public') {
+            $responses['429'] = $this->errorResponseRef('Rate limit exceeded. Check Retry-After header.');
+        } else {
             $responses['401'] = $this->errorResponseRef('Missing, invalid, expired, or revoked API key.');
             $responses['403'] = $this->errorResponseRef('Insufficient API key permission, IP restriction, server scope denial, or suspended account.');
             $responses['429'] = $this->errorResponseRef('Rate limit exceeded. Check Retry-After header.');
@@ -266,9 +276,13 @@ class OpenApiSpecificationService
             ];
         }
 
-        $schema = ($endpoint['paginated'] ?? false)
-            ? ['$ref' => '#/components/schemas/ListResponse']
-            : ['$ref' => '#/components/schemas/ResourceResponse'];
+        if (isset($endpoint['responseSchemaRef'])) {
+            $schema = ['$ref' => '#/components/schemas/'.$endpoint['responseSchemaRef']];
+        } else {
+            $schema = (($endpoint['paginated'] ?? false) || ($endpoint['list'] ?? false))
+                ? ['$ref' => '#/components/schemas/ListResponse']
+                : ['$ref' => '#/components/schemas/ResourceResponse'];
+        }
 
         return [
             'description' => 'Successful response.',
@@ -326,9 +340,69 @@ class OpenApiSpecificationService
     /**
      * @return array<string, mixed>
      */
+    /**
+     * Infer a structured JSON Schema from a request example payload when explicit schema is omitted.
+     *
+     * @return array<string, mixed>
+     */
+    private function inferRequestSchema(mixed $value): array
+    {
+        if (is_bool($value)) {
+            return ['type' => 'boolean'];
+        }
+
+        if (is_int($value)) {
+            return ['type' => 'integer'];
+        }
+
+        if (is_float($value)) {
+            return ['type' => 'number'];
+        }
+
+        if (is_array($value)) {
+            if ($value === []) {
+                return ['type' => 'array', 'items' => ['type' => 'string']];
+            }
+
+            if (array_is_list($value)) {
+                return [
+                    'type' => 'array',
+                    'items' => $this->inferRequestSchema($value[0]),
+                ];
+            }
+
+            $properties = [];
+            foreach ($value as $key => $item) {
+                $properties[(string) $key] = $this->inferRequestSchema($item);
+            }
+
+            return [
+                'type' => 'object',
+                'properties' => $properties,
+            ];
+        }
+
+        return ['type' => 'string'];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
     private function schemas(): array
     {
         return [
+            'OpenApiDocument' => [
+                'type' => 'object',
+                'required' => ['openapi', 'info', 'paths', 'components'],
+                'properties' => [
+                    'openapi' => ['type' => 'string'],
+                    'info' => ['type' => 'object', 'additionalProperties' => true],
+                    'servers' => ['type' => 'array', 'items' => ['type' => 'object', 'additionalProperties' => true]],
+                    'tags' => ['type' => 'array', 'items' => ['type' => 'object', 'additionalProperties' => true]],
+                    'paths' => ['type' => 'object', 'additionalProperties' => true],
+                    'components' => ['type' => 'object', 'additionalProperties' => true],
+                ],
+            ],
             'ResourceResponse' => [
                 'type' => 'object',
                 'required' => ['object', 'attributes'],
@@ -394,6 +468,86 @@ class OpenApiSpecificationService
                     ],
                 ],
             ],
+            'HealthResponse' => [
+                'type' => 'object',
+                'required' => ['object', 'attributes'],
+                'properties' => [
+                    'object' => ['type' => 'string', 'const' => 'health'],
+                    'attributes' => [
+                        'type' => 'object',
+                        'required' => ['status', 'api_version'],
+                        'properties' => [
+                            'status' => ['type' => 'string'],
+                            'api_version' => ['type' => 'string'],
+                            'panel_version' => ['type' => 'string'],
+                            'protocol_version' => ['type' => 'integer'],
+                        ],
+                    ],
+                ],
+            ],
+            'UserResponse' => [
+                'type' => 'object',
+                'required' => ['object', 'attributes'],
+                'properties' => [
+                    'object' => ['type' => 'string', 'const' => 'user'],
+                    'attributes' => [
+                        'type' => 'object',
+                        'required' => ['id', 'name', 'email', 'is_admin'],
+                        'properties' => [
+                            'id' => ['type' => 'integer'],
+                            'name' => ['type' => 'string'],
+                            'email' => ['type' => 'string', 'format' => 'email'],
+                            'is_admin' => ['type' => 'boolean'],
+                            'is_suspended' => ['type' => 'boolean'],
+                            'email_verified_at' => ['type' => ['string', 'null'], 'format' => 'date-time'],
+                            'two_factor_enabled' => ['type' => 'boolean'],
+                        ],
+                    ],
+                ],
+            ],
+            'ApiKeyResponse' => [
+                'type' => 'object',
+                'required' => ['object', 'attributes'],
+                'properties' => [
+                    'object' => ['type' => 'string', 'const' => 'api_key'],
+                    'attributes' => [
+                        'type' => 'object',
+                        'required' => ['id', 'type', 'identifier', 'name', 'permissions'],
+                        'properties' => [
+                            'id' => ['type' => 'integer'],
+                            'type' => ['type' => 'string', 'enum' => ['client', 'application']],
+                            'identifier' => ['type' => 'string'],
+                            'name' => ['type' => 'string'],
+                            'permissions' => ['type' => 'array', 'items' => ['type' => 'string']],
+                            'allowed_ips' => ['type' => ['array', 'null'], 'items' => ['type' => 'string']],
+                            'allowed_servers' => ['type' => ['array', 'null'], 'items' => ['type' => 'integer']],
+                            'rate_limit' => ['type' => ['integer', 'null']],
+                            'is_revoked' => ['type' => 'boolean'],
+                        ],
+                    ],
+                    'meta' => ['type' => 'object', 'additionalProperties' => true],
+                ],
+            ],
+            'ServerResponse' => [
+                'type' => 'object',
+                'required' => ['object', 'attributes'],
+                'properties' => [
+                    'object' => ['type' => 'string', 'const' => 'server'],
+                    'attributes' => [
+                        'type' => 'object',
+                        'required' => ['id', 'name', 'status', 'memory_mib', 'disk_mib', 'cpu_limit'],
+                        'properties' => [
+                            'id' => ['type' => 'integer'],
+                            'name' => ['type' => 'string'],
+                            'status' => ['type' => 'string'],
+                            'memory_mib' => ['type' => 'integer'],
+                            'disk_mib' => ['type' => 'integer'],
+                            'cpu_limit' => ['type' => 'integer'],
+                        ],
+                    ],
+                    'meta' => ['type' => 'object', 'additionalProperties' => true],
+                ],
+            ],
         ];
     }
 
@@ -411,8 +565,9 @@ class OpenApiSpecificationService
                 'scope' => 'public',
                 'operationId' => 'system.health',
                 'summary' => 'API health and protocol status',
-                'description' => 'Returns current API status, panel version, and daemon wire protocol version.',
+                'description' => 'Returns current API status and version metadata (detailed versions redacted when API_EXPOSE_VERSION=false).',
                 'permission' => null,
+                'responseSchemaRef' => 'HealthResponse',
                 'responseExample' => ['object' => 'health', 'attributes' => ['status' => 'ok', 'api_version' => 'v1', 'panel_version' => '1.0.0-alpha2', 'protocol_version' => 1]],
             ],
             [
@@ -424,6 +579,7 @@ class OpenApiSpecificationService
                 'summary' => 'Download OpenAPI 3.1 specification',
                 'description' => 'Returns the full OpenAPI 3.1.0 JSON schema with ETag caching headers.',
                 'permission' => null,
+                'responseSchemaRef' => 'OpenApiDocument',
             ],
 
             // Client Permissions & Account
@@ -446,6 +602,7 @@ class OpenApiSpecificationService
                 'summary' => 'Get authenticated account details',
                 'description' => 'Returns the authenticated user profile and metadata for the active API key.',
                 'permission' => 'account.read',
+                'responseSchemaRef' => 'UserResponse',
             ],
             [
                 'method' => 'PATCH',
@@ -456,7 +613,7 @@ class OpenApiSpecificationService
                 'summary' => 'Update account name or email',
                 'description' => 'Updates name and email. Changing email requires current_password and resets email verification.',
                 'permission' => 'account.update',
-                'requestExample' => ['name' => 'Alex Rivera', 'email' => 'alex@example.com', 'current_password' => 'CurrentPassword123!'],
+                'requestExample' => ['name' => 'Alex Rivera', 'email' => 'alex@example.com', 'current_password' => '<current-password>'],
             ],
             [
                 'method' => 'PUT',
@@ -465,9 +622,9 @@ class OpenApiSpecificationService
                 'scope' => 'client',
                 'operationId' => 'client.account.password.update',
                 'summary' => 'Change account password',
-                'description' => 'Updates account password after verifying current_password against the user hash.',
+                'description' => 'Updates account password after verifying current_password, rotates remember_token, and revokes database web sessions.',
                 'permission' => 'account.password',
-                'requestExample' => ['current_password' => 'OldPassword123!', 'password' => 'NewStrongPass123!', 'password_confirmation' => 'NewStrongPass123!'],
+                'requestExample' => ['current_password' => '<current-password>', 'password' => '<new-strong-password>', 'password_confirmation' => '<new-strong-password>'],
             ],
             [
                 'method' => 'GET',
@@ -493,6 +650,7 @@ class OpenApiSpecificationService
                 'summary' => 'List active web sessions',
                 'description' => 'Lists active database-backed web sessions for the user.',
                 'permission' => 'account.sessions.read',
+                'list' => true,
             ],
             [
                 'method' => 'DELETE',
@@ -590,6 +748,7 @@ class OpenApiSpecificationService
                 'summary' => 'Get server details',
                 'description' => 'Returns server metadata, limits, allowed power actions, and intersected effective permissions.',
                 'permission' => 'server.read',
+                'responseSchemaRef' => 'ServerResponse',
                 'query' => [['name' => 'include', 'description' => 'Comma-separated relations: node,cargo,allocation,allocations.']],
             ],
             [
@@ -609,8 +768,15 @@ class OpenApiSpecificationService
                 'scope' => 'client',
                 'operationId' => 'client.servers.power',
                 'summary' => 'Send power signal',
-                'description' => 'Dispatches start, stop, restart, kill, or reinstall to skyportd (checked against per-signal control.* permission).',
+                'description' => 'Dispatches start, stop, restart, kill, or reinstall to skyportd. Signal "reinstall" requires server ownership or administrator status in addition to control.reinstall.',
                 'permission' => 'control.start|control.stop|control.restart|control.kill|control.reinstall',
+                'requestSchema' => [
+                    'type' => 'object',
+                    'required' => ['signal'],
+                    'properties' => [
+                        'signal' => ['type' => 'string', 'enum' => ['start', 'stop', 'restart', 'kill', 'reinstall']],
+                    ],
+                ],
                 'requestExample' => ['signal' => 'restart'],
             ],
 
@@ -853,6 +1019,7 @@ class OpenApiSpecificationService
                 'summary' => 'List eligible database hosts',
                 'description' => 'Lists database hosts available to this server\'s node (never exposes host credentials).',
                 'permission' => 'database.read',
+                'list' => true,
             ],
             [
                 'method' => 'POST',
@@ -898,6 +1065,7 @@ class OpenApiSpecificationService
                 'summary' => 'List server allocations',
                 'description' => 'Lists IP/port allocations assigned to the server.',
                 'permission' => 'allocation.read',
+                'list' => true,
             ],
             [
                 'method' => 'POST',
@@ -975,6 +1143,7 @@ class OpenApiSpecificationService
                 'summary' => 'List private interconnects',
                 'description' => 'Lists node-scoped private networks owned by the server owner.',
                 'permission' => 'interconnect.read|settings.read',
+                'list' => true,
             ],
             [
                 'method' => 'POST',
@@ -1226,10 +1395,11 @@ class OpenApiSpecificationService
                 'scope' => 'application',
                 'operationId' => 'application.users.store',
                 'summary' => 'Create a user',
-                'description' => 'Provisions a new user or administrator account.',
+                'description' => 'Provisions a new user account. Setting is_admin=true additionally requires root.manage_admins.',
                 'permission' => 'admin.users.create',
                 'status' => 201,
-                'requestExample' => ['name' => 'Jane Doe', 'email' => 'jane@example.com', 'password' => 'StrongPass123!', 'is_admin' => false],
+                'responseSchemaRef' => 'UserResponse',
+                'requestExample' => ['name' => 'Jane Doe', 'email' => 'jane@example.com', 'password' => '<user-password>', 'is_admin' => false],
             ],
             [
                 'method' => 'GET',
@@ -1240,6 +1410,7 @@ class OpenApiSpecificationService
                 'summary' => 'Get a user',
                 'description' => 'Returns user profile details and owned server count.',
                 'permission' => 'admin.users.read',
+                'responseSchemaRef' => 'UserResponse',
             ],
             [
                 'method' => 'PATCH',
@@ -1248,8 +1419,9 @@ class OpenApiSpecificationService
                 'scope' => 'application',
                 'operationId' => 'application.users.update',
                 'summary' => 'Update a user',
-                'description' => 'Updates user profile, password, or admin flag and flushes cached API keys.',
+                'description' => 'Updates user profile, email, password, or admin flag and flushes cached API keys. Modifying an existing admin or changing is_admin requires root.manage_admins; resetting password or changing email requires root.manage_passwords and rotates sessions.',
                 'permission' => 'admin.users.update',
+                'responseSchemaRef' => 'UserResponse',
                 'requestExample' => ['name' => 'Jane Updated', 'is_admin' => false],
             ],
             [
@@ -1259,7 +1431,7 @@ class OpenApiSpecificationService
                 'scope' => 'application',
                 'operationId' => 'application.users.suspend',
                 'summary' => 'Suspend a user',
-                'description' => 'Suspends the user and immediately invalidates all active API keys.',
+                'description' => 'Suspends the user and immediately invalidates all active API keys. Suspending an administrator requires root.manage_admins.',
                 'permission' => 'admin.users.suspend',
             ],
             [
@@ -1269,7 +1441,7 @@ class OpenApiSpecificationService
                 'scope' => 'application',
                 'operationId' => 'application.users.unsuspend',
                 'summary' => 'Unsuspend a user',
-                'description' => 'Lifts suspension on the user account.',
+                'description' => 'Lifts suspension on the user account. Unsuspending an administrator requires root.manage_admins.',
                 'permission' => 'admin.users.suspend',
             ],
             [
@@ -1279,7 +1451,7 @@ class OpenApiSpecificationService
                 'scope' => 'application',
                 'operationId' => 'application.users.destroy',
                 'summary' => 'Delete a user',
-                'description' => 'Safely cleans up owned servers on skyportd, drops remote databases, releases allocations, evicts API keys, and deletes the user.',
+                'description' => 'Safely cleans up owned servers on skyportd, drops remote databases, releases allocations, evicts API keys, and deletes the user. Deleting an administrator requires root.manage_admins.',
                 'permission' => 'admin.users.delete',
                 'status' => 204,
             ],
@@ -1468,9 +1640,22 @@ class OpenApiSpecificationService
                 'scope' => 'application',
                 'operationId' => 'application.nodes.allocations.store',
                 'summary' => 'Create node allocations',
-                'description' => 'Creates either a single port or an inclusive port range on the node.',
+                'description' => 'Creates either a single port or a bounded inclusive port range (max 1000 ports per request) using a valid IPv4/IPv6 bind_ip.',
                 'permission' => 'admin.allocations.create',
                 'status' => 201,
+                'list' => true,
+                'requestSchema' => [
+                    'type' => 'object',
+                    'required' => ['mode', 'bind_ip'],
+                    'properties' => [
+                        'mode' => ['type' => 'string', 'enum' => ['single', 'range']],
+                        'bind_ip' => ['type' => 'string', 'description' => 'Valid IPv4 or IPv6 bind address.'],
+                        'ip_alias' => ['type' => ['string', 'null']],
+                        'port' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 65535],
+                        'start_port' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 65535],
+                        'end_port' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 65535],
+                    ],
+                ],
                 'requestExample' => ['mode' => 'range', 'bind_ip' => '0.0.0.0', 'ip_alias' => 'play.example.com', 'start_port' => 25565, 'end_port' => 25575],
             ],
             [
@@ -1643,6 +1828,7 @@ class OpenApiSpecificationService
                 'description' => 'Atomically reserves allocation, validates node online state, creates the server, and pushes state to skyportd.',
                 'permission' => 'admin.servers.create',
                 'status' => 201,
+                'responseSchemaRef' => 'ServerResponse',
                 'requestExample' => ['name' => 'Survival-01', 'user_id' => 2, 'node_id' => 1, 'cargo_id' => 1, 'allocation_id' => 5, 'memory_mib' => 4096, 'cpu_limit' => 200, 'disk_mib' => 20480, 'backup_limit' => 3, 'database_limit' => 2],
             ],
             [
@@ -1654,6 +1840,7 @@ class OpenApiSpecificationService
                 'summary' => 'Get server details',
                 'description' => 'Returns complete server configuration, owner, node, allocation, transfer, and limits.',
                 'permission' => 'admin.servers.read',
+                'responseSchemaRef' => 'ServerResponse',
             ],
             [
                 'method' => 'PATCH',
@@ -1664,6 +1851,7 @@ class OpenApiSpecificationService
                 'summary' => 'Update server limits or owner',
                 'description' => 'Updates server resources, allocation, or owner (atomically detaching interconnects and revoking subusers on ownership transfer) and pushes to skyportd.',
                 'permission' => 'admin.servers.update',
+                'responseSchemaRef' => 'ServerResponse',
                 'requestExample' => ['name' => 'Survival-01', 'user_id' => 2, 'node_id' => 1, 'cargo_id' => 1, 'allocation_id' => 5, 'memory_mib' => 8192, 'cpu_limit' => 400, 'disk_mib' => 40960],
             ],
             [
@@ -1771,7 +1959,7 @@ class OpenApiSpecificationService
                 'description' => 'Registers a database host with ValidNodeFqdn SSRF validation and encrypted password storage.',
                 'permission' => 'admin.database_hosts.create',
                 'status' => 201,
-                'requestExample' => ['name' => 'EU MySQL 01', 'host' => 'db1.example.com', 'port' => 3306, 'username' => 'skyport_admin', 'password' => 'SecretPassword123', 'max_databases' => 200, 'node_id' => 1],
+                'requestExample' => ['name' => 'EU MySQL 01', 'host' => 'db1.example.com', 'port' => 3306, 'username' => 'skyport_admin', 'password' => '<database-password>', 'max_databases' => 200, 'node_id' => 1],
             ],
             [
                 'method' => 'GET',
@@ -1871,12 +2059,11 @@ class OpenApiSpecificationService
                 'tag' => 'Application System',
                 'scope' => 'application',
                 'operationId' => 'application.api-keys.index',
-                'summary' => 'List all panel API keys',
-                'description' => 'Audits Application and Client API keys across all panel users.',
+                'summary' => 'List Application API keys',
+                'description' => 'Lists administrator Application API keys (Client keys remain strictly isolated to the Client API and Panel Admin UI).',
                 'permission' => 'admin.api_keys.read',
                 'paginated' => true,
                 'query' => [
-                    ['name' => 'type', 'description' => 'Filter by client or application.'],
                     ['name' => 'user_id', 'type' => 'integer', 'description' => 'Filter by owner user ID.'],
                     ['name' => 'active_only', 'type' => 'boolean', 'description' => 'Only return non-revoked, non-expired keys.'],
                     ['name' => 'search', 'description' => 'Search name, identifier, or owner email.'],
@@ -1889,9 +2076,10 @@ class OpenApiSpecificationService
                 'scope' => 'application',
                 'operationId' => 'application.api-keys.store',
                 'summary' => 'Create an Application API key',
-                'description' => 'Issues an Application API key up to the authenticating key\'s own permissions.',
+                'description' => 'Issues a child Application API key inheriting the authenticating key\'s permission, IP allowlist (CIDR containment), expiration, and rate-limit envelope.',
                 'permission' => 'admin.api_keys.create',
                 'status' => 201,
+                'responseSchemaRef' => 'ApiKeyResponse',
                 'requestExample' => ['name' => 'WHMCS Provisioner', 'permissions' => ['admin.users.*', 'admin.servers.*'], 'allowed_ips' => ['198.51.100.10']],
             ],
             [
@@ -1900,9 +2088,10 @@ class OpenApiSpecificationService
                 'tag' => 'Application System',
                 'scope' => 'application',
                 'operationId' => 'application.api-keys.show',
-                'summary' => 'Get API key metadata',
-                'description' => 'Inspects an API key\'s permissions, scopes, and usage timestamps.',
+                'summary' => 'Get Application API key metadata',
+                'description' => 'Inspects an Application API key\'s permissions, scopes, and usage timestamps (rejects Client keys with 403).',
                 'permission' => 'admin.api_keys.read',
+                'responseSchemaRef' => 'ApiKeyResponse',
             ],
             [
                 'method' => 'PATCH',
@@ -1910,9 +2099,10 @@ class OpenApiSpecificationService
                 'tag' => 'Application System',
                 'scope' => 'application',
                 'operationId' => 'application.api-keys.update',
-                'summary' => 'Update or revoke an API key',
-                'description' => 'Modifies permissions, IP allowlist, expiration, rate limit, or revocation status on an API key.',
+                'summary' => 'Update or revoke an Application API key',
+                'description' => 'Modifies permissions, IP allowlist, expiration, rate limit, or revocation status within the parent envelope. Revoking cascades to all child keys.',
                 'permission' => 'admin.api_keys.update',
+                'responseSchemaRef' => 'ApiKeyResponse',
                 'requestExample' => ['revoked' => true],
             ],
             [
@@ -1921,8 +2111,8 @@ class OpenApiSpecificationService
                 'tag' => 'Application System',
                 'scope' => 'application',
                 'operationId' => 'application.api-keys.destroy',
-                'summary' => 'Delete an API key',
-                'description' => 'Permanently deletes an API key and evicts its cache entry.',
+                'summary' => 'Delete an Application API key',
+                'description' => 'Permanently deletes an Application API key (and any delegated descendants) and evicts cached credentials.',
                 'permission' => 'admin.api_keys.delete',
                 'status' => 204,
             ],
@@ -1932,8 +2122,8 @@ class OpenApiSpecificationService
                 'tag' => 'Application System',
                 'scope' => 'application',
                 'operationId' => 'application.api-keys.bulk-destroy',
-                'summary' => 'Bulk delete API keys',
-                'description' => 'Deletes up to 100 API keys and evicts their cache entries.',
+                'summary' => 'Bulk delete Application API keys',
+                'description' => 'Deletes up to 100 Application API keys within the parent envelope and evicts their cache entries.',
                 'permission' => 'admin.api_keys.delete',
                 'requestExample' => ['ids' => [7, 8]],
             ],

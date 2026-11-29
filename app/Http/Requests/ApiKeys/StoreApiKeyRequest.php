@@ -56,7 +56,7 @@ class StoreApiKeyRequest extends FormRequest
                 'string',
                 Rule::in($registry->allowedInputPermissionsForType($type)),
             ],
-            'allowed_ips' => ['nullable', 'array', "max:{$maxIps}"],
+            'allowed_ips' => ['nullable', 'array', 'min:1', "max:{$maxIps}"],
             'allowed_ips.*' => ['required', 'string', new ValidIpOrCidr],
             'allowed_servers' => ['nullable', 'array', 'min:1', "max:{$maxServers}"],
             'allowed_servers.*' => ['required', 'integer', 'exists:servers,id'],

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\Application;
 
+use App\Http\Controllers\Api\V1\Concerns\AuthorizesApiServerAccess;
 use App\Http\Controllers\Api\V1\Concerns\FormatsApiResponses;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreUserRequest;
@@ -11,12 +12,16 @@ use App\Services\Api\ApiKeyService;
 use App\Services\UserDeletionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 use Symfony\Component\HttpFoundation\Response;
 
 class UserController extends Controller
 {
+    use AuthorizesApiServerAccess;
     use FormatsApiResponses;
 
     public function __construct(
@@ -54,6 +59,17 @@ class UserController extends Controller
 
     public function store(StoreUserRequest $request): JsonResponse
     {
+        $currentKey = $this->apiKey($request);
+
+        if ($request->boolean('is_admin') && ! $currentKey->hasPermission('root.manage_admins')) {
+            return $this->errorResponse(
+                'PrivilegeEscalationDenied',
+                Response::HTTP_FORBIDDEN,
+                'Creating an administrator user requires the root.manage_admins permission.',
+                'is_admin',
+            );
+        }
+
         $user = User::query()->create([
             'name' => $request->validated('name'),
             'email' => mb_strtolower(trim((string) $request->validated('email'))),
@@ -73,6 +89,17 @@ class UserController extends Controller
 
     public function update(Request $request, User $user): JsonResponse
     {
+        $currentKey = $this->apiKey($request);
+
+        if ($user->is_admin && ! $currentKey->hasPermission('root.manage_admins')) {
+            return $this->errorResponse(
+                'PrivilegeEscalationDenied',
+                Response::HTTP_FORBIDDEN,
+                'Modifying an administrator account requires the root.manage_admins permission.',
+                'user',
+            );
+        }
+
         if ($request->has('email') && is_string($request->input('email'))) {
             $request->merge(['email' => mb_strtolower(trim($request->input('email')))]);
         }
@@ -92,6 +119,40 @@ class UserController extends Controller
 
         if (
             array_key_exists('is_admin', $validated)
+            && (bool) $validated['is_admin'] !== (bool) $user->is_admin
+            && ! $currentKey->hasPermission('root.manage_admins')
+        ) {
+            return $this->errorResponse(
+                'PrivilegeEscalationDenied',
+                Response::HTTP_FORBIDDEN,
+                'Changing administrator privileges requires the root.manage_admins permission.',
+                'is_admin',
+            );
+        }
+
+        if (array_key_exists('password', $validated) && ! $currentKey->hasPermission('root.manage_passwords')) {
+            return $this->errorResponse(
+                'PrivilegeEscalationDenied',
+                Response::HTTP_FORBIDDEN,
+                'Resetting user passwords via the API requires the root.manage_passwords permission.',
+                'password',
+            );
+        }
+
+        $emailChanged = array_key_exists('email', $validated)
+            && mb_strtolower((string) $validated['email']) !== mb_strtolower((string) $user->email);
+
+        if ($emailChanged && ! $currentKey->hasPermission('root.manage_passwords')) {
+            return $this->errorResponse(
+                'PrivilegeEscalationDenied',
+                Response::HTTP_FORBIDDEN,
+                'Changing a user email address via the API requires the root.manage_passwords permission.',
+                'email',
+            );
+        }
+
+        if (
+            array_key_exists('is_admin', $validated)
             && ! (bool) $validated['is_admin']
             && $user->is($request->user())
         ) {
@@ -103,7 +164,26 @@ class UserController extends Controller
             );
         }
 
+        $passwordUpdated = array_key_exists('password', $validated);
+
         $user->update($validated);
+
+        if ($emailChanged) {
+            $user->email_verified_at = null;
+        }
+
+        if ($passwordUpdated || $emailChanged) {
+            $user->setRememberToken(Str::random(60));
+            $user->save();
+
+            $connection = config('session.connection');
+            $table = (string) config('session.table', 'sessions');
+
+            if (config('session.driver') === 'database' && Schema::connection($connection)->hasTable($table)) {
+                DB::connection($connection)->table($table)->where('user_id', $user->id)->delete();
+            }
+        }
+
         $this->apiKeyService->flushCacheForUser($user);
 
         return $this->resourceResponse('user', UserResource::transform($user->fresh() ?? $user));
@@ -111,6 +191,15 @@ class UserController extends Controller
 
     public function suspend(Request $request, User $user): JsonResponse
     {
+        if ($user->is_admin && ! $this->apiKey($request)->hasPermission('root.manage_admins')) {
+            return $this->errorResponse(
+                'PrivilegeEscalationDenied',
+                Response::HTTP_FORBIDDEN,
+                'Suspending an administrator account requires the root.manage_admins permission.',
+                'user',
+            );
+        }
+
         if ($user->is($request->user())) {
             return $this->errorResponse(
                 'SelfActionForbidden',
@@ -126,8 +215,17 @@ class UserController extends Controller
         return $this->resourceResponse('user', UserResource::transform($user->fresh() ?? $user));
     }
 
-    public function unsuspend(User $user): JsonResponse
+    public function unsuspend(Request $request, User $user): JsonResponse
     {
+        if ($user->is_admin && ! $this->apiKey($request)->hasPermission('root.manage_admins')) {
+            return $this->errorResponse(
+                'PrivilegeEscalationDenied',
+                Response::HTTP_FORBIDDEN,
+                'Unsuspending an administrator account requires the root.manage_admins permission.',
+                'user',
+            );
+        }
+
         $user->update(['suspended_at' => null]);
         $this->apiKeyService->flushCacheForUser($user);
 
@@ -136,6 +234,15 @@ class UserController extends Controller
 
     public function destroy(Request $request, User $user): JsonResponse
     {
+        if ($user->is_admin && ! $this->apiKey($request)->hasPermission('root.manage_admins')) {
+            return $this->errorResponse(
+                'PrivilegeEscalationDenied',
+                Response::HTTP_FORBIDDEN,
+                'Deleting an administrator account requires the root.manage_admins permission.',
+                'user',
+            );
+        }
+
         if ($user->is($request->user())) {
             return $this->errorResponse(
                 'SelfActionForbidden',
@@ -172,6 +279,19 @@ class UserController extends Controller
             ->unique()
             ->reject(fn (int $id): bool => $id === $request->user()?->id)
             ->values();
+
+        if (
+            $ids->isNotEmpty()
+            && ! $this->apiKey($request)->hasPermission('root.manage_admins')
+            && User::query()->whereIn('id', $ids->all())->where('is_admin', true)->exists()
+        ) {
+            return $this->errorResponse(
+                'PrivilegeEscalationDenied',
+                Response::HTTP_FORBIDDEN,
+                'Deleting administrator accounts requires the root.manage_admins permission.',
+                'ids',
+            );
+        }
 
         $result = $this->userDeletionService->deleteByIds($ids->all());
 

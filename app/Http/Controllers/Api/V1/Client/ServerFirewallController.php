@@ -52,8 +52,8 @@ class ServerFirewallController extends Controller
 
         abort_unless(
             $rule->server_id === $server->id,
-            422,
-            'This rule does not belong to this server.',
+            Response::HTTP_NOT_FOUND,
+            'The requested firewall rule could not be found.',
         );
 
         $rule->delete();

@@ -59,5 +59,19 @@ test('api key ip allowlist validates ipv4, ipv6, and cidr blocks cleanly', funct
         ->and($scoped->allowsIp('203.0.114.42'))->toBeFalse()
         ->and($scoped->allowsIp('2001:db8:abcd::1'))->toBeTrue()
         ->and($scoped->allowsIp('2001:db9::1'))->toBeFalse()
-        ->and($scoped->allowsIp(null))->toBeFalse();
+        ->and($scoped->allowsIp(null))->toBeFalse()
+        ->and((new ApiKey(['allowed_ips' => []]))->allowsIp('127.0.0.1'))->toBeFalse();
+});
+
+test('root permissions are excluded from admin wildcards', function () {
+    $registry = new ApiPermissionRegistry;
+
+    expect($registry->availablePermissionsForType(ApiKey::TYPE_APPLICATION))
+        ->toContain('root.manage_admins', 'root.manage_passwords')
+        ->and(ApiKey::permissionsSatisfy(['admin.users.*'], 'root.manage_admins'))->toBeFalse()
+        ->and(ApiKey::permissionsSatisfy(['admin.*'], 'root.manage_admins'))->toBeFalse()
+        ->and(ApiKey::permissionsSatisfy(['admin.users.*', 'admin.*'], 'root.manage_passwords'))->toBeFalse()
+        ->and(ApiKey::permissionsSatisfy(['root.manage_admins'], 'root.manage_admins'))->toBeTrue()
+        ->and(ApiKey::permissionsSatisfy(['root.*'], 'root.manage_passwords'))->toBeTrue()
+        ->and(ApiKey::permissionsSatisfy(['*'], 'root.manage_admins'))->toBeTrue();
 });

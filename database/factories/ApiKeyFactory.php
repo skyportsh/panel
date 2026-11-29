@@ -23,6 +23,7 @@ class ApiKeyFactory extends Factory
 
         return [
             'user_id' => User::factory(),
+            'parent_id' => null,
             'type' => ApiKey::TYPE_CLIENT,
             'identifier' => Str::random(ApiKey::IDENTIFIER_LENGTH),
             'token_hash' => hash('sha256', $secret),

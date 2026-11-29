@@ -106,7 +106,7 @@ class UserDeletionService
                         'deleted_users' => 0,
                         'deleted_servers' => 0,
                         'unnotified_server_ids' => [],
-                        'api_key_identifiers' => [],
+                        'api_key_records' => [],
                     ];
                 }
 
@@ -139,12 +139,24 @@ class UserDeletionService
                         ->delete();
                 }
 
-                $lockedApiKeyIdentifiers = Schema::hasTable('api_keys')
-                    ? ApiKey::query()
+                $lockedApiKeyRecords = [];
+
+                if (Schema::hasTable('api_keys')) {
+                    $ownedKeys = ApiKey::query()
                         ->whereIn('user_id', $lockedUserIds)
-                        ->pluck('identifier')
-                        ->all()
-                    : [];
+                        ->get(['id', 'type', 'identifier', 'token_hash']);
+
+                    $ownedIds = $ownedKeys->pluck('id')->all();
+                    $descendants = $this->apiKeyService->collectDescendantKeys($ownedIds);
+
+                    foreach ([...$ownedKeys->all(), ...$descendants] as $keyRecord) {
+                        $lockedApiKeyRecords[] = [
+                            'type' => (string) $keyRecord->type,
+                            'identifier' => (string) $keyRecord->identifier,
+                            'token_hash' => (string) $keyRecord->token_hash,
+                        ];
+                    }
+                }
 
                 $deletedUsers = User::query()
                     ->whereIn('id', $lockedUserIds)
@@ -154,13 +166,17 @@ class UserDeletionService
                     'deleted_users' => $deletedUsers,
                     'deleted_servers' => count($lockedServerIds),
                     'unnotified_server_ids' => $unnotifiedServerIds,
-                    'api_key_identifiers' => $lockedApiKeyIdentifiers,
+                    'api_key_records' => $lockedApiKeyRecords,
                 ];
             });
 
             if ($committed !== null) {
-                foreach ($committed['api_key_identifiers'] as $identifier) {
-                    $this->apiKeyService->flushCacheForIdentifier((string) $identifier);
+                foreach ($committed['api_key_records'] as $keyRecord) {
+                    $this->apiKeyService->flushCacheForKeyRecord(
+                        $keyRecord['type'],
+                        $keyRecord['identifier'],
+                        $keyRecord['token_hash'],
+                    );
                 }
 
                 foreach ($committed['unnotified_server_ids'] as $unnotifiedServerId) {

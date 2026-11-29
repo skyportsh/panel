@@ -96,7 +96,7 @@ class ApiPermissionRegistry
                 $group['permissions'][] = [
                     'key' => 'control.reinstall',
                     'label' => 'Reinstall server',
-                    'description' => 'Trigger a server reinstall via the daemon.',
+                    'description' => 'Trigger a destructive server reinstall via the daemon (server owner or administrator only).',
                 ];
             }
 
@@ -459,23 +459,40 @@ class ApiPermissionRegistry
                     ],
                     [
                         'key' => 'admin.api_keys.read',
-                        'label' => 'View API keys',
-                        'description' => 'List Application and Client API keys across the panel.',
+                        'label' => 'View Application API keys',
+                        'description' => 'List and inspect Application API keys.',
                     ],
                     [
                         'key' => 'admin.api_keys.create',
-                        'label' => 'Create API keys',
-                        'description' => 'Issue new Application API keys.',
+                        'label' => 'Create Application API keys',
+                        'description' => 'Issue new Application API keys within the authenticating key envelope.',
                     ],
                     [
                         'key' => 'admin.api_keys.update',
-                        'label' => 'Update API keys',
-                        'description' => 'Update permissions, allowlists, rate limits, or revocation state on API keys.',
+                        'label' => 'Update Application API keys',
+                        'description' => 'Update permissions, allowlists, rate limits, or revocation state on Application API keys.',
                     ],
                     [
                         'key' => 'admin.api_keys.delete',
-                        'label' => 'Delete API keys',
-                        'description' => 'Permanently delete API keys.',
+                        'label' => 'Delete Application API keys',
+                        'description' => 'Permanently delete Application API keys.',
+                    ],
+                ],
+            ],
+            [
+                'id' => 'root',
+                'label' => 'Root Privileges',
+                'description' => 'Root-equivalent permissions excluded from admin.* and admin.users.* wildcards.',
+                'permissions' => [
+                    [
+                        'key' => 'root.manage_admins',
+                        'label' => 'Manage administrators',
+                        'description' => 'Root-equivalent: create administrator accounts, grant/revoke is_admin, and modify, suspend, or delete administrator accounts.',
+                    ],
+                    [
+                        'key' => 'root.manage_passwords',
+                        'label' => 'Reset user passwords and emails',
+                        'description' => 'Reset user passwords or change user email addresses through the Application API.',
                     ],
                 ],
             ],

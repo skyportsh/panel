@@ -12,6 +12,7 @@ use App\Models\Server;
 use App\Models\ServerDatabase;
 use App\Models\User;
 use App\Services\Api\ApiKeyService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 
@@ -244,4 +245,175 @@ test('application api manages users, locations, nodes, allocations, cargo, depot
     $this->withToken($restrictedAdminKey['plainTextToken'])
         ->deleteJson('/api/v1/application/api-keys/bulk', ['ids' => [$appKey['apiKey']->id]])
         ->assertForbidden();
+});
+
+test('application api isolates client keys and blocks admin user privilege escalation without root permissions', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $otherAdmin = User::factory()->create(['is_admin' => true]);
+    $regularUser = User::factory()->create(['is_admin' => false]);
+    $node = Node::factory()->create(['location_id' => Location::factory()->create()->id]);
+
+    $service = app(ApiKeyService::class);
+
+    $clientKey = $service->create($regularUser, ApiKey::TYPE_CLIENT, [
+        'name' => 'User Client Key',
+        'permissions' => ['*'],
+    ]);
+
+    $rootAppKey = $service->create($admin, ApiKey::TYPE_APPLICATION, [
+        'name' => 'Root App Key',
+        'permissions' => ['*'],
+    ]);
+
+    $userManagerKey = $service->create($admin, ApiKey::TYPE_APPLICATION, [
+        'name' => 'Delegated User Operator',
+        'permissions' => ['admin.users.*'],
+    ]);
+
+    $allocOperatorKey = $service->create($admin, ApiKey::TYPE_APPLICATION, [
+        'name' => 'Allocation Operator',
+        'permissions' => ['admin.allocations.*'],
+    ]);
+
+    // 1. Application API must never list, show, update, or delete Client keys.
+    $listResponse = $this->withToken($rootAppKey['plainTextToken'])
+        ->getJson('/api/v1/application/api-keys?type=client')
+        ->assertOk();
+
+    $listedIds = collect($listResponse->json('data'))->pluck('attributes.id')->all();
+    expect($listedIds)->not->toContain($clientKey['apiKey']->id);
+
+    $this->withToken($rootAppKey['plainTextToken'])
+        ->getJson("/api/v1/application/api-keys/{$clientKey['apiKey']->id}")
+        ->assertForbidden();
+
+    $this->withToken($rootAppKey['plainTextToken'])
+        ->patchJson("/api/v1/application/api-keys/{$clientKey['apiKey']->id}", ['revoked' => true])
+        ->assertForbidden();
+
+    $this->withToken($rootAppKey['plainTextToken'])
+        ->deleteJson("/api/v1/application/api-keys/{$clientKey['apiKey']->id}")
+        ->assertForbidden();
+
+    $this->withToken($rootAppKey['plainTextToken'])
+        ->deleteJson('/api/v1/application/api-keys/bulk', ['ids' => [$clientKey['apiKey']->id]])
+        ->assertForbidden();
+
+    // 2. admin.users.* cannot create admins, promote/modify/suspend/delete admins, or reset passwords.
+    $this->withToken($userManagerKey['plainTextToken'])
+        ->postJson('/api/v1/application/users', [
+            'name' => 'Rogue Admin',
+            'email' => 'rogue-admin@example.com',
+            'password' => 'StrongPassword!1',
+            'is_admin' => true,
+        ])
+        ->assertForbidden();
+
+    $this->withToken($userManagerKey['plainTextToken'])
+        ->postJson('/api/v1/application/users', [
+            'name' => 'Standard User',
+            'email' => 'standard-api-user@example.com',
+            'password' => 'StrongPassword!1',
+            'is_admin' => false,
+        ])
+        ->assertCreated();
+
+    $this->withToken($userManagerKey['plainTextToken'])
+        ->patchJson("/api/v1/application/users/{$regularUser->id}", ['is_admin' => true])
+        ->assertForbidden();
+
+    $this->withToken($userManagerKey['plainTextToken'])
+        ->patchJson("/api/v1/application/users/{$regularUser->id}", ['password' => 'HijackedPass!1'])
+        ->assertForbidden();
+
+    $this->withToken($userManagerKey['plainTextToken'])
+        ->patchJson("/api/v1/application/users/{$otherAdmin->id}", ['name' => 'Blocked Admin Edit'])
+        ->assertForbidden();
+
+    $this->withToken($userManagerKey['plainTextToken'])
+        ->postJson("/api/v1/application/users/{$otherAdmin->id}/suspend")
+        ->assertForbidden();
+
+    $this->withToken($userManagerKey['plainTextToken'])
+        ->deleteJson("/api/v1/application/users/{$otherAdmin->id}")
+        ->assertForbidden();
+
+    $this->withToken($userManagerKey['plainTextToken'])
+        ->deleteJson('/api/v1/application/users/bulk', ['ids' => [$otherAdmin->id]])
+        ->assertForbidden();
+
+    // Root permissions succeed cleanly.
+    $this->withToken($rootAppKey['plainTextToken'])
+        ->patchJson("/api/v1/application/users/{$regularUser->id}", ['is_admin' => true])
+        ->assertOk()
+        ->assertJsonPath('attributes.is_admin', true);
+
+    // 3. Node allocation validation enforces valid IP and max port range.
+    $this->withToken($allocOperatorKey['plainTextToken'])
+        ->postJson("/api/v1/application/nodes/{$node->id}/allocations", [
+            'mode' => 'single',
+            'bind_ip' => 'not-an-ip-address',
+            'port' => 25565,
+        ])
+        ->assertUnprocessable()
+        ->assertJsonPath('errors.0.source.field', 'bind_ip');
+
+    $this->withToken($allocOperatorKey['plainTextToken'])
+        ->postJson("/api/v1/application/nodes/{$node->id}/allocations", [
+            'mode' => 'range',
+            'bind_ip' => '0.0.0.0',
+            'start_port' => 20000,
+            'end_port' => 22000,
+        ])
+        ->assertUnprocessable()
+        ->assertJsonPath('errors.0.source.field', 'end_port');
+
+    // 4. admin.users.update cannot change user email without root.manage_passwords (blocks Fortify reset bypass).
+    $victim = User::factory()->create([
+        'email' => 'victim@example.com',
+        'is_admin' => false,
+        'email_verified_at' => now(),
+    ]);
+    $victim->setRememberToken('victim-remember-before');
+    $victim->save();
+
+    config()->set('session.driver', 'database');
+    DB::table(config('session.table', 'sessions'))->insert([
+        'id' => 'victim-session-1',
+        'user_id' => $victim->id,
+        'ip_address' => '127.0.0.1',
+        'user_agent' => 'TestBrowser',
+        'payload' => 'payload',
+        'last_activity' => now()->timestamp,
+    ]);
+
+    $this->withToken($userManagerKey['plainTextToken'])
+        ->patchJson("/api/v1/application/users/{$victim->id}", [
+            'email' => 'attacker@example.com',
+        ])
+        ->assertForbidden()
+        ->assertJsonPath('errors.0.code', 'PrivilegeEscalationDenied');
+
+    expect($victim->fresh()->email)->toBe('victim@example.com')
+        ->and($victim->fresh()->email_verified_at)->not->toBeNull()
+        ->and(DB::table(config('session.table', 'sessions'))->where('user_id', $victim->id)->count())->toBe(1);
+
+    // Key holding root.manage_passwords can change email, clearing email_verified_at and revoking sessions.
+    $passwordResetKey = $service->create($admin, ApiKey::TYPE_APPLICATION, [
+        'name' => 'Account Recovery Root Key',
+        'permissions' => ['admin.users.update', 'root.manage_passwords'],
+    ]);
+
+    $this->withToken($passwordResetKey['plainTextToken'])
+        ->patchJson("/api/v1/application/users/{$victim->id}", [
+            'email' => 'verified-new@example.com',
+        ])
+        ->assertOk()
+        ->assertJsonPath('attributes.email', 'verified-new@example.com')
+        ->assertJsonPath('attributes.email_verified_at', null);
+
+    $refreshedVictim = $victim->fresh();
+    expect($refreshedVictim->email_verified_at)->toBeNull()
+        ->and($refreshedVictim->remember_token)->not->toBe('victim-remember-before')
+        ->and(DB::table(config('session.table', 'sessions'))->where('user_id', $victim->id)->count())->toBe(0);
 });

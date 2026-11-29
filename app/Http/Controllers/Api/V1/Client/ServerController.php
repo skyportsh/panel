@@ -160,11 +160,18 @@ class ServerController extends Controller
     public function power(StoreServerPowerRequest $request, Server $server): JsonResponse
     {
         $signal = (string) $request->validated('signal');
-        $requiredPermission = $signal === ServerPowerState::REINSTALL
-            ? 'control.reinstall'
-            : (ServerUser::permissionForPowerSignal($signal) ?? ServerUser::PERMISSION_CONTROL_START);
 
-        $this->authorizeApiServerAccess($request, $server, $requiredPermission);
+        if ($signal === ServerPowerState::REINSTALL) {
+            $this->authorizeApiServerOwnerOrAdmin(
+                $request,
+                $server,
+                'control.reinstall',
+                'Only the server owner or an administrator can reinstall a server.',
+            );
+        } else {
+            $requiredPermission = ServerUser::permissionForPowerSignal($signal) ?? ServerUser::PERMISSION_CONTROL_START;
+            $this->authorizeApiServerAccess($request, $server, $requiredPermission);
+        }
 
         $this->auditContext->put([
             'server_id' => $server->id,

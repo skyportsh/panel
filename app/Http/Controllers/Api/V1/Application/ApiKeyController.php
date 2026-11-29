@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1\Application;
 
+use App\Http\Controllers\Api\V1\Concerns\AuthorizesApiKeyDelegation;
 use App\Http\Controllers\Api\V1\Concerns\AuthorizesApiServerAccess;
 use App\Http\Controllers\Api\V1\Concerns\FormatsApiResponses;
 use App\Http\Controllers\Controller;
@@ -18,6 +19,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 class ApiKeyController extends Controller
 {
+    use AuthorizesApiKeyDelegation;
     use AuthorizesApiServerAccess;
     use FormatsApiResponses;
 
@@ -30,7 +32,7 @@ class ApiKeyController extends Controller
     {
         $query = ApiKey::query()
             ->with('user:id,name,email,is_admin')
-            ->when($request->filled('type'), fn ($q) => $q->where('type', $request->string('type')->value()))
+            ->where('type', ApiKey::TYPE_APPLICATION)
             ->when($request->filled('user_id'), fn ($q) => $q->where('user_id', $request->integer('user_id')))
             ->when($request->boolean('active_only'), function ($q): void {
                 $q->whereNull('revoked_at')
@@ -62,17 +64,22 @@ class ApiKeyController extends Controller
         $currentKey = $this->apiKey($request);
         $validated = $request->validated();
 
-        if (! $this->permissionRegistry->isSubsetOf(
+        $envelopeError = $this->validateDelegatedKeyEnvelope(
+            $currentKey,
             ApiKey::TYPE_APPLICATION,
-            $validated['permissions'],
-            $currentKey->permissionList(),
-        )) {
+            $validated,
+            isCreate: true,
+        );
+
+        if ($envelopeError !== null) {
             return $this->errorResponse(
                 'PrivilegeEscalationDenied',
                 Response::HTTP_FORBIDDEN,
-                'Cannot create an Application API key with permissions beyond the authenticating API key.',
+                $envelopeError,
             );
         }
+
+        $validated['parent_id'] = $currentKey->id;
 
         $created = $this->apiKeyService->create($actor, ApiKey::TYPE_APPLICATION, $validated);
         $created['apiKey']->load('user:id,name,email,is_admin');
@@ -87,6 +94,12 @@ class ApiKeyController extends Controller
 
     public function show(ApiKey $apiKey): JsonResponse
     {
+        abort_unless(
+            $apiKey->type === ApiKey::TYPE_APPLICATION,
+            Response::HTTP_FORBIDDEN,
+            'This endpoint only permits managing application API keys.',
+        );
+
         $apiKey->load('user:id,name,email,is_admin');
 
         return $this->resourceResponse('api_key', ApiKeyResource::transform($apiKey));
@@ -95,23 +108,22 @@ class ApiKeyController extends Controller
     public function update(UpdateApiKeyRequest $request, ApiKey $apiKey): JsonResponse
     {
         $currentKey = $this->apiKey($request);
-        $this->ensureTargetKeyWithinEnvelope($currentKey, $apiKey);
+        $this->ensureTargetKeyWithinDelegationEnvelope($currentKey, $apiKey, ApiKey::TYPE_APPLICATION);
 
         $validated = $request->validated();
 
-        if (
-            $apiKey->type === ApiKey::TYPE_APPLICATION
-            && isset($validated['permissions'])
-            && ! $this->permissionRegistry->isSubsetOf(
-                ApiKey::TYPE_APPLICATION,
-                $validated['permissions'],
-                $currentKey->permissionList(),
-            )
-        ) {
+        $envelopeError = $this->validateDelegatedKeyEnvelope(
+            $currentKey,
+            ApiKey::TYPE_APPLICATION,
+            $validated,
+            isCreate: false,
+        );
+
+        if ($envelopeError !== null) {
             return $this->errorResponse(
                 'PrivilegeEscalationDenied',
                 Response::HTTP_FORBIDDEN,
-                'Cannot grant permissions beyond the authenticating Application API key.',
+                $envelopeError,
             );
         }
 
@@ -123,7 +135,7 @@ class ApiKeyController extends Controller
 
     public function destroy(Request $request, ApiKey $apiKey): JsonResponse
     {
-        $this->ensureTargetKeyWithinEnvelope($this->apiKey($request), $apiKey);
+        $this->ensureTargetKeyWithinDelegationEnvelope($this->apiKey($request), $apiKey, ApiKey::TYPE_APPLICATION);
 
         $this->apiKeyService->delete($apiKey);
 
@@ -142,7 +154,7 @@ class ApiKeyController extends Controller
         $targets = ApiKey::query()->whereIn('id', $validated['ids'])->get();
 
         foreach ($targets as $target) {
-            $this->ensureTargetKeyWithinEnvelope($currentKey, $target);
+            $this->ensureTargetKeyWithinDelegationEnvelope($currentKey, $target, ApiKey::TYPE_APPLICATION);
         }
 
         $count = $this->apiKeyService->bulkDelete($validated['ids']);
@@ -150,22 +162,5 @@ class ApiKeyController extends Controller
         return $this->resourceResponse('bulk_api_key_deletion', [
             'deleted_count' => $count,
         ]);
-    }
-
-    private function ensureTargetKeyWithinEnvelope(ApiKey $currentKey, ApiKey $targetKey): void
-    {
-        if ($targetKey->type !== ApiKey::TYPE_APPLICATION) {
-            return;
-        }
-
-        abort_unless(
-            $this->permissionRegistry->isSubsetOf(
-                ApiKey::TYPE_APPLICATION,
-                $targetKey->permissionList(),
-                $currentKey->permissionList(),
-            ),
-            Response::HTTP_FORBIDDEN,
-            'Cannot modify or revoke an Application API key with broader permissions than the authenticating key.',
-        );
     }
 }

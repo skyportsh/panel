@@ -69,7 +69,7 @@ class ServerWorkflowController extends Controller
             'Only the server owner or an administrator can manage workflows.',
         );
 
-        abort_unless($workflow->server_id === $server->id, 422, 'This workflow does not belong to this server.');
+        abort_unless($workflow->server_id === $server->id, Response::HTTP_NOT_FOUND, 'The requested workflow could not be found.');
 
         return $this->resourceResponse('workflow', WorkflowResource::transform($workflow));
     }
@@ -83,7 +83,7 @@ class ServerWorkflowController extends Controller
             'Only the server owner or an administrator can manage workflows.',
         );
 
-        abort_unless($workflow->server_id === $server->id, 422, 'This workflow does not belong to this server.');
+        abort_unless($workflow->server_id === $server->id, Response::HTTP_NOT_FOUND, 'The requested workflow could not be found.');
 
         $workflow->update($request->validated());
 
@@ -99,7 +99,7 @@ class ServerWorkflowController extends Controller
             'Only the server owner or an administrator can manage workflows.',
         );
 
-        abort_unless($workflow->server_id === $server->id, 422, 'This workflow does not belong to this server.');
+        abort_unless($workflow->server_id === $server->id, Response::HTTP_NOT_FOUND, 'The requested workflow could not be found.');
 
         $workflow->delete();
 

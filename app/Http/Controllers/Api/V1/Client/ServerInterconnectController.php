@@ -87,6 +87,7 @@ class ServerInterconnectController extends Controller
             'interconnect.update',
             'Only the server owner or an administrator can manage interconnects.',
         );
+        $this->ensureOwnedInterconnect($server, $interconnect);
 
         $alreadyMember = $this->serverInterconnectService->join($server, $request->user(), $interconnect);
         $interconnect->load('servers:id,name,status');
@@ -107,6 +108,7 @@ class ServerInterconnectController extends Controller
             'interconnect.update',
             'Only the server owner or an administrator can manage interconnects.',
         );
+        $this->ensureOwnedInterconnect($server, $interconnect);
 
         $deletedEmpty = $this->serverInterconnectService->leave($server, $request->user(), $interconnect);
 
@@ -125,13 +127,22 @@ class ServerInterconnectController extends Controller
             'interconnect.update',
             'Only the server owner or an administrator can manage interconnects.',
         );
+        $this->ensureOwnedInterconnect($server, $interconnect);
 
         $validated = $request->validate([
-            'server_id' => ['required', 'integer', 'exists:servers,id'],
+            'server_id' => ['required', 'integer', 'min:1'],
         ]);
 
+        $targetServer = Server::query()
+            ->whereKey((int) $validated['server_id'])
+            ->where('user_id', $server->user_id)
+            ->where('node_id', $server->node_id)
+            ->first();
+
+        abort_unless($targetServer !== null, Response::HTTP_NOT_FOUND, 'The requested server could not be found.');
+
         abort_unless(
-            $this->apiKey($request)->allowsServer((int) $validated['server_id']),
+            $this->apiKey($request)->allowsServer($targetServer->id),
             Response::HTTP_FORBIDDEN,
             'This API key is not authorized to access the target server.',
         );
@@ -140,7 +151,7 @@ class ServerInterconnectController extends Controller
             $server,
             $request->user(),
             $interconnect,
-            (int) $validated['server_id'],
+            $targetServer->id,
         );
 
         $interconnect->load('servers:id,name,status');
@@ -161,13 +172,22 @@ class ServerInterconnectController extends Controller
             'interconnect.update',
             'Only the server owner or an administrator can manage interconnects.',
         );
+        $this->ensureOwnedInterconnect($server, $interconnect);
 
         $validated = $request->validate([
-            'server_id' => ['required', 'integer', 'exists:servers,id'],
+            'server_id' => ['required', 'integer', 'min:1'],
         ]);
 
+        $targetServer = Server::query()
+            ->whereKey((int) $validated['server_id'])
+            ->where('user_id', $server->user_id)
+            ->where('node_id', $server->node_id)
+            ->first();
+
+        abort_unless($targetServer !== null, Response::HTTP_NOT_FOUND, 'The requested server could not be found.');
+
         abort_unless(
-            $this->apiKey($request)->allowsServer((int) $validated['server_id']),
+            $this->apiKey($request)->allowsServer($targetServer->id),
             Response::HTTP_FORBIDDEN,
             'This API key is not authorized to access the target server.',
         );
@@ -176,12 +196,12 @@ class ServerInterconnectController extends Controller
             $server,
             $request->user(),
             $interconnect,
-            (int) $validated['server_id'],
+            $targetServer->id,
         );
 
         return $this->resourceResponse('interconnect_membership', [
             'interconnect_id' => $interconnect->id,
-            'removed_server_id' => (int) $validated['server_id'],
+            'removed_server_id' => $targetServer->id,
             'deleted_empty_interconnect' => $deletedEmpty,
         ]);
     }
@@ -194,9 +214,19 @@ class ServerInterconnectController extends Controller
             'interconnect.delete',
             'Only the server owner or an administrator can manage interconnects.',
         );
+        $this->ensureOwnedInterconnect($server, $interconnect);
 
         $this->serverInterconnectService->delete($server, $request->user(), $interconnect);
 
         return $this->emptyResponse();
+    }
+
+    private function ensureOwnedInterconnect(Server $server, Interconnect $interconnect): void
+    {
+        abort_unless(
+            $interconnect->user_id === $server->user_id && $interconnect->node_id === $server->node_id,
+            Response::HTTP_NOT_FOUND,
+            'The requested interconnect could not be found.',
+        );
     }
 }

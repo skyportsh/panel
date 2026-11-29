@@ -20,7 +20,7 @@ class StoreNodeAllocationRequest extends FormRequest
     {
         return [
             'mode' => ['required', 'in:single,range'],
-            'bind_ip' => ['required', 'string', 'max:255'],
+            'bind_ip' => ['required', 'string', 'ip', 'max:255'],
             'ip_alias' => ['nullable', 'string', 'max:255'],
             'port' => ['nullable', 'integer', 'between:1,65535'],
             'start_port' => ['nullable', 'integer', 'between:1,65535'],
@@ -65,6 +65,22 @@ class StoreNodeAllocationRequest extends FormRequest
                             ->add(
                                 'end_port',
                                 'The ending port must be greater than or equal to the starting port.',
+                            );
+                    }
+
+                    $maxRange = max(1, (int) config('api.limits.max_allocation_range', 1000));
+
+                    if (
+                        $this->filled('start_port') &&
+                        $this->filled('end_port') &&
+                        (int) $this->input('end_port') >= (int) $this->input('start_port') &&
+                        ((int) $this->input('end_port') - (int) $this->input('start_port') + 1) > $maxRange
+                    ) {
+                        $validator
+                            ->errors()
+                            ->add(
+                                'end_port',
+                                "Allocation port range cannot exceed {$maxRange} ports per request.",
                             );
                     }
                 }
