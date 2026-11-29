@@ -528,6 +528,45 @@ class OpenApiSpecificationService
                     'meta' => ['type' => 'object', 'additionalProperties' => true],
                 ],
             ],
+            'ClientServerResponse' => [
+                'type' => 'object',
+                'required' => ['object', 'attributes'],
+                'properties' => [
+                    'object' => ['type' => 'string', 'const' => 'server'],
+                    'attributes' => [
+                        'type' => 'object',
+                        'required' => ['id', 'name', 'status', 'is_owner', 'limits', 'feature_limits', 'allowed_power_actions'],
+                        'properties' => [
+                            'id' => ['type' => 'integer'],
+                            'name' => ['type' => 'string'],
+                            'status' => ['type' => 'string'],
+                            'is_owner' => ['type' => 'boolean'],
+                            'limits' => [
+                                'type' => 'object',
+                                'required' => ['memory_mib', 'cpu_limit', 'disk_mib'],
+                                'properties' => [
+                                    'memory_mib' => ['type' => 'integer'],
+                                    'cpu_limit' => ['type' => 'integer'],
+                                    'disk_mib' => ['type' => 'integer'],
+                                ],
+                            ],
+                            'feature_limits' => [
+                                'type' => 'object',
+                                'required' => ['backup_limit', 'allocation_limit', 'database_limit'],
+                                'properties' => [
+                                    'backup_limit' => ['type' => 'integer'],
+                                    'allocation_limit' => ['type' => 'integer'],
+                                    'database_limit' => ['type' => 'integer'],
+                                ],
+                            ],
+                            'allowed_power_actions' => ['type' => 'array', 'items' => ['type' => 'string']],
+                            'docker_image' => ['type' => ['string', 'null']],
+                            'permissions' => ['type' => 'array', 'items' => ['type' => 'string']],
+                        ],
+                    ],
+                    'meta' => ['type' => 'object', 'additionalProperties' => true],
+                ],
+            ],
             'ServerResponse' => [
                 'type' => 'object',
                 'required' => ['object', 'attributes'],
@@ -748,7 +787,7 @@ class OpenApiSpecificationService
                 'summary' => 'Get server details',
                 'description' => 'Returns server metadata, limits, allowed power actions, and intersected effective permissions.',
                 'permission' => 'server.read',
-                'responseSchemaRef' => 'ServerResponse',
+                'responseSchemaRef' => 'ClientServerResponse',
                 'query' => [['name' => 'include', 'description' => 'Comma-separated relations: node,cargo,allocation,allocations.']],
             ],
             [

@@ -1,6 +1,13 @@
 <?php
 
+use App\Models\Allocation;
+use App\Models\ApiKey;
+use App\Models\Cargo;
+use App\Models\Location;
+use App\Models\Node;
+use App\Models\Server;
 use App\Models\User;
+use App\Services\Api\ApiKeyService;
 use App\Services\Api\OpenApiSpecificationService;
 use App\Services\PanelVersionService;
 use Illuminate\Routing\Route as LaravelRoute;
@@ -133,12 +140,57 @@ test('openapi schema documents schemas accurately and redacts secrets and versio
     $this->withServerVariables(['REMOTE_ADDR' => $ip])->get('/docs/api')->assertOk();
     $this->withServerVariables(['REMOTE_ADDR' => $ip])->get('/docs/api')->assertTooManyRequests();
 
-    // 6. Typed resource schemas exist and link accurately.
-    expect($spec['components']['schemas'])->toHaveKeys(['HealthResponse', 'UserResponse', 'ApiKeyResponse', 'ServerResponse'])
+    // 6. Typed resource schemas exist and link accurately to actual response shapes.
+    expect($spec['components']['schemas'])->toHaveKeys(['HealthResponse', 'UserResponse', 'ApiKeyResponse', 'ClientServerResponse', 'ServerResponse'])
         ->and($spec['paths']['/api/v1/health']['get']['responses']['200']['content']['application/json']['schema']['$ref'] ?? null)
         ->toBe('#/components/schemas/HealthResponse')
+        ->and($spec['paths']['/api/v1/client/servers/{server}']['get']['responses']['200']['content']['application/json']['schema']['$ref'] ?? null)
+        ->toBe('#/components/schemas/ClientServerResponse')
+        ->and($spec['paths']['/api/v1/application/servers/{server}']['get']['responses']['200']['content']['application/json']['schema']['$ref'] ?? null)
+        ->toBe('#/components/schemas/ServerResponse')
         ->and($spec['paths']['/api/v1/application/users']['post']['responses']['201']['content']['application/json']['schema']['$ref'] ?? null)
         ->toBe('#/components/schemas/UserResponse');
+
+    // Validate live client.servers.show & application.servers.show payloads match their declared OpenAPI attribute keys.
+    $admin = User::factory()->create(['is_admin' => true]);
+    $location = Location::factory()->create();
+    $node = Node::factory()->create(['location_id' => $location->id]);
+    $cargo = Cargo::factory()->create();
+    $allocation = Allocation::factory()->create(['node_id' => $node->id]);
+    $server = Server::factory()->create([
+        'user_id' => $admin->id,
+        'node_id' => $node->id,
+        'cargo_id' => $cargo->id,
+        'allocation_id' => $allocation->id,
+    ]);
+
+    $clientKey = app(ApiKeyService::class)->create($admin, ApiKey::TYPE_CLIENT, ['name' => 'Schema Client Key', 'permissions' => ['server.read']]);
+    $appKey = app(ApiKeyService::class)->create($admin, ApiKey::TYPE_APPLICATION, ['name' => 'Schema App Key', 'permissions' => ['admin.servers.read']]);
+
+    $clientPayload = $this->withToken($clientKey['plainTextToken'])
+        ->getJson("/api/v1/client/servers/{$server->id}")
+        ->assertOk()
+        ->json('attributes');
+
+    $clientRequiredKeys = $spec['components']['schemas']['ClientServerResponse']['properties']['attributes']['required'];
+    foreach ($clientRequiredKeys as $key) {
+        expect($clientPayload)->toHaveKey($key);
+    }
+    expect($clientPayload['limits'])->toHaveKeys(
+        $spec['components']['schemas']['ClientServerResponse']['properties']['attributes']['properties']['limits']['required'],
+    )->and($clientPayload['feature_limits'])->toHaveKeys(
+        $spec['components']['schemas']['ClientServerResponse']['properties']['attributes']['properties']['feature_limits']['required'],
+    );
+
+    $appPayload = $this->withToken($appKey['plainTextToken'])
+        ->getJson("/api/v1/application/servers/{$server->id}")
+        ->assertOk()
+        ->json('attributes');
+
+    $appRequiredKeys = $spec['components']['schemas']['ServerResponse']['properties']['attributes']['required'];
+    foreach ($appRequiredKeys as $key) {
+        expect($appPayload)->toHaveKey($key);
+    }
 });
 
 test('config/api.php honors documented environment variables directly', function () {

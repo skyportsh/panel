@@ -12,6 +12,7 @@ use App\Http\Resources\Api\V1\ApiKeyResource;
 use App\Http\Resources\Api\V1\UserResource;
 use App\Models\User;
 use App\Models\UserActivity;
+use App\Services\Api\ApiKeyService;
 use Illuminate\Auth\SessionGuard;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -30,6 +31,10 @@ class AccountController extends Controller
     use FormatsApiResponses;
     use PasswordValidationRules;
     use ProfileValidationRules;
+
+    public function __construct(
+        private ApiKeyService $apiKeyService,
+    ) {}
 
     public function show(Request $request): JsonResponse
     {
@@ -92,6 +97,8 @@ class AccountController extends Controller
                 DB::connection($connection)->table($table)->where('user_id', $user->id)->delete();
             }
         }
+
+        $this->apiKeyService->flushCacheForUser($user);
 
         return $this->resourceResponse('user', UserResource::transform($user));
     }

@@ -592,4 +592,29 @@ test('client api dynamically enforces narrowed parent ip, permissions, servers, 
         ->withToken($childToken)
         ->getJson('/api/v1/client/account')
         ->assertUnauthorized();
+
+    // 5. Direct Eloquent deletion of an active parent also evicts descendant caches pre-FK cascade.
+    $freshParent = $service->create($owner, ApiKey::TYPE_CLIENT, [
+        'name' => 'Eloquent Delete Parent',
+        'permissions' => ['account.*'],
+    ]);
+    $freshChildRes = $this->withToken($freshParent['plainTextToken'])
+        ->postJson('/api/v1/client/account/api-keys', [
+            'name' => 'Eloquent Delete Child',
+            'permissions' => ['account.read'],
+        ])
+        ->assertCreated();
+    $freshChildToken = $freshChildRes->json('meta.secret_token');
+
+    // Warm child cache first.
+    $this->withToken($freshChildToken)
+        ->getJson('/api/v1/client/account')
+        ->assertOk();
+
+    // Delete parent directly via Eloquent without calling ApiKeyService::delete().
+    $freshParent['apiKey']->delete();
+
+    $this->withToken($freshChildToken)
+        ->getJson('/api/v1/client/account')
+        ->assertUnauthorized();
 });

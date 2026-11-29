@@ -55,6 +55,13 @@ class ApiKey extends Model
      */
     private array $ancestorIpAllowlists = [];
 
+    /**
+     * Descendant keys captured in deleting hook prior to FK cascade removal.
+     *
+     * @var list<ApiKey>
+     */
+    private array $pendingFlushDescendants = [];
+
     protected static function booted(): void
     {
         static::updated(function (ApiKey $apiKey): void {
@@ -73,8 +80,15 @@ class ApiKey extends Model
             }
         });
 
+        static::deleting(function (ApiKey $apiKey): void {
+            $apiKey->pendingFlushDescendants = app(ApiKeyService::class)->collectDescendantKeys([$apiKey->id]);
+        });
+
         static::deleted(function (ApiKey $apiKey): void {
-            app(ApiKeyService::class)->flushCacheTree($apiKey);
+            $keys = [$apiKey, ...$apiKey->pendingFlushDescendants];
+            $apiKey->pendingFlushDescendants = [];
+
+            app(ApiKeyService::class)->flushCacheForKeys($keys);
         });
     }
 

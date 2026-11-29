@@ -108,6 +108,13 @@ test('client account endpoints update profile with password check, rotate passwo
         ->assertOk()
         ->assertJsonPath('attributes.email', 'changed@example.com');
 
+    // Auth cache for user is flushed immediately after email change.
+    $this->withToken($key['plainTextToken'])
+        ->getJson('/api/v1/client/account')
+        ->assertOk()
+        ->assertJsonPath('attributes.email', 'changed@example.com')
+        ->assertJsonPath('attributes.email_verified_at', null);
+
     config()->set('session.driver', 'database');
 
     DB::table(config('session.table', 'sessions'))->insert([
