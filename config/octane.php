@@ -215,4 +215,22 @@ return [
     */
 
     'max_execution_time' => 30,
+
+    /*
+    |--------------------------------------------------------------------------
+    | Swoole Server Options
+    |--------------------------------------------------------------------------
+    |
+    | Merged over Octane's default Swoole options. Swoole rejects any request
+    | body larger than package_max_length (10 MB by default), which is below
+    | the 100 MB file manager upload limit, so raise it with some headroom for
+    | multipart overhead.
+    |
+    */
+
+    'swoole' => [
+        'options' => [
+            'package_max_length' => (int) env('OCTANE_SWOOLE_PACKAGE_MAX_LENGTH', 105 * 1024 * 1024),
+        ],
+    ],
 ];
