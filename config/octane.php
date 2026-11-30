@@ -214,7 +214,7 @@ return [
     |
     */
 
-    'max_execution_time' => 30,
+    'max_execution_time' => (int) env('OCTANE_MAX_EXECUTION_TIME', 300),
 
     /*
     |--------------------------------------------------------------------------
@@ -231,6 +231,7 @@ return [
     'swoole' => [
         'options' => [
             'package_max_length' => (int) env('OCTANE_SWOOLE_PACKAGE_MAX_LENGTH', 105 * 1024 * 1024),
+            'worker_num' => (int) env('OCTANE_SWOOLE_WORKERS', 4),
         ],
     ],
 ];

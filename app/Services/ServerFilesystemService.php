@@ -233,13 +233,20 @@ class ServerFilesystemService
             'uuid' => $daemonUuid,
         ]);
 
+        $realPath = $file->getRealPath();
+        $stream = $realPath !== false ? fopen($realPath, 'rb') : false;
+
+        if ($stream === false) {
+            throw new InvalidArgumentException('The file could not be uploaded to the server.');
+        }
+
         try {
             $response = Http::timeout(300)
                 ->withoutRedirecting()
                 ->connectTimeout(10)
                 ->withToken($callbackToken)
                 ->withBody(
-                    file_get_contents($file->getRealPath()),
+                    $stream,
                     $file->getMimeType() ?: 'application/octet-stream',
                 )
                 ->post($url);
