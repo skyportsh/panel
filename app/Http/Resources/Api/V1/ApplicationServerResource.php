@@ -57,6 +57,7 @@ class ApplicationServerResource
                 'id' => $server->node->id,
                 'name' => $server->node->name,
                 'fqdn' => $server->node->fqdn,
+                'sftp_port' => $server->node->sftp_port,
                 'online' => $server->node->isOnline(),
             ];
         }

@@ -37,6 +37,11 @@ class UpdateAppSettingsRequest extends FormRequest
             'telemetry_enabled' => ['boolean'],
             'allocations_enabled' => ['boolean'],
             'allocations_limit' => ['nullable', 'integer', 'min:0', 'max:100'],
+            'sftp_ip_mode' => [
+                'nullable',
+                'string',
+                Rule::in(AppSettingsService::sftpIpModes()),
+            ],
             'theme' => [
                 'nullable',
                 'string',
@@ -54,6 +59,7 @@ class UpdateAppSettingsRequest extends FormRequest
     {
         return [
             'app_name.required' => 'Please enter an application name.',
+            'sftp_ip_mode.in' => 'The selected SFTP IP mode is invalid.',
             'theme.in' => 'The selected theme is invalid.',
             'theme.regex' => 'The selected theme is invalid.',
         ];

@@ -353,7 +353,17 @@ test('client backups, databases, allocations, firewall, interconnects, workflows
     $this->withToken($token)->deleteJson("/api/v1/client/servers/{$sid}/users/{$suId}")->assertNoContent();
 
     // Settings
-    $this->withToken($token)->getJson("/api/v1/client/servers/{$sid}/settings")->assertOk();
+    $this->withToken($token)->getJson("/api/v1/client/servers/{$sid}/settings")
+        ->assertOk()
+        ->assertJsonPath('attributes.sftp.host', 'node.example.com');
+
+    app(AppSettingsService::class)->setSftpIpMode(AppSettingsService::SFTP_IP_MODE_ALLOCATION_IP);
+    $freeAlloc->update(['bind_ip' => '198.51.100.25', 'ip_alias' => null]);
+
+    $this->withToken($token)->getJson("/api/v1/client/servers/{$sid}/settings")
+        ->assertOk()
+        ->assertJsonPath('attributes.sftp.host', '198.51.100.25');
+
     $this->withToken($token)->patchJson("/api/v1/client/servers/{$sid}/settings/general", ['name' => 'Renamed Survival'])->assertOk()->assertJsonPath('attributes.name', 'Renamed Survival');
     $this->withToken($token)->patchJson("/api/v1/client/servers/{$sid}/settings/startup", ['docker_image' => 'ghcr.io/skyport/java:21'])->assertOk();
 });

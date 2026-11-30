@@ -9,6 +9,7 @@ use App\Http\Requests\Client\UpdateServerGeneralRequest;
 use App\Http\Requests\Client\UpdateServerStartupRequest;
 use App\Models\Server;
 use App\Models\ServerUser;
+use App\Services\AppSettingsService;
 use App\Services\ServerRemoteUpdateService;
 use App\Support\CargoRuntimeImage;
 use Illuminate\Http\JsonResponse;
@@ -21,6 +22,7 @@ class ServerSettingController extends Controller
     use FormatsApiResponses;
 
     public function __construct(
+        private AppSettingsService $appSettingsService,
         private ServerRemoteUpdateService $serverRemoteUpdateService,
     ) {}
 
@@ -28,7 +30,7 @@ class ServerSettingController extends Controller
     {
         $this->authorizeApiServerAccess($request, $server, ServerUser::PERMISSION_SETTINGS_READ);
 
-        $server->loadMissing(['cargo', 'node']);
+        $server->loadMissing(['allocation', 'cargo', 'node']);
         $effectiveDockerImage = CargoRuntimeImage::resolve(
             $server->cargo->docker_images,
             $server->docker_image,
@@ -59,7 +61,7 @@ class ServerSettingController extends Controller
                     ->all(),
             ],
             'sftp' => [
-                'host' => $server->node->fqdn,
+                'host' => $server->sftpHost($this->appSettingsService->usesAllocationIpForSftp()),
                 'port' => $server->node->sftp_port,
             ],
         ]);

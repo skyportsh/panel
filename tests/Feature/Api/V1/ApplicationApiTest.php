@@ -169,7 +169,15 @@ test('application api manages users, locations, nodes, allocations, cargo, depot
         ->assertCreated();
     $serverId = $serverRes->json('attributes.id');
 
-    $this->withToken($token)->getJson('/api/v1/application/servers?include=user,node,cargo,allocation&pagination=cursor')->assertOk()->assertJsonPath('meta.pagination.mode', 'cursor');
+    $this->withToken($token)
+        ->getJson('/api/v1/application/servers?include=user,node,cargo,allocation&pagination=cursor')
+        ->assertOk()
+        ->assertJsonPath('meta.pagination.mode', 'cursor')
+        ->assertJsonPath('data.0.attributes.node.sftp_port', 2022);
+    $this->withToken($token)
+        ->getJson("/api/v1/application/servers/{$serverId}")
+        ->assertOk()
+        ->assertJsonPath('attributes.node.sftp_port', 2022);
     $this->withToken($token)->getJson("/api/v1/application/servers/{$serverId}/install-log")->assertOk();
     $this->withToken($token)->patchJson("/api/v1/application/servers/{$serverId}/startup", ['startup_command' => 'java -Xms1G -jar server.jar'])->assertOk();
     $this->withToken($token)->postJson("/api/v1/application/servers/{$serverId}/reinstall")->assertOk();

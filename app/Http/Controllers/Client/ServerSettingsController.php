@@ -8,6 +8,7 @@ use App\Http\Requests\Client\UpdateServerGeneralRequest;
 use App\Http\Requests\Client\UpdateServerStartupRequest;
 use App\Models\Server;
 use App\Models\ServerUser;
+use App\Services\AppSettingsService;
 use App\Services\ServerRemoteUpdateService;
 use App\Support\CargoRuntimeImage;
 use Illuminate\Http\RedirectResponse;
@@ -21,6 +22,7 @@ class ServerSettingsController extends Controller
     use AuthorizesServerAccess;
 
     public function __construct(
+        private AppSettingsService $appSettingsService,
         private ServerRemoteUpdateService $serverRemoteUpdateService,
     ) {}
 
@@ -28,7 +30,7 @@ class ServerSettingsController extends Controller
     {
         $this->authorizeServerAccess($request, $server, ServerUser::PERMISSION_SETTINGS_READ);
 
-        $server->loadMissing(['cargo', 'node']);
+        $server->loadMissing(['allocation', 'cargo', 'node']);
         $effectiveDockerImage = CargoRuntimeImage::resolve(
             $server->cargo->docker_images,
             $server->docker_image,
@@ -67,7 +69,7 @@ class ServerSettingsController extends Controller
                 ],
                 'status' => $server->status,
                 'sftp' => [
-                    'host' => $server->node->fqdn,
+                    'host' => $server->sftpHost($this->appSettingsService->usesAllocationIpForSftp()),
                     'port' => $server->node->sftp_port,
                 ],
             ],

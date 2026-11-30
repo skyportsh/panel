@@ -30,6 +30,12 @@ class AppSettingsService
 
     public const ALLOCATIONS_LIMIT_KEY = 'allocations_limit';
 
+    public const SFTP_IP_MODE_KEY = 'sftp_ip_mode';
+
+    public const SFTP_IP_MODE_NODE_HOST = 'node_host';
+
+    public const SFTP_IP_MODE_ALLOCATION_IP = 'allocation_ip';
+
     public const THEME_KEY = 'theme';
 
     public function __construct(
@@ -47,6 +53,17 @@ class AppSettingsService
             'info',
             'triangle-alert',
             'sparkles',
+        ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function sftpIpModes(): array
+    {
+        return [
+            self::SFTP_IP_MODE_NODE_HOST,
+            self::SFTP_IP_MODE_ALLOCATION_IP,
         ];
     }
 
@@ -241,6 +258,40 @@ class AppSettingsService
             ['key' => self::ALLOCATIONS_LIMIT_KEY],
             ['value' => (string) max(0, $limit)],
         );
+    }
+
+    public function sftpIpMode(): string
+    {
+        if (! Schema::hasTable('app_settings')) {
+            return self::SFTP_IP_MODE_NODE_HOST;
+        }
+
+        $value = AppSetting::query()
+            ->where('key', self::SFTP_IP_MODE_KEY)
+            ->value('value');
+
+        if (! is_string($value) || ! in_array($value, self::sftpIpModes(), true)) {
+            return self::SFTP_IP_MODE_NODE_HOST;
+        }
+
+        return $value;
+    }
+
+    public function setSftpIpMode(string $mode): void
+    {
+        if (! in_array($mode, self::sftpIpModes(), true)) {
+            throw new InvalidArgumentException("Invalid SFTP IP mode [{$mode}].");
+        }
+
+        AppSetting::query()->updateOrCreate(
+            ['key' => self::SFTP_IP_MODE_KEY],
+            ['value' => $mode],
+        );
+    }
+
+    public function usesAllocationIpForSftp(): bool
+    {
+        return $this->sftpIpMode() === self::SFTP_IP_MODE_ALLOCATION_IP;
     }
 
     public function theme(): string

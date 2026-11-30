@@ -32,6 +32,7 @@ class SettingsController extends Controller
                 'telemetry_enabled' => $this->appSettingsService->telemetryEnabled(),
                 'allocations_enabled' => $this->appSettingsService->allocationsEnabled(),
                 'allocations_limit' => $this->appSettingsService->allocationsLimit(),
+                'sftp_ip_mode' => $this->appSettingsService->sftpIpMode(),
                 'theme' => $this->appSettingsService->theme(),
             ],
             'themes' => $this->appSettingsService->availableThemes(),
@@ -52,6 +53,12 @@ class SettingsController extends Controller
         $this->appSettingsService->setTelemetryEnabled($request->boolean('telemetry_enabled'));
         $this->appSettingsService->setAllocationsEnabled($request->boolean('allocations_enabled'));
         $this->appSettingsService->setAllocationsLimit((int) $request->validated('allocations_limit', 0));
+
+        if ($request->filled('sftp_ip_mode')) {
+            $this->appSettingsService->setSftpIpMode(
+                (string) $request->validated('sftp_ip_mode'),
+            );
+        }
 
         if ($request->has('theme')) {
             $this->appSettingsService->setTheme($request->validated('theme') ?? 'magma');

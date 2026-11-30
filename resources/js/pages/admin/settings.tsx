@@ -75,6 +75,8 @@ const announcementIconOptions = [
 
 type AnnouncementIcon = (typeof announcementIconOptions)[number]['value'];
 
+type SftpIpMode = 'node_host' | 'allocation_ip';
+
 type ThemeOption = {
     id: string;
     name: string;
@@ -94,6 +96,7 @@ type Props = {
         telemetry_enabled: boolean;
         allocations_enabled: boolean;
         allocations_limit: number;
+        sftp_ip_mode: SftpIpMode;
         theme: string;
     };
 };
@@ -108,6 +111,7 @@ type SettingsFormData = {
     telemetry_enabled: boolean;
     allocations_enabled: boolean;
     allocations_limit: number;
+    sftp_ip_mode: SftpIpMode;
     theme: string;
 };
 
@@ -122,6 +126,11 @@ const pageTabs: Tab[] = [
     { id: 'telemetry', label: 'Telemetry' },
     { id: 'features', label: 'Features' },
     { id: 'themes', label: 'Themes' },
+];
+
+const sftpIpModeOptions: Tab[] = [
+    { id: 'node_host', label: 'Node host' },
+    { id: 'allocation_ip', label: 'Allocation IP' },
 ];
 
 const typeIcons: Record<AnnouncementType, typeof Info> = {
@@ -201,6 +210,7 @@ export default function Settings({ settings, themes }: Props) {
         telemetry_enabled: settings.telemetry_enabled,
         allocations_enabled: settings.allocations_enabled,
         allocations_limit: settings.allocations_limit,
+        sftp_ip_mode: settings.sftp_ip_mode,
         theme: settings.theme,
     });
     const minimumMs = 500;
@@ -250,53 +260,104 @@ export default function Settings({ settings, themes }: Props) {
 
                     <form onSubmit={submit}>
                         {tab === 'general' && (
-                            <div className="rounded-md bg-sidebar p-1">
-                                <div className="rounded-md border border-sidebar-accent bg-background p-6">
-                                    <Heading
-                                        variant="small"
-                                        title="Branding"
-                                        description="Configure how the panel appears to users."
-                                    />
+                            <div className="space-y-4">
+                                <div className="rounded-md bg-sidebar p-1">
+                                    <div className="rounded-md border border-sidebar-accent bg-background p-6">
+                                        <Heading
+                                            variant="small"
+                                            title="Branding"
+                                            description="Configure how the panel appears to users."
+                                        />
 
-                                    <div className="mt-6 max-w-md space-y-4">
-                                        <div className="grid gap-2">
-                                            <Label htmlFor="app-name">
-                                                Application name
-                                            </Label>
-                                            <Input
-                                                id="app-name"
-                                                value={form.data.app_name}
-                                                onChange={(event) =>
-                                                    form.setData(
-                                                        'app_name',
-                                                        event.target.value,
-                                                    )
-                                                }
-                                                placeholder="Skyport"
-                                                required
-                                            />
-                                            <InputError
-                                                message={form.errors.app_name}
-                                            />
-                                        </div>
-
-                                        <div className="flex items-center gap-4">
-                                            <Button
-                                                type="submit"
-                                                disabled={
-                                                    submitting ||
-                                                    form.processing ||
-                                                    !form.isDirty
-                                                }
-                                            >
-                                                {(submitting ||
-                                                    form.processing) && (
-                                                    <Spinner />
-                                                )}
-                                                Save
-                                            </Button>
+                                        <div className="mt-6 max-w-md space-y-4">
+                                            <div className="grid gap-2">
+                                                <Label htmlFor="app-name">
+                                                    Application name
+                                                </Label>
+                                                <Input
+                                                    id="app-name"
+                                                    value={form.data.app_name}
+                                                    onChange={(event) =>
+                                                        form.setData(
+                                                            'app_name',
+                                                            event.target.value,
+                                                        )
+                                                    }
+                                                    placeholder="Skyport"
+                                                    required
+                                                />
+                                                <InputError
+                                                    message={
+                                                        form.errors.app_name
+                                                    }
+                                                />
+                                            </div>
                                         </div>
                                     </div>
+                                </div>
+
+                                <div className="rounded-md bg-sidebar p-1">
+                                    <div className="rounded-md border border-sidebar-accent bg-background p-6">
+                                        <Heading
+                                            variant="small"
+                                            title="SFTP IP Mode"
+                                            description="Controls which IP is shown in SFTP connection details across server pages."
+                                        />
+
+                                        <div className="mt-6 max-w-md space-y-3">
+                                            <SlidingTabs
+                                                tabs={sftpIpModeOptions}
+                                                active={form.data.sftp_ip_mode}
+                                                onChange={(value) =>
+                                                    form.setData(
+                                                        'sftp_ip_mode',
+                                                        value as SftpIpMode,
+                                                    )
+                                                }
+                                            />
+                                            <InputError
+                                                message={
+                                                    form.errors.sftp_ip_mode
+                                                }
+                                            />
+                                            <div className="space-y-1 text-xs text-muted-foreground">
+                                                <p>
+                                                    <span className="font-medium text-foreground">
+                                                        Node host:
+                                                    </span>{' '}
+                                                    uses{' '}
+                                                    <code className="rounded bg-muted px-1 py-0.5 text-[11px]">
+                                                        sftp_details.ip
+                                                    </code>{' '}
+                                                    from the Skyport node.
+                                                </p>
+                                                <p>
+                                                    <span className="font-medium text-foreground">
+                                                        Allocation IP:
+                                                    </span>{' '}
+                                                    uses the server primary
+                                                    allocation IP, useful behind
+                                                    a proxy.
+                                                </p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="flex items-center gap-4">
+                                    <Button
+                                        type="submit"
+                                        disabled={
+                                            submitting ||
+                                            form.processing ||
+                                            !form.isDirty
+                                        }
+                                    >
+                                        {(submitting || form.processing) && (
+                                            <Spinner />
+                                        )}
+                                        Save
+                                    </Button>
                                 </div>
                             </div>
                         )}
@@ -583,8 +644,7 @@ export default function Settings({ settings, themes }: Props) {
                                             />
                                             <Switch
                                                 checked={
-                                                    form.data
-                                                        .telemetry_enabled
+                                                    form.data.telemetry_enabled
                                                 }
                                                 onCheckedChange={(checked) =>
                                                     form.setData(
@@ -601,21 +661,39 @@ export default function Settings({ settings, themes }: Props) {
                                                     <BarChart3 className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
                                                     <div className="space-y-2 text-sm text-muted-foreground">
                                                         <p>
-                                                            When enabled, Skyport sends the following <strong>anonymous</strong> data once per day:
+                                                            When enabled,
+                                                            Skyport sends the
+                                                            following{' '}
+                                                            <strong>
+                                                                anonymous
+                                                            </strong>{' '}
+                                                            data once per day:
                                                         </p>
                                                         <ul className="list-disc space-y-1 pl-4">
                                                             <li>
-                                                                An install/download count (reported once during installation)
+                                                                An
+                                                                install/download
+                                                                count (reported
+                                                                once during
+                                                                installation)
                                                             </li>
                                                             <li>
-                                                                Aggregated error types and counts (e.g. "database timeout" × 3)
+                                                                Aggregated error
+                                                                types and counts
+                                                                (e.g. "database
+                                                                timeout" × 3)
                                                             </li>
                                                             <li>
-                                                                Panel version and PHP version
+                                                                Panel version
+                                                                and PHP version
                                                             </li>
                                                         </ul>
                                                         <p>
-                                                            No personal data, server names, IP addresses, or user information is ever collected.
+                                                            No personal data,
+                                                            server names, IP
+                                                            addresses, or user
+                                                            information is ever
+                                                            collected.
                                                         </p>
                                                     </div>
                                                 </div>
@@ -747,11 +825,16 @@ export default function Settings({ settings, themes }: Props) {
                                                 onClick={() => {
                                                     router.patch(
                                                         update.url(),
-                                                        { ...form.data, theme: theme.id },
+                                                        {
+                                                            ...form.data,
+                                                            theme: theme.id,
+                                                        },
                                                         {
                                                             preserveScroll: true,
                                                             onSuccess: () => {
-                                                                toast.success(`Theme changed to ${theme.name}`);
+                                                                toast.success(
+                                                                    `Theme changed to ${theme.name}`,
+                                                                );
                                                             },
                                                         },
                                                     );
@@ -764,16 +847,25 @@ export default function Settings({ settings, themes }: Props) {
                                             >
                                                 <div
                                                     className="aspect-[4/3] w-full"
-                                                    style={{ backgroundColor: theme.swatches[1] ?? '#1a1a1a' }}
+                                                    style={{
+                                                        backgroundColor:
+                                                            theme.swatches[1] ??
+                                                            '#1a1a1a',
+                                                    }}
                                                 >
                                                     <div className="flex h-full items-end justify-end gap-1 p-2">
-                                                        {theme.swatches.map((color, i) => (
-                                                            <div
-                                                                key={i}
-                                                                className="h-3 w-3 rounded-sm ring-1 ring-white/10"
-                                                                style={{ backgroundColor: color }}
-                                                            />
-                                                        ))}
+                                                        {theme.swatches.map(
+                                                            (color, i) => (
+                                                                <div
+                                                                    key={i}
+                                                                    className="h-3 w-3 rounded-sm ring-1 ring-white/10"
+                                                                    style={{
+                                                                        backgroundColor:
+                                                                            color,
+                                                                    }}
+                                                                />
+                                                            ),
+                                                        )}
                                                     </div>
                                                 </div>
                                                 <div className="px-2 py-1.5">

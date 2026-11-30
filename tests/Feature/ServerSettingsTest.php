@@ -7,6 +7,7 @@ use App\Models\Node;
 use App\Models\NodeCredential;
 use App\Models\Server;
 use App\Models\User;
+use App\Services\AppSettingsService;
 use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -168,4 +169,40 @@ test('startup settings reject docker images outside the cargo definition', funct
         ]);
 
     Http::assertNothingSent();
+});
+
+test('server settings sftp host respects sftp ip mode', function () {
+    $dependencies = serverSettingsDependencies();
+    $settings = app(AppSettingsService::class);
+
+    actingAs($dependencies['user']);
+
+    get("/server/{$dependencies['server']->id}/settings")
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('server.sftp.host', 'node.example.com'));
+
+    $settings->setSftpIpMode(AppSettingsService::SFTP_IP_MODE_ALLOCATION_IP);
+
+    get("/server/{$dependencies['server']->id}/settings")
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('server.sftp.host', 'play.example.test'));
+
+    $dependencies['server']->allocation->update(['ip_alias' => 'node.example.com']);
+
+    get("/server/{$dependencies['server']->id}/settings")
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('server.sftp.host', '203.0.113.10'));
+
+    $dependencies['server']->allocation->update([
+        'bind_ip' => '0.0.0.0',
+        'ip_alias' => null,
+    ]);
+
+    get("/server/{$dependencies['server']->id}/settings")
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('server.sftp.host', 'node.example.com'));
 });

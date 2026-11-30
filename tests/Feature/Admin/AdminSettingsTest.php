@@ -22,6 +22,7 @@ it('allows admins to view admin settings', function () {
                 ->component('admin/settings')
                 ->where('settings.app_name', config('app.name'))
                 ->where('settings.announcement_icon', 'megaphone')
+                ->where('settings.sftp_ip_mode', AppSettingsService::SFTP_IP_MODE_NODE_HOST)
                 ->where('name', config('app.name')),
         );
 });
@@ -212,4 +213,53 @@ it('allows admins to update allocation feature settings', function () {
                 ->where('settings.allocations_enabled', true)
                 ->where('settings.allocations_limit', 5),
         );
+});
+
+it('allows admins to update the sftp ip mode', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+
+    $this->actingAs($admin)
+        ->patch('/admin/settings', [
+            'app_name' => 'Skyport',
+            'sftp_ip_mode' => AppSettingsService::SFTP_IP_MODE_ALLOCATION_IP,
+        ])
+        ->assertRedirect();
+
+    expect(
+        AppSetting::query()
+            ->where('key', AppSettingsService::SFTP_IP_MODE_KEY)
+            ->value('value'),
+    )->toBe(AppSettingsService::SFTP_IP_MODE_ALLOCATION_IP);
+
+    $this->actingAs($admin)
+        ->get('/admin/settings')
+        ->assertOk()
+        ->assertInertia(
+            fn (Assert $page) => $page
+                ->where('settings.sftp_ip_mode', AppSettingsService::SFTP_IP_MODE_ALLOCATION_IP),
+        );
+
+    $this->actingAs($admin)
+        ->patch('/admin/settings', [
+            'app_name' => 'Skyport',
+            'sftp_ip_mode' => AppSettingsService::SFTP_IP_MODE_NODE_HOST,
+        ])
+        ->assertRedirect();
+
+    expect(
+        AppSetting::query()
+            ->where('key', AppSettingsService::SFTP_IP_MODE_KEY)
+            ->value('value'),
+    )->toBe(AppSettingsService::SFTP_IP_MODE_NODE_HOST);
+});
+
+it('rejects an invalid sftp ip mode', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+
+    $this->actingAs($admin)
+        ->patch('/admin/settings', [
+            'app_name' => 'Skyport',
+            'sftp_ip_mode' => 'invalid_mode',
+        ])
+        ->assertSessionHasErrors('sftp_ip_mode');
 });

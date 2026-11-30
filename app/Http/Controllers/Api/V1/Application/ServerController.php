@@ -40,7 +40,7 @@ class ServerController extends Controller
         }
 
         if (in_array('node', $includes, true)) {
-            $relations[] = 'node:id,name,fqdn,status,last_seen_at';
+            $relations[] = 'node:id,name,fqdn,sftp_port,status,last_seen_at';
         }
 
         if (in_array('cargo', $includes, true)) {
@@ -95,7 +95,7 @@ class ServerController extends Controller
         $server->loadMissing([
             'allocation:id,node_id,server_id,bind_ip,port,ip_alias',
             'cargo:id,name,slug,startup_command',
-            'node:id,name,fqdn,status,last_seen_at',
+            'node:id,name,fqdn,sftp_port,status,last_seen_at',
             'user:id,name,email',
             'activeTransfer',
         ]);

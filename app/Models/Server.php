@@ -99,6 +99,27 @@ class Server extends Model
         return $this->hasMany(ServerUser::class);
     }
 
+    public function sftpHost(bool $preferAllocationIp = false): string
+    {
+        $this->loadMissing(['allocation', 'node']);
+
+        if (! $preferAllocationIp || $this->allocation === null) {
+            return $this->node->fqdn;
+        }
+
+        $alias = trim((string) $this->allocation->ip_alias);
+        if ($alias !== '' && $alias !== $this->node->fqdn) {
+            return $alias;
+        }
+
+        $bindIp = trim((string) $this->allocation->bind_ip);
+        if ($bindIp !== '' && $bindIp !== '0.0.0.0' && $bindIp !== '::') {
+            return $bindIp;
+        }
+
+        return $alias !== '' ? $alias : $this->node->fqdn;
+    }
+
     protected function casts(): array
     {
         return [
