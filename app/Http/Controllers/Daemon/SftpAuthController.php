@@ -19,7 +19,11 @@ class SftpAuthController extends Controller
 {
     private const int MAX_FAILED_ATTEMPTS = 5;
 
+    private const int MAX_FAILED_ATTEMPTS_PER_SOURCE = 20;
+
     private const int DECAY_SECONDS = 60;
+
+    private static ?string $timingHash = null;
 
     public function store(Request $request): JsonResponse
     {
@@ -42,38 +46,40 @@ class SftpAuthController extends Controller
         }
 
         $request->validate([
-            'username' => ['required', 'string'],
-            'password' => ['required', 'string'],
+            'username' => ['required', 'string', 'max:512'],
+            'password' => ['required', 'string', 'max:1024'],
+            'remote_ip' => ['nullable', 'ip'],
         ]);
 
-        $username = $request->input('username');
-        $password = $request->input('password');
+        $nodeId = (int) $credential->node_id;
+        $username = (string) $request->input('username');
+        $password = (string) $request->input('password');
+        $sourceIp = (string) ($request->input('remote_ip') ?: $request->ip());
 
-        // Username format: "email.server_id"
-        $lastDot = strrpos($username, '.');
+        $sourceThrottleKey = $this->sourceThrottleKey($nodeId, $sourceIp);
 
-        if ($lastDot === false) {
-            return response()->json(
-                ['message' => 'Invalid username format. Use email.server_id.'],
-                Response::HTTP_FORBIDDEN,
-            );
+        if (RateLimiter::tooManyAttempts($sourceThrottleKey, self::MAX_FAILED_ATTEMPTS_PER_SOURCE)) {
+            return $this->tooManyAttemptsResponse($sourceThrottleKey);
         }
 
-        $email = Str::lower(trim(substr($username, 0, $lastDot)));
-        $serverIdStr = substr($username, $lastDot + 1);
+        $parsed = $this->parseUsername($username);
 
-        if ($email === '' || ! is_numeric($serverIdStr)) {
-            return response()->json(
-                ['message' => 'Invalid username format. Use email.server_id.'],
-                Response::HTTP_FORBIDDEN,
-            );
+        if ($parsed === null) {
+            RateLimiter::hit($sourceThrottleKey, self::DECAY_SECONDS);
+            $this->burnPasswordCheck($password);
+
+            return $this->deniedResponse();
         }
 
-        $serverId = (int) $serverIdStr;
+        [$email, $serverId] = $parsed;
+
         $emailThrottleKey = $this->emailThrottleKey($email);
+        $nodeUsernameThrottleKey = $this->nodeUsernameThrottleKey($nodeId, $email, $serverId);
 
-        if (RateLimiter::tooManyAttempts($emailThrottleKey, self::MAX_FAILED_ATTEMPTS)) {
-            return $this->tooManyAttemptsResponse($emailThrottleKey);
+        foreach ([$emailThrottleKey, $nodeUsernameThrottleKey] as $throttleKey) {
+            if (RateLimiter::tooManyAttempts($throttleKey, self::MAX_FAILED_ATTEMPTS)) {
+                return $this->tooManyAttemptsResponse($throttleKey);
+            }
         }
 
         $user = User::query()->where('email', $email)->first();
@@ -88,62 +94,111 @@ class SftpAuthController extends Controller
             return $this->tooManyAttemptsResponse($userThrottleKey);
         }
 
+        RateLimiter::hit($sourceThrottleKey, self::DECAY_SECONDS);
         RateLimiter::hit($emailThrottleKey, self::DECAY_SECONDS);
+        RateLimiter::hit($nodeUsernameThrottleKey, self::DECAY_SECONDS);
 
         if ($userThrottleKey !== null) {
             RateLimiter::hit($userThrottleKey, self::DECAY_SECONDS);
         }
 
-        if (! $user || ! Hash::check($password, $user->password)) {
-            return response()->json(
-                ['message' => 'Invalid credentials.'],
-                Response::HTTP_FORBIDDEN,
-            );
-        }
-
-        if ($user->isSuspended()) {
-            return response()->json(
-                ['message' => 'This account is suspended.'],
-                Response::HTTP_FORBIDDEN,
-            );
-        }
-
         $server = Server::query()
             ->where('id', $serverId)
-            ->where('node_id', $credential->node_id)
+            ->where('node_id', $nodeId)
             ->first();
 
-        if (! $server) {
-            return response()->json(
-                ['message' => 'Server not found on this node.'],
-                Response::HTTP_FORBIDDEN,
+        $serverUser = $server && $user
+            ? ServerUser::query()
+                ->where('server_id', $server->id)
+                ->where('user_id', $user->id)
+                ->first()
+            : null;
+
+        $hasAccess = $server !== null
+            && $user !== null
+            && ! $user->isSuspended()
+            && (
+                $user->is_admin
+                || $server->user_id === $user->id
+                || ($serverUser?->hasPermission(ServerUser::PERMISSION_FILE_SFTP) ?? false)
             );
-        }
-
-        $serverUser = ServerUser::query()
-            ->where('server_id', $server->id)
-            ->where('user_id', $user->id)
-            ->first();
-
-        $hasAccess = $user->is_admin
-            || $server->user_id === $user->id
-            || ($serverUser && $serverUser->hasPermission(ServerUser::PERMISSION_FILE_SFTP));
 
         if (! $hasAccess) {
-            return response()->json(
-                ['message' => 'You do not have file access permissions for this server.'],
-                Response::HTTP_FORBIDDEN,
-            );
+            $this->burnPasswordCheck($password);
+
+            return $this->deniedResponse();
+        }
+
+        if (! Hash::check($password, $user->password)) {
+            return $this->deniedResponse();
         }
 
         RateLimiter::clear($emailThrottleKey);
+        RateLimiter::clear($nodeUsernameThrottleKey);
         RateLimiter::clear($userThrottleKey);
+        RateLimiter::decrement($sourceThrottleKey, self::DECAY_SECONDS);
 
         return response()->json([
             'server_id' => $server->id,
             'user_id' => $user->id,
             'permissions' => $this->resolvePermissions($user, $server, $serverUser),
         ]);
+    }
+
+    /**
+     * Parse the "email.server_id" SFTP username.
+     *
+     * @return array{0: string, 1: int}|null
+     */
+    private function parseUsername(string $username): ?array
+    {
+        $lastDot = strrpos($username, '.');
+
+        if ($lastDot === false) {
+            return null;
+        }
+
+        $email = Str::lower(trim(substr($username, 0, $lastDot)));
+        $serverIdStr = substr($username, $lastDot + 1);
+
+        if ($email === '' || ! ctype_digit($serverIdStr)) {
+            return null;
+        }
+
+        return [$email, (int) $serverIdStr];
+    }
+
+    /**
+     * Every authentication failure returns the same body so callers cannot distinguish
+     * unknown accounts, foreign servers, missing permissions, suspensions, or bad passwords.
+     */
+    private function deniedResponse(): JsonResponse
+    {
+        return response()->json(
+            ['message' => 'Invalid credentials.'],
+            Response::HTTP_FORBIDDEN,
+        );
+    }
+
+    /**
+     * Run a password hash comparison on early failures so response timing does not reveal
+     * whether the account has access to the requested server.
+     */
+    private function burnPasswordCheck(string $password): void
+    {
+        self::$timingHash ??= Hash::make(Str::random(40));
+
+        Hash::check($password, self::$timingHash);
+    }
+
+    private function sourceThrottleKey(int $nodeId, string $sourceIp): string
+    {
+        return "sftp-auth|node:{$nodeId}|ip:{$sourceIp}";
+    }
+
+    private function nodeUsernameThrottleKey(int $nodeId, string $email, int $serverId): string
+    {
+        return "sftp-auth|node:{$nodeId}|username:".trim(Str::transliterate($email)).".{$serverId}";
     }
 
     private function emailThrottleKey(string $email): string
@@ -176,7 +231,10 @@ class SftpAuthController extends Controller
             return ['*'];
         }
 
-        return $serverUser?->permissionList() ?? [];
+        return array_values(array_filter(
+            $serverUser?->expandedPermissions() ?? [],
+            fn (string $permission): bool => str_starts_with($permission, 'file.'),
+        ));
     }
 
     private function resolveNodeCredential(string $bearerToken): ?NodeCredential

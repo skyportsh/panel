@@ -88,7 +88,13 @@ test('subuser with files permission gets their permissions', function () {
         ->assertJson([
             'server_id' => $deps['server']->id,
             'user_id' => $subuser->id,
-            'permissions' => ['console', 'files'],
+            'permissions' => [
+                ServerUser::PERMISSION_FILE_READ,
+                ServerUser::PERMISSION_FILE_CREATE,
+                ServerUser::PERMISSION_FILE_UPDATE,
+                ServerUser::PERMISSION_FILE_DELETE,
+                ServerUser::PERMISSION_FILE_SFTP,
+            ],
         ]);
 });
 
@@ -171,7 +177,7 @@ test('suspended server owner is rejected', function () {
     ])
         ->assertForbidden()
         ->assertJson([
-            'message' => 'This account is suspended.',
+            'message' => 'Invalid credentials.',
         ]);
 });
 
@@ -197,7 +203,7 @@ test('suspended subuser with files permission is rejected', function () {
     ])
         ->assertForbidden()
         ->assertJson([
-            'message' => 'This account is suspended.',
+            'message' => 'Invalid credentials.',
         ]);
 });
 
@@ -218,7 +224,7 @@ test('suspended admin is rejected', function () {
     ])
         ->assertForbidden()
         ->assertJson([
-            'message' => 'This account is suspended.',
+            'message' => 'Invalid credentials.',
         ]);
 });
 
@@ -527,4 +533,142 @@ test('legacy daemon_callback_token fallback authenticates SFTP requests', functi
     ], [
         'Authorization' => 'Bearer wrong-daemon-token',
     ])->assertUnauthorized();
+});
+
+test('subuser sftp permissions never include legacy umbrella or non-file keys', function () {
+    $deps = sftpAuthDependencies();
+    $subuser = User::factory()->create([
+        'email' => 'granular@example.com',
+        'password' => bcrypt('subpass'),
+    ]);
+
+    ServerUser::factory()->create([
+        'server_id' => $deps['server']->id,
+        'user_id' => $subuser->id,
+        'permissions' => ['files', 'power', ServerUser::PERMISSION_CONTROL_CONSOLE],
+    ]);
+
+    $permissions = postJson('/api/daemon/sftp/auth', [
+        'username' => "granular@example.com.{$deps['server']->id}",
+        'password' => 'subpass',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])->assertOk()->json('permissions');
+
+    expect($permissions)->toEqualCanonicalizing([
+        ServerUser::PERMISSION_FILE_READ,
+        ServerUser::PERMISSION_FILE_CREATE,
+        ServerUser::PERMISSION_FILE_UPDATE,
+        ServerUser::PERMISSION_FILE_DELETE,
+        ServerUser::PERMISSION_FILE_SFTP,
+    ]);
+});
+
+test('node cannot use sftp auth as a password oracle for servers on other nodes', function () {
+    $deps = sftpAuthDependencies();
+    $otherNode = Node::factory()->create([
+        'location_id' => $deps['node']->location_id,
+        'fqdn' => 'other-node.example.com',
+    ]);
+    $foreignServer = Server::factory()->create([
+        'allocation_id' => Allocation::factory()->create(['node_id' => $otherNode->id])->id,
+        'cargo_id' => $deps['server']->cargo_id,
+        'node_id' => $otherNode->id,
+        'user_id' => $deps['user']->id,
+    ]);
+
+    $correctPassword = postJson('/api/daemon/sftp/auth', [
+        'username' => "player@example.com.{$foreignServer->id}",
+        'password' => 'secret123',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])->assertForbidden();
+
+    $wrongPassword = postJson('/api/daemon/sftp/auth', [
+        'username' => "player@example.com.{$foreignServer->id}",
+        'password' => 'wrongpassword',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])->assertForbidden();
+
+    expect($correctPassword->getContent())->toBe($wrongPassword->getContent());
+});
+
+test('every sftp auth failure returns an identical response body', function () {
+    $deps = sftpAuthDependencies();
+    $stranger = User::factory()->create([
+        'email' => 'stranger@example.com',
+        'password' => bcrypt('strangerpw'),
+    ]);
+    $suspended = User::factory()->create([
+        'email' => 'frozen@example.com',
+        'password' => bcrypt('frozenpw'),
+        'suspended_at' => now(),
+        'is_admin' => true,
+    ]);
+
+    $attempts = [
+        ['nodotshere', 'secret123'],
+        ["player@example.com.{$deps['server']->id}", 'wrongpassword'],
+        ["missing@example.com.{$deps['server']->id}", 'secret123'],
+        ['player@example.com.999999', 'secret123'],
+        ["stranger@example.com.{$deps['server']->id}", 'strangerpw'],
+        ["frozen@example.com.{$deps['server']->id}", 'frozenpw'],
+    ];
+
+    $bodies = collect($attempts)->map(fn (array $attempt): string => postJson('/api/daemon/sftp/auth', [
+        'username' => $attempt[0],
+        'password' => $attempt[1],
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])->assertForbidden()->getContent())->unique();
+
+    expect($bodies)->toHaveCount(1)
+        ->and(json_decode($bodies->first(), true))->toBe(['message' => 'Invalid credentials.']);
+});
+
+test('per node and source ip rate limit blocks credential spraying across accounts', function () {
+    $deps = sftpAuthDependencies();
+
+    for ($i = 0; $i < 20; $i++) {
+        postJson('/api/daemon/sftp/auth', [
+            'username' => "spray{$i}@example.com.{$deps['server']->id}",
+            'password' => 'guess',
+            'remote_ip' => '203.0.113.9',
+        ], [
+            'Authorization' => 'Bearer sftp-daemon-secret',
+        ])->assertForbidden();
+    }
+
+    postJson('/api/daemon/sftp/auth', [
+        'username' => "player@example.com.{$deps['server']->id}",
+        'password' => 'secret123',
+        'remote_ip' => '203.0.113.9',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])->assertTooManyRequests()->assertHeader('Retry-After');
+
+    postJson('/api/daemon/sftp/auth', [
+        'username' => "player@example.com.{$deps['server']->id}",
+        'password' => 'secret123',
+        'remote_ip' => '198.51.100.7',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])->assertOk();
+});
+
+test('per node and username rate limit is enforced', function () {
+    $deps = sftpAuthDependencies();
+    $key = "sftp-auth|node:{$deps['node']->id}|username:player@example.com.{$deps['server']->id}";
+
+    for ($i = 0; $i < 5; $i++) {
+        RateLimiter::hit($key, 60);
+    }
+
+    postJson('/api/daemon/sftp/auth', [
+        'username' => "player@example.com.{$deps['server']->id}",
+        'password' => 'secret123',
+    ], [
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])->assertTooManyRequests();
 });
