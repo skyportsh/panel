@@ -404,7 +404,7 @@ class ServersController extends Controller
             'target_allocation_id' => ['required', 'integer', 'exists:allocations,id'],
         ]);
 
-        $this->serverManagementService->initiateTransfer(
+        $this->serverTransferService->initiate(
             $server,
             (int) $validated['target_node_id'],
             (int) $validated['target_allocation_id'],

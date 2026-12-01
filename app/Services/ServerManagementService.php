@@ -16,7 +16,6 @@ class ServerManagementService
     public function __construct(
         private ServerRemoteUpdateService $serverRemoteUpdateService,
         private ServerPowerService $serverPowerService,
-        private ServerTransferService $serverTransferService,
         private ServerDatabaseCleanupService $serverDatabaseCleanupService,
     ) {}
 
@@ -235,40 +234,9 @@ class ServerManagementService
             ->lockForUpdate()
             ->findOrFail($allocationId);
 
-        abort_if(
-            $allocation->node_id !== $nodeId,
-            422,
-            'The selected allocation does not belong to the selected node.',
-        );
+        $reason = $allocation->unavailabilityReason($nodeId, $server?->id);
 
-        $assignedViaServer = Server::query()
-            ->where('allocation_id', $allocationId)
-            ->when(
-                $server !== null,
-                fn ($query) => $query->where('id', '!=', $server->id),
-            )
-            ->exists();
-
-        $assignedViaAllocation = Allocation::query()
-            ->whereKey($allocationId)
-            ->whereNotNull('server_id')
-            ->when(
-                $server !== null,
-                fn ($query) => $query->where('server_id', '!=', $server->id),
-            )
-            ->exists();
-
-        abort_if(
-            $assignedViaServer || $assignedViaAllocation,
-            422,
-            'The selected allocation is already assigned to another server.',
-        );
-
-        abort_if(
-            $allocation->isReservedByActiveTransfer($server?->id),
-            422,
-            'The selected allocation is reserved for an in-progress server transfer.',
-        );
+        abort_if($reason !== null, 422, (string) $reason);
 
         return $allocation;
     }
@@ -282,27 +250,6 @@ class ServerManagementService
             422,
             'The selected node is not online. Servers can only be created on nodes that are currently connected.',
         );
-    }
-
-    public function initiateTransfer(Server $server, int $targetNodeId, int $targetAllocationId): mixed
-    {
-        abort_if(
-            $server->status === 'transferring',
-            422,
-            'This server is already being transferred.',
-        );
-
-        abort_if(
-            $targetNodeId === $server->node_id,
-            422,
-            'The target node must be different from the current node.',
-        );
-
-        DB::transaction(function () use ($targetAllocationId, $targetNodeId): void {
-            $this->ensureAllocationIsAvailable($targetAllocationId, $targetNodeId);
-        });
-
-        return $this->serverTransferService->initiate($server, $targetNodeId, $targetAllocationId);
     }
 
     public function reinstall(Server $server): Server

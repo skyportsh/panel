@@ -181,6 +181,7 @@ test('application api manages users, locations, nodes, allocations, cargo, depot
     $this->withToken($token)->getJson("/api/v1/application/servers/{$serverId}/install-log")->assertOk();
     $this->withToken($token)->patchJson("/api/v1/application/servers/{$serverId}/startup", ['startup_command' => 'java -Xms1G -jar server.jar'])->assertOk();
     $this->withToken($token)->postJson("/api/v1/application/servers/{$serverId}/reinstall")->assertOk();
+    Server::query()->whereKey($serverId)->update(['status' => 'offline']);
     $this->withToken($token)->postJson("/api/v1/application/servers/{$serverId}/transfer", ['target_node_id' => $node2->id, 'target_allocation_id' => $targetAlloc->id])->assertAccepted();
     $this->withToken($token)->postJson("/api/v1/application/servers/{$serverId}/transfer/cancel")->assertOk();
     $this->withToken($token)->deleteJson("/api/v1/application/servers/{$serverId}")->assertNoContent();

@@ -410,6 +410,8 @@ it('fails closed without sending http requests in ServerTransferService when nod
         'daemon_port' => 2800,
         'daemon_uuid' => '550e8400-e29b-41d4-a716-446655440093',
         'use_ssl' => false,
+        'status' => 'online',
+        'last_seen_at' => now(),
     ]);
     $targetNode = Node::factory()->create([
         'location_id' => $location->id,
@@ -417,6 +419,8 @@ it('fails closed without sending http requests in ServerTransferService when nod
         'daemon_port' => 2800,
         'daemon_uuid' => '550e8400-e29b-41d4-a716-446655440092',
         'use_ssl' => false,
+        'status' => 'online',
+        'last_seen_at' => now(),
     ]);
     NodeCredential::factory()->create([
         'node_id' => $sourceNode->id,

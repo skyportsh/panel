@@ -459,7 +459,7 @@ test('app version config falls back to composer.json version when APP_VERSION is
         $appConfig = require base_path('config/app.php');
 
         expect($appConfig['version'])->toBe($composer['version']);
-        expect($appConfig['protocol_version'])->toBe(2)->toBe(PanelVersionService::PROTOCOL_VERSION);
+        expect($appConfig['protocol_version'])->toBe(3)->toBe(PanelVersionService::PROTOCOL_VERSION);
     } finally {
         if ($previous !== null) {
             $repository->set('APP_VERSION', $previous);

@@ -3,8 +3,10 @@
 namespace App\Services;
 
 use App\Models\Allocation;
+use App\Models\Node;
 use App\Models\Server;
 use App\Models\ServerTransfer;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Throwable;
@@ -17,22 +19,77 @@ class ServerTransferService
 
     public function initiate(Server $server, int $targetNodeId, int $targetAllocationId): ServerTransfer
     {
-        $server->loadMissing('node.credential');
+        $transfer = DB::transaction(function () use ($server, $targetNodeId, $targetAllocationId): ServerTransfer {
+            $lockedServer = Server::query()->lockForUpdate()->findOrFail($server->id);
 
-        $transfer = ServerTransfer::query()->create([
-            'server_id' => $server->id,
-            'source_node_id' => $server->node_id,
-            'target_node_id' => $targetNodeId,
-            'target_allocation_id' => $targetAllocationId,
-            'status' => 'archiving',
-        ]);
+            abort_if(
+                $lockedServer->status === 'installing',
+                422,
+                'Cannot transfer a server while it is installing.',
+            );
 
-        $server->update(['status' => 'transferring']);
+            abort_if(
+                $lockedServer->status === 'transferring',
+                422,
+                'This server is already being transferred.',
+            );
+
+            $hasActiveTransfer = ServerTransfer::query()
+                ->where('server_id', $lockedServer->id)
+                ->whereIn('status', ServerTransfer::ACTIVE_STATUSES)
+                ->exists();
+
+            abort_if(
+                $hasActiveTransfer,
+                422,
+                'This server already has an active transfer.',
+            );
+
+            abort_if(
+                $targetNodeId === $lockedServer->node_id,
+                422,
+                'The target node must be different from the current node.',
+            );
+
+            $targetNode = Node::query()->with('credential')->findOrFail($targetNodeId);
+
+            abort_if(
+                ! $targetNode->isOnline(),
+                422,
+                'The target node is not online.',
+            );
+
+            abort_if(
+                ! $targetNode->daemon_uuid || ! $targetNode->credential?->daemon_callback_token,
+                422,
+                'The target node is not configured for daemon communication.',
+            );
+
+            $targetAllocation = Allocation::query()->lockForUpdate()->findOrFail($targetAllocationId);
+            $unavailabilityReason = $targetAllocation->unavailabilityReason($targetNodeId);
+
+            abort_if($unavailabilityReason !== null, 422, (string) $unavailabilityReason);
+
+            $transfer = ServerTransfer::query()->create([
+                'server_id' => $lockedServer->id,
+                'source_node_id' => $lockedServer->node_id,
+                'target_node_id' => $targetNodeId,
+                'target_allocation_id' => $targetAllocationId,
+                'status' => 'archiving',
+                'progress' => 0,
+            ]);
+
+            $lockedServer->update(['status' => 'transferring']);
+
+            return $transfer;
+        });
+
+        $server->refresh()->loadMissing('node.credential');
 
         // Tell the source daemon to archive the server volume.
         $this->notifySourceDaemon($server, $transfer);
 
-        return $transfer;
+        return $transfer->fresh() ?? $transfer;
     }
 
     public function cancel(ServerTransfer $transfer): bool
@@ -64,9 +121,8 @@ class ServerTransferService
 
         $transfer->refresh();
 
-        if ($result['server']) {
-            $this->notifySourceDaemonCancel($result['server'], $transfer);
-        }
+        $this->notifyNodeCancel($transfer, 'sourceNode');
+        $this->notifyNodeCancel($transfer, 'targetNode');
 
         return true;
     }
@@ -81,14 +137,15 @@ class ServerTransferService
             return;
         }
 
-        $updated = DB::transaction(function () use ($transfer, $payload, $status): bool {
+        $outcome = DB::transaction(function () use ($transfer, $payload, $status): array {
             $lockedTransfer = ServerTransfer::query()->lockForUpdate()->find($transfer->id);
 
             if (! $lockedTransfer || ! $lockedTransfer->isActive()) {
-                return false;
+                return ['updated' => false, 'orchestrate' => false];
             }
 
             $update = $this->progressUpdateAttributes($payload);
+            $shouldOrchestrate = $status === 'transferring' && $lockedTransfer->target_prepared_at === null;
 
             if (! empty($update)) {
                 $lockedTransfer->update($update);
@@ -96,22 +153,19 @@ class ServerTransferService
 
             if ($status === 'failed') {
                 $server = Server::query()->lockForUpdate()->find($lockedTransfer->server_id);
-
-                if ($server && $server->status === 'transferring') {
-                    $server->update(['status' => 'offline']);
-                }
+                $this->restoreTransferringServerOffline($server);
             }
 
-            return true;
+            return ['updated' => true, 'orchestrate' => $shouldOrchestrate];
         });
 
-        if (! $updated) {
+        if (! $outcome['updated']) {
             return;
         }
 
         $transfer->refresh();
 
-        if ($status === 'transferring') {
+        if ($outcome['orchestrate']) {
             $this->initiateTransferToTarget($transfer);
         }
     }
@@ -121,25 +175,25 @@ class ServerTransferService
      */
     private function finalizeTransfer(ServerTransfer $transfer, array $payload = []): void
     {
-        /** @var array{server: ?Server, mutated: bool} $result */
+        /** @var array{server: ?Server, mutated: bool, cleanup_target: bool} $result */
         $result = DB::transaction(function () use ($transfer, $payload): array {
             $lockedTransfer = ServerTransfer::query()->lockForUpdate()->find($transfer->id);
 
             if (! $lockedTransfer || ! $lockedTransfer->isActive()) {
-                return ['server' => null, 'mutated' => false];
+                return ['server' => null, 'mutated' => false, 'cleanup_target' => false];
             }
 
             $server = Server::query()->lockForUpdate()->find($lockedTransfer->server_id);
             $targetAllocation = Allocation::query()->lockForUpdate()->find($lockedTransfer->target_allocation_id);
 
             $fail = function (string $error) use ($lockedTransfer, $server): array {
-                $lockedTransfer->update(['status' => 'failed', 'error' => $error]);
+                $this->failLockedTransfer($lockedTransfer, $server, $error);
 
-                if ($server && $server->status === 'transferring') {
-                    $server->update(['status' => 'offline']);
-                }
-
-                return ['server' => null, 'mutated' => true];
+                return [
+                    'server' => null,
+                    'mutated' => true,
+                    'cleanup_target' => $lockedTransfer->target_prepared_at !== null,
+                ];
             };
 
             if (! $server || ! $targetAllocation) {
@@ -154,15 +208,7 @@ class ServerTransferService
                 return $fail('Server is no longer on the source node.');
             }
 
-            $assignedViaServer = Server::query()
-                ->where('allocation_id', $targetAllocation->id)
-                ->where('id', '!=', $server->id)
-                ->exists();
-
-            $assignedViaAllocation = $targetAllocation->server_id !== null
-                && $targetAllocation->server_id !== $server->id;
-
-            if ($assignedViaServer || $assignedViaAllocation) {
+            if ($targetAllocation->isAssignedToAnotherServer($server->id)) {
                 return $fail('Target allocation is already assigned to another server.');
             }
 
@@ -186,11 +232,17 @@ class ServerTransferService
                 ->where('id', '!=', $lockedTransfer->target_allocation_id)
                 ->update(['server_id' => null]);
 
-            return ['server' => $server, 'mutated' => true];
+            return ['server' => $server, 'mutated' => true, 'cleanup_target' => false];
         });
 
         if ($result['mutated']) {
             $transfer->refresh();
+        }
+
+        if ($result['cleanup_target']) {
+            $this->notifyNodeCancel($transfer, 'targetNode');
+
+            return;
         }
 
         $server = $result['server'];
@@ -226,6 +278,10 @@ class ServerTransferService
             $update['archive_size_bytes'] = (int) $payload['transfer_archive_size'];
         }
 
+        if (isset($payload['transfer_archive_sha256']) && is_string($payload['transfer_archive_sha256'])) {
+            $update['archive_sha256'] = strtolower($payload['transfer_archive_sha256']);
+        }
+
         if (isset($payload['transfer_error'])) {
             $update['error'] = $payload['transfer_error'];
         }
@@ -235,57 +291,50 @@ class ServerTransferService
 
     private function notifySourceDaemon(Server $server, ServerTransfer $transfer): void
     {
-        $callbackToken = $server->node->credential?->daemon_callback_token;
+        $server->loadMissing('node.credential');
+        $sourceNode = $server->node;
 
-        if (! $callbackToken) {
+        if (! $sourceNode) {
+            $this->failActiveTransfer($transfer, 'Source node no longer exists.');
+
             return;
         }
 
         try {
-            $url = $server->node->daemonUrl(
-                sprintf('/api/daemon/servers/%d/transfer', $server->id),
-            );
+            $response = $this->postTransferAction($sourceNode, $server->id, [
+                'action' => 'archive',
+                'transfer_id' => $transfer->id,
+            ]);
 
-            Http::timeout(10)
-                ->withoutRedirecting()
-                ->withToken($callbackToken)
-                ->post($url, [
-                    'action' => 'archive',
-                    'transfer_id' => $transfer->id,
-                    'panel_version' => config('app.version'),
-                    'protocol_version' => config('app.protocol_version'),
-                    'uuid' => $server->node->daemon_uuid,
-                ]);
+            if (! $response || ! $response->successful()) {
+                $message = $this->extractDaemonErrorMessage(
+                    $response,
+                    'Could not reach the source daemon.',
+                );
+                $this->failActiveTransfer($transfer, $message);
+            }
         } catch (Throwable) {
-            $transfer->update(['status' => 'failed', 'error' => 'Could not reach the source daemon.']);
-            $server->update(['status' => 'offline']);
+            $this->failActiveTransfer($transfer, 'Could not reach the source daemon.');
         }
     }
 
-    private function notifySourceDaemonCancel(Server $server, ServerTransfer $transfer): void
+    private function notifyNodeCancel(ServerTransfer $transfer, string $relation): void
     {
-        $server->loadMissing('node.credential');
-        $callbackToken = $server->node->credential?->daemon_callback_token;
+        $node = match ($relation) {
+            'sourceNode' => $transfer->sourceNode()->with('credential')->first(),
+            'targetNode' => $transfer->targetNode()->with('credential')->first(),
+            default => null,
+        };
 
-        if (! $callbackToken) {
+        if (! $node) {
             return;
         }
 
         try {
-            $url = $server->node->daemonUrl(
-                sprintf('/api/daemon/servers/%d/transfer', $server->id),
-            );
-
-            Http::timeout(10)
-                ->withoutRedirecting()
-                ->withToken($callbackToken)
-                ->post($url, [
-                    'action' => 'cancel',
-                    'transfer_id' => $transfer->id,
-                    'panel_version' => config('app.version'),
-                    'protocol_version' => config('app.protocol_version'),
-                    'uuid' => $server->node->daemon_uuid,
-                ]);
+            $this->postTransferAction($node, $transfer->server_id, [
+                'action' => 'cancel',
+                'transfer_id' => $transfer->id,
+            ]);
         } catch (Throwable) {
             // Best effort.
         }
@@ -293,8 +342,230 @@ class ServerTransferService
 
     private function initiateTransferToTarget(ServerTransfer $transfer): void
     {
-        // The transfer of the archive from source → target is handled by the daemons directly.
-        // The source daemon pushes the archive to the target daemon.
+        /** @var array{ready: bool, cleanup_source: bool, transfer?: ServerTransfer, server?: Server, sourceNode?: Node, targetNode?: Node, targetAllocation?: Allocation} $plan */
+        $plan = DB::transaction(function () use ($transfer): array {
+            $lockedTransfer = ServerTransfer::query()->lockForUpdate()->find($transfer->id);
+
+            if (! $lockedTransfer || ! $lockedTransfer->isActive() || $lockedTransfer->target_prepared_at !== null) {
+                return ['ready' => false, 'cleanup_source' => false];
+            }
+
+            $server = Server::query()->lockForUpdate()->find($lockedTransfer->server_id);
+            $targetNode = Node::query()->with('credential')->find($lockedTransfer->target_node_id);
+            $sourceNode = Node::query()->with('credential')->find($lockedTransfer->source_node_id);
+            $targetAllocation = Allocation::query()->lockForUpdate()->find($lockedTransfer->target_allocation_id);
+
+            $fail = function (string $error) use ($lockedTransfer, $server): array {
+                $this->failLockedTransfer($lockedTransfer, $server, $error);
+
+                return ['ready' => false, 'cleanup_source' => true];
+            };
+
+            if (! $server || $server->node_id !== $lockedTransfer->source_node_id) {
+                return $fail('Server is no longer on the source node.');
+            }
+
+            if ($server->status !== 'transferring') {
+                return $fail('Server is no longer in transferring state.');
+            }
+
+            if (! $sourceNode || ! $sourceNode->daemon_uuid || ! $sourceNode->credential?->daemon_callback_token) {
+                return $fail('Source node is not configured for daemon communication.');
+            }
+
+            if (! $targetNode || ! $targetNode->isOnline()) {
+                return $fail('The target node is not online.');
+            }
+
+            if (! $targetNode->daemon_uuid || ! $targetNode->credential?->daemon_callback_token) {
+                return $fail('Target node is not configured for daemon communication.');
+            }
+
+            if (! $targetAllocation) {
+                return $fail('Target allocation is no longer valid for the target node.');
+            }
+
+            $unavailabilityReason = $targetAllocation->unavailabilityReason($targetNode->id, $server->id);
+
+            if ($unavailabilityReason !== null) {
+                return $fail($unavailabilityReason);
+            }
+
+            $sha256 = $lockedTransfer->archive_sha256;
+            if (! is_string($sha256) || preg_match('/^[0-9a-f]{64}$/', $sha256) !== 1) {
+                return $fail('Transfer archive checksum is missing or invalid.');
+            }
+
+            $lockedTransfer->update(['target_prepared_at' => now()]);
+
+            return [
+                'ready' => true,
+                'cleanup_source' => false,
+                'transfer' => $lockedTransfer,
+                'server' => $server,
+                'sourceNode' => $sourceNode,
+                'targetNode' => $targetNode,
+                'targetAllocation' => $targetAllocation,
+            ];
+        });
+
+        $transfer->refresh();
+
+        if (! $plan['ready']) {
+            if ($plan['cleanup_source']) {
+                $this->notifyNodeCancel($transfer, 'sourceNode');
+            }
+
+            return;
+        }
+
+        $server = $plan['server'];
+        $sourceNode = $plan['sourceNode'];
+        $targetNode = $plan['targetNode'];
+        $targetAllocation = $plan['targetAllocation'];
+        $lockedTransfer = $plan['transfer'];
+
+        $targetServer = clone $server;
+        $targetServer->node_id = $targetNode->id;
+        $targetServer->allocation_id = $targetAllocation->id;
+        $targetServer->status = 'offline';
+        $targetServer->setRelation('node', $targetNode);
+        $targetServer->setRelation('allocation', $targetAllocation);
+
+        $serverPayload = $this->serverConfigurationService->payload($targetServer);
+        $transferToken = bin2hex(random_bytes(32));
+
+        try {
+            $prepareResponse = $this->postTransferAction($targetNode, $server->id, [
+                'action' => 'prepare',
+                'transfer_id' => $lockedTransfer->id,
+                'transfer_token' => $transferToken,
+                'token_ttl_seconds' => 3600,
+                'expected_size' => (int) ($lockedTransfer->archive_size_bytes ?? 0),
+                'archive_sha256' => $lockedTransfer->archive_sha256,
+                'server' => $serverPayload,
+            ], 15);
+
+            if (! $prepareResponse || ! $prepareResponse->successful()) {
+                $this->abortOrchestration(
+                    $transfer,
+                    $this->extractDaemonErrorMessage($prepareResponse, 'Target daemon rejected transfer preparation.'),
+                );
+
+                return;
+            }
+        } catch (Throwable) {
+            $this->abortOrchestration($transfer, 'Could not reach the target daemon to prepare the transfer.');
+
+            return;
+        }
+
+        try {
+            $receiveUrl = $targetNode->daemonUrl(
+                sprintf('/api/daemon/servers/%d/transfer/receive', $server->id),
+            );
+
+            $pushResponse = $this->postTransferAction($sourceNode, $server->id, [
+                'action' => 'push',
+                'transfer_id' => $lockedTransfer->id,
+                'target_url' => $receiveUrl,
+                'transfer_token' => $transferToken,
+                'target_protocol_version' => (int) config('app.protocol_version'),
+            ], 15);
+
+            if (! $pushResponse || ! $pushResponse->successful()) {
+                $this->abortOrchestration(
+                    $transfer,
+                    $this->extractDaemonErrorMessage($pushResponse, 'Source daemon rejected the transfer push.'),
+                );
+            }
+        } catch (Throwable) {
+            $this->abortOrchestration($transfer, 'Could not instruct the source daemon to push the transfer archive.');
+        }
+    }
+
+    private function abortOrchestration(ServerTransfer $transfer, string $error): void
+    {
+        $this->failActiveTransfer($transfer, $error);
+        $this->notifyNodeCancel($transfer, 'sourceNode');
+        $this->notifyNodeCancel($transfer, 'targetNode');
+    }
+
+    private function failActiveTransfer(ServerTransfer $transfer, string $error): void
+    {
+        DB::transaction(function () use ($transfer, $error): void {
+            $lockedTransfer = ServerTransfer::query()->lockForUpdate()->find($transfer->id);
+
+            if (! $lockedTransfer || ! $lockedTransfer->isActive()) {
+                return;
+            }
+
+            $server = Server::query()->lockForUpdate()->find($lockedTransfer->server_id);
+            $this->failLockedTransfer($lockedTransfer, $server, $error);
+        });
+
+        $transfer->refresh();
+    }
+
+    private function failLockedTransfer(ServerTransfer $lockedTransfer, ?Server $server, string $error): void
+    {
+        $lockedTransfer->update([
+            'status' => 'failed',
+            'error' => $error,
+        ]);
+
+        $this->restoreTransferringServerOffline($server);
+    }
+
+    private function restoreTransferringServerOffline(?Server $server): void
+    {
+        if ($server && $server->status === 'transferring') {
+            $server->update(['status' => 'offline']);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function postTransferAction(
+        Node $node,
+        int $serverId,
+        array $payload,
+        int $timeoutSeconds = 10,
+    ): ?Response {
+        $node->loadMissing('credential');
+        $callbackToken = $node->credential?->daemon_callback_token;
+        $daemonUuid = $node->daemon_uuid;
+
+        if (! $callbackToken || ! $daemonUuid) {
+            return null;
+        }
+
+        $url = $node->daemonUrl(
+            sprintf('/api/daemon/servers/%d/transfer', $serverId),
+        );
+
+        return Http::timeout($timeoutSeconds)
+            ->withoutRedirecting()
+            ->acceptJson()
+            ->withToken($callbackToken)
+            ->post($url, [
+                ...$payload,
+                'panel_version' => config('app.version'),
+                'protocol_version' => config('app.protocol_version'),
+                'uuid' => $daemonUuid,
+            ]);
+    }
+
+    private function extractDaemonErrorMessage(?Response $response, string $fallback): string
+    {
+        if (! $response) {
+            return $fallback;
+        }
+
+        $message = $response->json('message');
+
+        return is_string($message) && $message !== '' ? $message : $fallback;
     }
 
     private function pushToTargetDaemon(Server $server): void
@@ -326,6 +597,11 @@ class ServerTransferService
     private function deleteFromSourceDaemon(ServerTransfer $transfer): void
     {
         $sourceNode = $transfer->sourceNode;
+
+        if (! $sourceNode) {
+            return;
+        }
+
         $sourceNode->loadMissing('credential');
 
         $callbackToken = $sourceNode->credential?->daemon_callback_token;

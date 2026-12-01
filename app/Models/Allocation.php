@@ -66,6 +66,19 @@ class Allocation extends Model
         });
     }
 
+    public function isAssignedToAnotherServer(?int $exceptServerId = null): bool
+    {
+        $assignedViaServer = Server::query()
+            ->where('allocation_id', $this->id)
+            ->when(
+                $exceptServerId !== null,
+                fn (Builder $query) => $query->where('id', '!=', $exceptServerId),
+            )
+            ->exists();
+
+        return $assignedViaServer || ($this->server_id !== null && $this->server_id !== $exceptServerId);
+    }
+
     public function isReservedByActiveTransfer(?int $exceptServerId = null): bool
     {
         return ServerTransfer::query()
@@ -76,6 +89,23 @@ class Allocation extends Model
                 fn ($query) => $query->where('server_id', '!=', $exceptServerId),
             )
             ->exists();
+    }
+
+    public function unavailabilityReason(int $nodeId, ?int $exceptServerId = null): ?string
+    {
+        if ($this->node_id !== $nodeId) {
+            return 'The selected allocation does not belong to the selected node.';
+        }
+
+        if ($this->isAssignedToAnotherServer($exceptServerId)) {
+            return 'The selected allocation is already assigned to another server.';
+        }
+
+        if ($this->isReservedByActiveTransfer($exceptServerId)) {
+            return 'The selected allocation is reserved for an in-progress server transfer.';
+        }
+
+        return null;
     }
 
     protected function casts(): array

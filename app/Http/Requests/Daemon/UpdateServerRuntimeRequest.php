@@ -35,6 +35,7 @@ class UpdateServerRuntimeRequest extends FormRequest
             'transfer_status' => ['nullable', 'string', 'in:archiving,transferring,extracting,completing,completed,failed'],
             'transfer_progress' => ['nullable', 'integer', 'min:0', 'max:100'],
             'transfer_archive_size' => ['nullable', 'integer', 'min:0'],
+            'transfer_archive_sha256' => ['nullable', 'string', 'size:64', 'regex:/^[0-9a-fA-F]{64}$/'],
             'transfer_error' => ['nullable', 'string', 'max:65535'],
         ];
     }

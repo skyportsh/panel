@@ -15,7 +15,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
         'target_node_id',
         'target_allocation_id',
         'archive_size_bytes',
+        'archive_sha256',
         'progress',
+        'target_prepared_at',
         'status',
         'error',
     ]),
@@ -66,6 +68,7 @@ class ServerTransfer extends Model
             'target_allocation_id' => 'integer',
             'archive_size_bytes' => 'integer',
             'progress' => 'integer',
+            'target_prepared_at' => 'datetime',
         ];
     }
 }
