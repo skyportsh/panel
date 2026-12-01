@@ -6,7 +6,7 @@ use InvalidArgumentException;
 
 class PanelVersionService
 {
-    public const int PROTOCOL_VERSION = 1;
+    public const int PROTOCOL_VERSION = 2;
 
     public function current(): string
     {

@@ -55,7 +55,7 @@ return [
 
     'version' => env('APP_VERSION') ?: (json_decode((string) @file_get_contents(__DIR__.'/../composer.json'), true)['version'] ?? '1.0.0-dev'),
 
-    'protocol_version' => 1,
+    'protocol_version' => 2,
 
     /*
     |--------------------------------------------------------------------------

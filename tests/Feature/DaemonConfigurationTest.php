@@ -7,6 +7,7 @@ use App\Models\NodeCredential;
 use App\Models\Server;
 use App\Models\User;
 use App\Services\NodeConfigurationService;
+use App\Services\PanelVersionService;
 use Illuminate\Support\Env;
 
 use function Pest\Laravel\postJson;
@@ -415,7 +416,7 @@ test('app version config falls back to composer.json version when APP_VERSION is
         $appConfig = require base_path('config/app.php');
 
         expect($appConfig['version'])->toBe($composer['version']);
-        expect($appConfig['protocol_version'])->toBe(1);
+        expect($appConfig['protocol_version'])->toBe(2)->toBe(PanelVersionService::PROTOCOL_VERSION);
     } finally {
         if ($previous !== null) {
             $repository->set('APP_VERSION', $previous);
