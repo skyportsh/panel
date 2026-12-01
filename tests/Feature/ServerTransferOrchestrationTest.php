@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Requests\Daemon\UpdateServerRuntimeRequest;
+use App\Jobs\CleanupTransferSource;
 use App\Models\Allocation;
 use App\Models\Cargo;
 use App\Models\Location;
@@ -9,9 +10,11 @@ use App\Models\NodeCredential;
 use App\Models\Server;
 use App\Models\ServerTransfer;
 use App\Models\User;
+use App\Services\NodeHeartbeatService;
 use App\Services\PanelVersionService;
 use App\Services\ServerRuntimeUpdateService;
 use App\Services\ServerTransferService;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Validator;
@@ -548,6 +551,7 @@ test('admin can poll the latest transfer progress as json', function () {
         ->assertJsonPath('transfer.bytes_done', 2048)
         ->assertJsonPath('transfer.bytes_total', 4096)
         ->assertJsonPath('transfer.bytes_per_second', 1024)
+        ->assertJsonPath('transfer.source_cleanup', null)
         ->assertJsonPath('transfer.source_node', $fixture['sourceNode']->name)
         ->assertJsonPath('transfer.target_node', $fixture['targetNode']->name);
 });
@@ -596,3 +600,228 @@ test('completed callback finalises byte metrics and clears the transfer rate', f
         ->and($transfer->bytes_per_second)->toBeNull()
         ->and($fixture['server']->fresh()->node_id)->toBe($fixture['targetNode']->id);
 });
+
+function completedTransferFixture(array $transferAttributes = []): array
+{
+    $fixture = createTransferTestFixture();
+    $fixture['server']->update([
+        'node_id' => $fixture['targetNode']->id,
+        'allocation_id' => $fixture['targetAllocation']->id,
+    ]);
+
+    $fixture['transfer'] = ServerTransfer::factory()->create([
+        'server_id' => $fixture['server']->id,
+        'source_node_id' => $fixture['sourceNode']->id,
+        'target_node_id' => $fixture['targetNode']->id,
+        'target_allocation_id' => $fixture['targetAllocation']->id,
+        'status' => 'completed',
+        'progress' => 100,
+        ...$transferAttributes,
+    ]);
+
+    return $fixture;
+}
+
+function recordSourceHeartbeat(Node $node): void
+{
+    app(NodeHeartbeatService::class)->record('source-secret', [
+        'uuid' => $node->daemon_uuid,
+        'version' => '1.0.0',
+        'protocol_version' => config('app.protocol_version'),
+    ]);
+}
+
+test('a completed transfer purges the server and its files from the source node', function () {
+    Http::fake([
+        'http://source-node.example.test:2800/*' => Http::response(['ok' => true, 'volume_purged' => true]),
+        '*' => Http::response(['ok' => true]),
+    ]);
+    $fixture = createTransferTestFixture();
+    $fixture['server']->update(['status' => 'transferring']);
+
+    $transfer = ServerTransfer::factory()->create([
+        'server_id' => $fixture['server']->id,
+        'source_node_id' => $fixture['sourceNode']->id,
+        'target_node_id' => $fixture['targetNode']->id,
+        'target_allocation_id' => $fixture['targetAllocation']->id,
+        'status' => 'extracting',
+        'progress' => 98,
+        'target_prepared_at' => now(),
+    ]);
+
+    app(ServerTransferService::class)->handleProgress($transfer, ['transfer_status' => 'completed']);
+
+    Http::assertSent(fn (Request $request): bool => $request->method() === 'DELETE'
+        && $request->url() === "http://source-node.example.test:2800/api/daemon/servers/{$fixture['server']->id}"
+        && $request['purge_volume'] === true
+        && $request->hasHeader('Authorization', 'Bearer source-callback-token-secret'));
+    Http::assertNotSent(fn (Request $request): bool => $request->method() === 'DELETE'
+        && str_contains($request->url(), 'target-node.example.test'));
+
+    $transfer->refresh();
+    expect($transfer->source_cleaned_at)->not->toBeNull()
+        ->and($transfer->source_cleanup_error)->toBeNull()
+        ->and($transfer->sourceCleanupState())->toBe(ServerTransfer::CLEANUP_REMOVED);
+});
+
+test('source cleanup failures are recorded and retried once the source node heartbeats again', function () {
+    Http::fake([
+        'http://source-node.example.test:2800/*' => Http::sequence()
+            ->push(['message' => 'A transfer is still in progress for this server.'], 409)
+            ->push(['ok' => true, 'volume_purged' => true]),
+    ]);
+    $fixture = completedTransferFixture();
+    $transfer = $fixture['transfer'];
+
+    expect(app(ServerTransferService::class)->cleanupSource($transfer))->toBeFalse();
+    $transfer->refresh();
+    expect($transfer->source_cleaned_at)->toBeNull()
+        ->and($transfer->source_cleanup_attempts)->toBe(1)
+        ->and($transfer->source_cleanup_error)->toBe('A transfer is still in progress for this server.')
+        ->and($transfer->sourceCleanupState())->toBe('retrying');
+
+    recordSourceHeartbeat($fixture['sourceNode']);
+    expect($transfer->fresh()->source_cleaned_at)->toBeNull();
+
+    $this->travel(6)->minutes();
+    recordSourceHeartbeat($fixture['sourceNode']);
+
+    $transfer->refresh();
+    expect($transfer->source_cleaned_at)->not->toBeNull()
+        ->and($transfer->source_cleanup_error)->toBeNull()
+        ->and($transfer->sourceCleanupState())->toBe(ServerTransfer::CLEANUP_REMOVED);
+    Http::assertSentCount(2);
+});
+
+test('the heartbeat gives up on cleanups older than thirty days', function () {
+    Http::fake();
+    $fixture = completedTransferFixture(['source_cleanup_attempts' => 3]);
+    $fixture['transfer']->forceFill([
+        'created_at' => now()->subDays(31),
+        'updated_at' => now()->subDays(31),
+    ])->save();
+
+    recordSourceHeartbeat($fixture['sourceNode']);
+
+    Http::assertNothingSent();
+    expect($fixture['transfer']->fresh()->source_cleaned_at)->toBeNull();
+});
+
+test('source cleanup keeps retrying when the source daemon ignores purge_volume', function () {
+    Http::fake(['http://source-node.example.test:2800/*' => Http::response(['ok' => true])]);
+    $fixture = completedTransferFixture();
+
+    expect(app(ServerTransferService::class)->cleanupSource($fixture['transfer']))->toBeFalse();
+
+    $transfer = $fixture['transfer']->fresh();
+    expect($transfer->source_cleaned_at)->toBeNull()
+        ->and($transfer->sourceCleanupState())->toBe('retrying')
+        ->and($transfer->source_cleanup_error)->toContain('older skyportd');
+});
+
+test('source cleanup records unreachable or unconfigured source nodes', function (string $scenario, string $expectedError) {
+    $fixture = completedTransferFixture();
+
+    if ($scenario === 'unreachable') {
+        Http::fake(fn () => throw new ConnectionException('Connection refused'));
+    } else {
+        Http::fake();
+        $fixture['sourceNode']->credential->update(['daemon_callback_token' => null]);
+    }
+
+    expect(app(ServerTransferService::class)->cleanupSource($fixture['transfer']))->toBeFalse();
+
+    $transfer = $fixture['transfer']->fresh();
+    expect($transfer->source_cleanup_error)->toBe($expectedError)
+        ->and($transfer->source_cleanup_attempts)->toBe(1);
+})->with([
+    'unreachable node' => ['unreachable', 'Could not reach the source node.'],
+    'missing credentials' => ['unconfigured', 'The source node is not configured for daemon communication.'],
+]);
+
+test('source cleanup never purges a node the server runs on again', function () {
+    Http::fake();
+    $fixture = completedTransferFixture();
+    $fixture['server']->update(['node_id' => $fixture['sourceNode']->id]);
+
+    expect(app(ServerTransferService::class)->cleanupSource($fixture['transfer']))->toBeTrue();
+
+    Http::assertNothingSent();
+    $transfer = $fixture['transfer']->fresh();
+    expect($transfer->source_cleaned_at)->not->toBeNull()
+        ->and($transfer->source_cleanup_error)->toBeNull()
+        ->and($transfer->sourceCleanupState())->toBe(ServerTransfer::CLEANUP_KEPT);
+});
+
+test('source cleanup waits while the server is being transferred back to the source node', function () {
+    Http::fake();
+    $fixture = completedTransferFixture();
+    ServerTransfer::factory()->create([
+        'server_id' => $fixture['server']->id,
+        'source_node_id' => $fixture['targetNode']->id,
+        'target_node_id' => $fixture['sourceNode']->id,
+        'target_allocation_id' => $fixture['sourceAllocation']->id,
+        'status' => 'transferring',
+    ]);
+
+    expect(app(ServerTransferService::class)->cleanupSource($fixture['transfer']))->toBeFalse();
+
+    Http::assertNothingSent();
+    expect($fixture['transfer']->fresh()->source_cleaned_at)->toBeNull();
+});
+
+test('a transfer back to a node cannot start while the previous copy there is still being removed', function () {
+    Http::fake();
+    $fixture = completedTransferFixture();
+    $fixture['sourceAllocation']->update(['server_id' => null]);
+
+    expect(fn () => app(ServerTransferService::class)->initiate(
+        $fixture['server'],
+        $fixture['sourceNode']->id,
+        $fixture['sourceAllocation']->id,
+    ))->toThrow(HttpException::class, 'still being removed');
+
+    $fixture['transfer']->update(['source_cleaned_at' => now(), 'source_cleanup_outcome' => ServerTransfer::CLEANUP_REMOVED]);
+
+    expect(app(ServerTransferService::class)->initiate(
+        $fixture['server'],
+        $fixture['sourceNode']->id,
+        $fixture['sourceAllocation']->id,
+    )->status)->toBe('archiving');
+});
+
+test('the cleanup job backs off while the source node is unreachable', function () {
+    Http::fake(['http://source-node.example.test:2800/*' => Http::response(['message' => 'down'], 503)]);
+    $fixture = completedTransferFixture();
+
+    $job = (new CleanupTransferSource($fixture['transfer']->id))->withFakeQueueInteractions();
+    $job->handle(app(ServerTransferService::class));
+
+    $job->assertReleased(delay: 15);
+});
+
+test('the cleanup job finishes without releasing once the source is clean', function () {
+    Http::fake(['http://source-node.example.test:2800/*' => Http::response(['ok' => true, 'volume_purged' => true])]);
+    $fixture = completedTransferFixture();
+
+    $job = (new CleanupTransferSource($fixture['transfer']->id))->withFakeQueueInteractions();
+    $job->handle(app(ServerTransferService::class));
+
+    $job->assertNotReleased();
+    expect($fixture['transfer']->fresh()->sourceCleanupState())->toBe(ServerTransfer::CLEANUP_REMOVED);
+});
+
+test('admin transfer status reports the source cleanup state', function (array $attributes, string $expectedState, ?string $expectedError) {
+    $fixture = completedTransferFixture($attributes);
+
+    $this->actingAs(User::factory()->create(['is_admin' => true]))
+        ->getJson(route('admin.servers.transfer.show', $fixture['server']))
+        ->assertOk()
+        ->assertJsonPath('transfer.source_cleanup', $expectedState)
+        ->assertJsonPath('transfer.source_cleanup_error', $expectedError);
+})->with([
+    'pending' => [[], 'pending', null],
+    'retrying' => [['source_cleanup_attempts' => 2, 'source_cleanup_error' => 'Could not reach the source node.'], 'retrying', 'Could not reach the source node.'],
+    'removed' => [['source_cleaned_at' => now(), 'source_cleanup_outcome' => 'removed'], 'removed', null],
+    'kept' => [['source_cleaned_at' => now(), 'source_cleanup_outcome' => 'kept'], 'kept', null],
+]);

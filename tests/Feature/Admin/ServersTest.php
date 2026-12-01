@@ -461,7 +461,8 @@ test('admin can delete a server and remove it from skyportd', function () {
         return $request->method() === 'DELETE'
             && $request->url() === "http://node.example.com:2800/api/daemon/servers/{$server->id}"
             && $request->hasHeader('Authorization', 'Bearer callback-token')
-            && $request['uuid'] === '550e8400-e29b-41d4-a716-446655440003';
+            && $request['uuid'] === '550e8400-e29b-41d4-a716-446655440003'
+            && $request['purge_volume'] === true;
     });
 });
 

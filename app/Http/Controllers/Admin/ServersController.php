@@ -423,7 +423,7 @@ class ServersController extends Controller
     }
 
     /**
-     * @return array{id: int, status: string, is_active: bool, progress: int, bytes_done: ?int, bytes_total: ?int, bytes_per_second: ?int, error: ?string, source_node: ?string, target_node: ?string, started_at: ?string, updated_at: ?string}
+     * @return array{id: int, status: string, is_active: bool, progress: int, bytes_done: ?int, bytes_total: ?int, bytes_per_second: ?int, error: ?string, source_cleanup: ?string, source_cleanup_error: ?string, source_node: ?string, target_node: ?string, started_at: ?string, updated_at: ?string}
      */
     protected function formatTransfer(ServerTransfer $transfer): array
     {
@@ -436,6 +436,8 @@ class ServersController extends Controller
             'bytes_total' => $transfer->bytes_total,
             'bytes_per_second' => $transfer->bytes_per_second,
             'error' => $transfer->error,
+            'source_cleanup' => $transfer->sourceCleanupState(),
+            'source_cleanup_error' => $transfer->source_cleanup_error,
             'source_node' => $transfer->sourceNode?->name,
             'target_node' => $transfer->targetNode?->name,
             'started_at' => $transfer->created_at?->toIso8601String(),

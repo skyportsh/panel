@@ -2,9 +2,11 @@
 
 namespace App\Services;
 
+use App\Jobs\CleanupTransferSource;
 use App\Models\Node;
 use App\Models\NodeCredential;
 use App\Models\Server;
+use App\Models\ServerTransfer;
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
 
@@ -69,6 +71,8 @@ class NodeHeartbeatService
 
         $node = $node->fresh(['location']) ?? $node;
 
+        $this->retryPendingTransferCleanups($node);
+
         $serverIds = Server::query()
             ->where('node_id', $node->id)
             ->pluck('id')
@@ -81,6 +85,22 @@ class NodeHeartbeatService
             'node' => $node,
             'server_ids' => $serverIds,
         ];
+    }
+
+    /**
+     * A node that was unreachable when a server left it gets its cleanup
+     * retried once it reports back (at most every few minutes per transfer).
+     */
+    private function retryPendingTransferCleanups(Node $node): void
+    {
+        ServerTransfer::query()
+            ->where('source_node_id', $node->id)
+            ->where('status', 'completed')
+            ->whereNull('source_cleaned_at')
+            ->where('updated_at', '<=', Carbon::now()->subMinutes(5))
+            ->where('created_at', '>=', Carbon::now()->subDays(30))
+            ->pluck('id')
+            ->each(fn (int $transferId) => CleanupTransferSource::dispatch($transferId));
     }
 
     /**

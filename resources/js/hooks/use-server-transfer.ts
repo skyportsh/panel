@@ -9,6 +9,13 @@ import { show as showTransferRoute } from '@/routes/admin/servers/transfer';
 
 const POLL_INTERVAL_MS = 1000;
 
+/** Keep polling while the transfer runs or the old node is being cleaned up. */
+function needsPolling(transfer: ServerTransferSnapshot | null): boolean {
+    return Boolean(
+        transfer?.is_active || transfer?.source_cleanup === 'pending',
+    );
+}
+
 /**
  * Polls the latest transfer of a server while it is running, so the admin
  * sees live progress without reloading the page.
@@ -20,7 +27,7 @@ export function useServerTransfer(
     const [transfer, setTransfer] = useState<ServerTransferSnapshot | null>(
         initial,
     );
-    const [polling, setPolling] = useState(initial?.is_active ?? false);
+    const [polling, setPolling] = useState(() => needsPolling(initial));
     const wasActive = useRef(initial?.is_active ?? false);
 
     const refresh = useCallback(
@@ -41,7 +48,7 @@ export function useServerTransfer(
         const controller = new AbortController();
         refresh(controller.signal)
             .then((latest) => {
-                if (latest?.is_active) {
+                if (needsPolling(latest)) {
                     setPolling(true);
                 }
             })
@@ -65,7 +72,7 @@ export function useServerTransfer(
                 if (stopped) {
                     return;
                 }
-                if (!latest || !latest.is_active) {
+                if (!needsPolling(latest)) {
                     setPolling(false);
                     return;
                 }

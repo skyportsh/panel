@@ -1,4 +1,11 @@
-import { Check, CircleAlert, CircleCheck, CircleX } from 'lucide-react';
+import {
+    Check,
+    CircleAlert,
+    CircleCheck,
+    CircleX,
+    Info,
+    Trash2,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ServerTransferProgressBar } from '@/components/server-transfer-progress-bar';
 import { Button } from '@/components/ui/button';
@@ -91,6 +98,53 @@ function title(transfer: ServerTransferSnapshot): string {
             return 'Transfer cancelled';
         default:
             return 'Transfer failed';
+    }
+}
+
+function SourceCleanupNotice({
+    transfer,
+}: {
+    transfer: ServerTransferSnapshot;
+}) {
+    const source = transfer.source_node ?? 'the previous node';
+
+    switch (transfer.source_cleanup) {
+        case 'removed':
+            return (
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    Server files were removed from {source}.
+                </p>
+            );
+        case 'kept':
+            return (
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Info className="h-3.5 w-3.5 shrink-0" />
+                    The server runs on {source} again, so its files there were
+                    kept.
+                </p>
+            );
+        case 'retrying':
+            return (
+                <div className="flex gap-2 rounded-md border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-xs text-amber-600 dark:text-amber-400">
+                    <CircleAlert className="h-3.5 w-3.5 shrink-0" />
+                    <span className="break-words">
+                        Could not remove the old copy from {source} yet
+                        {transfer.source_cleanup_error
+                            ? ` (${transfer.source_cleanup_error})`
+                            : ''}
+                        . It is retried automatically, including when the node
+                        comes back online.
+                    </span>
+                </div>
+            );
+        default:
+            return (
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Spinner className="h-3 w-3" />
+                    Removing the old copy from {source}…
+                </p>
+            );
     }
 }
 
@@ -254,6 +308,10 @@ export function ServerTransferProgress({
                             );
                         })}
                     </ol>
+
+                    {isCompleted && transfer.source_cleanup && (
+                        <SourceCleanupNotice transfer={transfer} />
+                    )}
 
                     {transfer.error && isFailed && (
                         <div className="flex gap-2 rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive">

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Jobs\CleanupTransferSource;
 use App\Models\Allocation;
 use App\Models\Node;
 use App\Models\Server;
@@ -15,6 +16,7 @@ class ServerTransferService
 {
     public function __construct(
         private ServerConfigurationService $serverConfigurationService,
+        private ServerRemoteUpdateService $serverRemoteUpdateService,
     ) {}
 
     public function initiate(Server $server, int $targetNodeId, int $targetAllocationId): ServerTransfer
@@ -63,6 +65,19 @@ class ServerTransferService
                 ! $targetNode->daemon_uuid || ! $targetNode->credential?->daemon_callback_token,
                 422,
                 'The target node is not configured for daemon communication.',
+            );
+
+            $previousCopyPending = ServerTransfer::query()
+                ->where('server_id', $lockedServer->id)
+                ->where('source_node_id', $targetNodeId)
+                ->where('status', 'completed')
+                ->whereNull('source_cleaned_at')
+                ->exists();
+
+            abort_if(
+                $previousCopyPending,
+                422,
+                'The previous copy of this server is still being removed from the target node. Try again once that cleanup has finished.',
             );
 
             $targetAllocation = Allocation::query()->lockForUpdate()->findOrFail($targetAllocationId);
@@ -264,7 +279,99 @@ class ServerTransferService
 
         $this->pushToTargetDaemon($server);
 
-        $this->deleteFromSourceDaemon($transfer);
+        CleanupTransferSource::dispatch($transfer->id);
+    }
+
+    /**
+     * Deletes a transferred server and its files from the node it left.
+     * Returns true once nothing is left to do, false to retry later.
+     *
+     * The decision is taken under row locks; a transfer back to the source
+     * node cannot start while this cleanup is pending (see initiate()).
+     */
+    public function cleanupSource(ServerTransfer $transfer): bool
+    {
+        $decision = DB::transaction(function () use ($transfer): string {
+            $lockedTransfer = ServerTransfer::query()->lockForUpdate()->find($transfer->id);
+
+            if (! $lockedTransfer || $lockedTransfer->status !== 'completed' || $lockedTransfer->source_cleaned_at !== null) {
+                return 'done';
+            }
+
+            $server = Server::query()->lockForUpdate()->find($lockedTransfer->server_id);
+
+            if ($server && $server->node_id === $lockedTransfer->source_node_id) {
+                $lockedTransfer->update([
+                    'source_cleaned_at' => now(),
+                    'source_cleanup_outcome' => ServerTransfer::CLEANUP_KEPT,
+                    'source_cleanup_error' => null,
+                ]);
+
+                return 'done';
+            }
+
+            $returningTransferIsActive = ServerTransfer::query()
+                ->where('server_id', $lockedTransfer->server_id)
+                ->where('id', '>', $lockedTransfer->id)
+                ->where('target_node_id', $lockedTransfer->source_node_id)
+                ->whereIn('status', ServerTransfer::ACTIVE_STATUSES)
+                ->exists();
+
+            return $returningTransferIsActive ? 'wait' : 'purge';
+        });
+
+        $transfer->refresh();
+
+        if ($decision !== 'purge') {
+            return $decision === 'done';
+        }
+
+        $error = $this->purgeFromSourceNode($transfer->sourceNode()->firstOrFail(), $transfer->server_id);
+
+        if ($error === null) {
+            $transfer->update([
+                'source_cleaned_at' => now(),
+                'source_cleanup_outcome' => ServerTransfer::CLEANUP_REMOVED,
+                'source_cleanup_error' => null,
+            ]);
+
+            return true;
+        }
+
+        $transfer->increment('source_cleanup_attempts', 1, ['source_cleanup_error' => $error]);
+
+        return false;
+    }
+
+    /**
+     * The source node always exists here: deleting a node cascades to its transfers.
+     *
+     * @return string|null why the purge failed, or null once the node holds nothing of the server
+     */
+    private function purgeFromSourceNode(Node $sourceNode, int $serverId): ?string
+    {
+        try {
+            $response = $this->serverRemoteUpdateService->deleteFromNode($sourceNode, $serverId);
+        } catch (Throwable) {
+            return 'Could not reach the source node.';
+        }
+
+        if (! $response) {
+            return 'The source node is not configured for daemon communication.';
+        }
+
+        if (! $response->successful()) {
+            return $this->extractDaemonErrorMessage(
+                $response,
+                sprintf('The source node returned HTTP %d.', $response->status()),
+            );
+        }
+
+        if (! ServerRemoteUpdateService::volumeWasPurged($response)) {
+            return 'The source node runs an older skyportd that keeps server files on deletion. Update skyportd there; the cleanup is retried automatically.';
+        }
+
+        return null;
     }
 
     /**
@@ -631,43 +738,6 @@ class ServerTransferService
                     'protocol_version' => config('app.protocol_version'),
                     'server' => $this->serverConfigurationService->payload($server),
                     'uuid' => $daemonUuid,
-                ]);
-        } catch (Throwable) {
-            // Best effort.
-        }
-    }
-
-    private function deleteFromSourceDaemon(ServerTransfer $transfer): void
-    {
-        $sourceNode = $transfer->sourceNode;
-
-        if (! $sourceNode) {
-            return;
-        }
-
-        $sourceNode->loadMissing('credential');
-
-        $callbackToken = $sourceNode->credential?->daemon_callback_token;
-        $daemonUuid = $sourceNode->daemon_uuid;
-
-        if (! $callbackToken || ! $daemonUuid) {
-            return;
-        }
-
-        try {
-            $url = $sourceNode->daemonUrl(
-                sprintf('/api/daemon/servers/%d', $transfer->server_id),
-            );
-
-            Http::timeout(10)
-                ->withoutRedirecting()
-                ->withToken($callbackToken)
-                ->send('DELETE', $url, [
-                    'json' => [
-                        'panel_version' => config('app.version'),
-                        'protocol_version' => config('app.protocol_version'),
-                        'uuid' => $daemonUuid,
-                    ],
                 ]);
         } catch (Throwable) {
             // Best effort.

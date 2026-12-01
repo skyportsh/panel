@@ -12,6 +12,13 @@ export type ServerTransferStatus =
     | 'failed'
     | 'cancelled';
 
+/** Deleting the server from the node it left, once the transfer completed. */
+export type ServerTransferSourceCleanup =
+    | 'pending'
+    | 'retrying'
+    | 'removed'
+    | 'kept';
+
 /** Admin view of a transfer (`admin.servers.transfer.show`). */
 export type ServerTransferSnapshot = {
     id: number;
@@ -22,6 +29,8 @@ export type ServerTransferSnapshot = {
     bytes_total: number | null;
     bytes_per_second: number | null;
     error: string | null;
+    source_cleanup: ServerTransferSourceCleanup | null;
+    source_cleanup_error: string | null;
     source_node: string | null;
     target_node: string | null;
     started_at: string | null;
