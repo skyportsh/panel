@@ -367,3 +367,42 @@ test('client backups, databases, allocations, firewall, interconnects, workflows
     $this->withToken($token)->patchJson("/api/v1/client/servers/{$sid}/settings/general", ['name' => 'Renamed Survival'])->assertOk()->assertJsonPath('attributes.name', 'Renamed Survival');
     $this->withToken($token)->patchJson("/api/v1/client/servers/{$sid}/settings/startup", ['docker_image' => 'ghcr.io/skyport/java:21'])->assertOk();
 });
+
+test('client api upload only requests overwrite when the key grants file.update', function () {
+    Http::fake([
+        'https://node.example.com:2800/*' => Http::response(['ok' => true], 200),
+    ]);
+
+    $fixture = clientApiFixture();
+    $base = "/api/v1/client/servers/{$fixture['server']->id}/files";
+
+    $createOnly = app(ApiKeyService::class)->create($fixture['owner'], ApiKey::TYPE_CLIENT, [
+        'name' => 'Create only',
+        'permissions' => ['file.create'],
+    ]);
+
+    $this->withToken($createOnly['plainTextToken'])
+        ->post("{$base}/upload", [
+            'path' => 'plugins',
+            'file' => UploadedFile::fake()->create('a.jar', 4),
+        ], ['Accept' => 'application/json'])
+        ->assertCreated();
+
+    Http::assertSent(fn ($request) => str_contains($request->url(), 'name=a.jar')
+        && ! str_contains($request->url(), 'overwrite'));
+
+    $createAndUpdate = app(ApiKeyService::class)->create($fixture['owner'], ApiKey::TYPE_CLIENT, [
+        'name' => 'Create and update',
+        'permissions' => ['file.create', 'file.update'],
+    ]);
+
+    $this->withToken($createAndUpdate['plainTextToken'])
+        ->post("{$base}/upload", [
+            'path' => 'plugins',
+            'file' => UploadedFile::fake()->create('b.jar', 4),
+        ], ['Accept' => 'application/json'])
+        ->assertCreated();
+
+    Http::assertSent(fn ($request) => str_contains($request->url(), 'name=b.jar')
+        && str_contains($request->url(), '&overwrite=true'));
+});

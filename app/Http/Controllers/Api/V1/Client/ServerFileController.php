@@ -210,12 +210,15 @@ class ServerFileController extends Controller
             );
         }
 
+        $overwrite = $this->hasEffectiveServerPermission($request, $server, ServerUser::PERMISSION_FILE_UPDATE);
+
         return $this->runFilesystemCall(
             'file_upload',
             fn (): array => $this->serverFilesystemService->uploadFile(
                 $server,
                 (string) $request->validated('path', ''),
                 $file,
+                overwrite: $overwrite,
             ),
             Response::HTTP_CREATED,
         );

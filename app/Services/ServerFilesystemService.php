@@ -211,6 +211,7 @@ class ServerFilesystemService
         Server $server,
         string $path,
         UploadedFile $file,
+        bool $overwrite = false,
     ): array {
         $filename = $file->getClientOriginalName() ?: $file->getFilename();
 
@@ -225,13 +226,19 @@ class ServerFilesystemService
             );
         }
 
-        $url = $this->url($server, '/files/upload').'?'.http_build_query([
+        $query = [
             'name' => $filename,
             'panel_version' => config('app.version'),
             'protocol_version' => config('app.protocol_version'),
             'path' => $path,
             'uuid' => $daemonUuid,
-        ]);
+        ];
+
+        if ($overwrite) {
+            $query['overwrite'] = 'true';
+        }
+
+        $url = $this->url($server, '/files/upload').'?'.http_build_query($query);
 
         $realPath = $file->getRealPath();
         $stream = $realPath !== false ? fopen($realPath, 'rb') : false;

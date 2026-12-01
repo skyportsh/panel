@@ -6,6 +6,7 @@ use App\Models\Location;
 use App\Models\Node;
 use App\Models\NodeCredential;
 use App\Models\Server;
+use App\Models\ServerUser;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
@@ -289,7 +290,7 @@ test('server owner can rename move copy chmod archive extract and upload files',
         ->assertJsonPath('message', 'File uploaded successfully.');
 
     Http::assertSentCount(7);
-    Http::assertSent(fn ($request) => $request->url() === "https://node.example.com:2800/api/daemon/servers/{$dependencies['server']->id}/files/upload?name=plugin.jar&panel_version=".rawurlencode((string) config('app.version')).'&protocol_version='.config('app.protocol_version').'&path=plugins&uuid=550e8400-e29b-41d4-a716-446655440000');
+    Http::assertSent(fn ($request) => $request->url() === "https://node.example.com:2800/api/daemon/servers/{$dependencies['server']->id}/files/upload?name=plugin.jar&panel_version=".rawurlencode((string) config('app.version')).'&protocol_version='.config('app.protocol_version').'&path=plugins&uuid=550e8400-e29b-41d4-a716-446655440000&overwrite=true');
 });
 
 test('other users cannot access the files page', function () {
@@ -298,4 +299,54 @@ test('other users cannot access the files page', function () {
     actingAs(User::factory()->create());
 
     get("/server/{$dependencies['server']->id}/files")->assertForbidden();
+});
+
+test('subuser with file.create but not file.update uploads without overwrite', function () {
+    Http::fake([
+        'https://node.example.com:2800/api/daemon/servers/*/files/upload*' => Http::response(['message' => 'File uploaded successfully.', 'ok' => true]),
+    ]);
+
+    $dependencies = serverFilesDependencies();
+    $subuser = User::factory()->create();
+
+    ServerUser::factory()->create([
+        'server_id' => $dependencies['server']->id,
+        'user_id' => $subuser->id,
+        'permissions' => [ServerUser::PERMISSION_FILE_READ, ServerUser::PERMISSION_FILE_CREATE],
+    ]);
+
+    actingAs($subuser);
+
+    post("/api/client/servers/{$dependencies['server']->id}/files/upload", [
+        'path' => 'plugins',
+        'file' => UploadedFile::fake()->create('plugin.jar', 8),
+    ])->assertCreated();
+
+    Http::assertSent(fn ($request) => str_contains($request->url(), '/files/upload')
+        && ! str_contains($request->url(), 'overwrite'));
+});
+
+test('subuser with file.create and file.update uploads with overwrite', function () {
+    Http::fake([
+        'https://node.example.com:2800/api/daemon/servers/*/files/upload*' => Http::response(['message' => 'File uploaded successfully.', 'ok' => true]),
+    ]);
+
+    $dependencies = serverFilesDependencies();
+    $subuser = User::factory()->create();
+
+    ServerUser::factory()->create([
+        'server_id' => $dependencies['server']->id,
+        'user_id' => $subuser->id,
+        'permissions' => [ServerUser::PERMISSION_FILE_CREATE, ServerUser::PERMISSION_FILE_UPDATE],
+    ]);
+
+    actingAs($subuser);
+
+    post("/api/client/servers/{$dependencies['server']->id}/files/upload", [
+        'path' => 'plugins',
+        'file' => UploadedFile::fake()->create('plugin.jar', 8),
+    ])->assertCreated();
+
+    Http::assertSent(fn ($request) => str_contains($request->url(), '/files/upload')
+        && str_contains($request->url(), '&overwrite=true'));
 });

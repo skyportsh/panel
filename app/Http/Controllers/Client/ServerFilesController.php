@@ -337,6 +337,7 @@ class ServerFilesController extends Controller
                     $server,
                     (string) $request->validated('path', ''),
                     $file,
+                    overwrite: $this->hasServerPermission($request, $server, ServerUser::PERMISSION_FILE_UPDATE),
                 ),
                 HttpResponse::HTTP_CREATED,
             );
