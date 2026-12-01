@@ -10,6 +10,10 @@ use Illuminate\Validation\ValidationException;
 
 class ServerInterconnectService
 {
+    public function __construct(
+        private ServerRemoteUpdateService $serverRemoteUpdateService,
+    ) {}
+
     public function create(Server $server, User $actor, string $name): Interconnect
     {
         $interconnect = DB::transaction(function () use ($server, $actor, $name): ?Interconnect {
@@ -43,12 +47,14 @@ class ServerInterconnectService
             ]);
         }
 
+        $this->syncServers([$server->id]);
+
         return $interconnect->load('servers:id,name,status');
     }
 
     public function join(Server $server, User $actor, Interconnect $interconnect): bool
     {
-        return DB::transaction(function () use ($server, $actor, $interconnect): bool {
+        $alreadyMember = DB::transaction(function () use ($server, $actor, $interconnect): bool {
             $lockedServer = Server::query()->lockForUpdate()->findOrFail($server->id);
             $this->authorizeOwnerOrAdmin($actor, $lockedServer);
             $this->authorizeInterconnectAccess($lockedServer, $interconnect);
@@ -61,6 +67,12 @@ class ServerInterconnectService
 
             return false;
         });
+
+        if (! $alreadyMember) {
+            $this->syncServers([$server->id]);
+        }
+
+        return $alreadyMember;
     }
 
     /**
@@ -73,13 +85,11 @@ class ServerInterconnectService
 
         $interconnect->servers()->detach($server->id);
 
-        if ($interconnect->servers()->count() === 0) {
-            $interconnect->delete();
+        $deleted = $this->deleteIfEmpty($interconnect);
 
-            return true;
-        }
+        $this->syncServers([$server->id]);
 
-        return false;
+        return $deleted;
     }
 
     /**
@@ -124,6 +134,10 @@ class ServerInterconnectService
             return [false, $lockedTargetServer->name];
         });
 
+        if (! $alreadyMember) {
+            $this->syncServers([$targetServerId]);
+        }
+
         return [
             'alreadyMember' => $alreadyMember,
             'targetServerName' => $targetServerName,
@@ -148,6 +162,28 @@ class ServerInterconnectService
 
         $interconnect->servers()->detach($targetServer->id);
 
+        $deleted = $this->deleteIfEmpty($interconnect);
+
+        $this->syncServers([$targetServer->id]);
+
+        return $deleted;
+    }
+
+    public function delete(Server $server, User $actor, Interconnect $interconnect): void
+    {
+        $this->authorizeOwnerOrAdmin($actor, $server);
+        $this->authorizeInterconnectAccess($server, $interconnect);
+
+        /** @var list<int> $memberServerIds */
+        $memberServerIds = $interconnect->servers()->pluck('servers.id')->all();
+
+        $interconnect->delete();
+
+        $this->syncServers($memberServerIds);
+    }
+
+    private function deleteIfEmpty(Interconnect $interconnect): bool
+    {
         if ($interconnect->servers()->count() === 0) {
             $interconnect->delete();
 
@@ -157,12 +193,18 @@ class ServerInterconnectService
         return false;
     }
 
-    public function delete(Server $server, User $actor, Interconnect $interconnect): void
+    /**
+     * Push the updated configuration (including interconnect membership) to skyportd for each affected server.
+     *
+     * @param  array<int, int>  $serverIds
+     */
+    private function syncServers(array $serverIds): void
     {
-        $this->authorizeOwnerOrAdmin($actor, $server);
-        $this->authorizeInterconnectAccess($server, $interconnect);
-
-        $interconnect->delete();
+        Server::query()
+            ->whereIn('id', array_values(array_unique($serverIds)))
+            ->with(['allocation', 'cargo', 'node.credential', 'user'])
+            ->get()
+            ->each(fn (Server $server): bool => $this->serverRemoteUpdateService->push($server));
     }
 
     public function authorizeInterconnectAccess(Server $server, Interconnect $interconnect): void

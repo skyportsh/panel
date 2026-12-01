@@ -10,6 +10,8 @@ use App\Models\Server;
 use App\Models\ServerUser;
 use App\Models\User;
 use App\Services\ServerConfigurationService;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
 
 use function Pest\Laravel\actingAs;
@@ -17,11 +19,18 @@ use function Pest\Laravel\delete;
 use function Pest\Laravel\get;
 use function Pest\Laravel\post;
 
+beforeEach(function () {
+    Http::fake([
+        'https://node.example.com:2800/*' => Http::response(['ok' => true]),
+    ]);
+});
+
 function interconnectTestDependencies(): array
 {
     $location = Location::factory()->create();
     $node = Node::factory()->create([
         'daemon_port' => 2800,
+        'daemon_uuid' => '550e8400-e29b-41d4-a716-446655440000',
         'fqdn' => 'node.example.com',
         'location_id' => $location->id,
         'use_ssl' => true,
@@ -463,4 +472,40 @@ test('interconnects are included in server sync payload', function () {
     expect($payload)->toHaveKey('interconnects');
     expect($payload['interconnects'])->toHaveCount(1);
     expect($payload['interconnects'][0]['name'])->toBe('sync-net');
+});
+
+function interconnectSyncsFor(int $serverId): Collection
+{
+    return Http::recorded()
+        ->map(fn (array $pair) => $pair[0])
+        ->filter(fn ($request) => $request->url() === 'https://node.example.com:2800/api/daemon/servers/sync'
+            && ($request['server']['id'] ?? null) === $serverId)
+        ->values();
+}
+
+test('interconnect create, membership changes, and delete push config to the daemon', function () {
+    $deps = interconnectTestDependencies();
+
+    actingAs($deps['user']);
+
+    post("/server/{$deps['server']->id}/networking/interconnect", ['name' => 'sync-net'])
+        ->assertSessionHas('success', 'Interconnect created.');
+
+    $ic = Interconnect::query()->where('name', 'sync-net')->firstOrFail();
+
+    expect(collect(interconnectSyncsFor($deps['server']->id)->last()['server']['interconnects'])->pluck('id')->all())
+        ->toBe([$ic->id]);
+
+    post("/server/{$deps['server']->id}/networking/interconnect/{$ic->id}/add-server", [
+        'server_id' => $deps['secondServer']->id,
+    ])->assertSessionHas('success');
+
+    expect(collect(interconnectSyncsFor($deps['secondServer']->id)->last()['server']['interconnects'])->pluck('id')->all())
+        ->toBe([$ic->id]);
+
+    delete("/server/{$deps['server']->id}/networking/interconnect/{$ic->id}")
+        ->assertSessionHas('success', 'Interconnect deleted.');
+
+    expect(interconnectSyncsFor($deps['server']->id)->last()['server']['interconnects'])->toBe([])
+        ->and(interconnectSyncsFor($deps['secondServer']->id)->last()['server']['interconnects'])->toBe([]);
 });
