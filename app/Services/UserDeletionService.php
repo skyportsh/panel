@@ -94,12 +94,13 @@ class UserDeletionService
                 $notifiedServerIds,
                 $isFinalAttempt,
             ): ?array {
-                $lockedUserIds = User::query()
+                $lockedUsers = User::query()
                     ->whereIn('id', $normalizedIds)
                     ->orderBy('id')
                     ->lockForUpdate()
-                    ->pluck('id')
-                    ->all();
+                    ->get(['id', 'email']);
+
+                $lockedUserIds = $lockedUsers->pluck('id')->all();
 
                 if ($lockedUserIds === []) {
                     return [
@@ -155,6 +156,27 @@ class UserDeletionService
                             'identifier' => (string) $keyRecord->identifier,
                             'token_hash' => (string) $keyRecord->token_hash,
                         ];
+                    }
+                }
+
+                $resetTable = config('auth.passwords.users.table', 'password_reset_tokens');
+                $resetTable = is_string($resetTable) && $resetTable !== ''
+                    ? $resetTable
+                    : 'password_reset_tokens';
+
+                $lockedUserEmails = $lockedUsers
+                    ->pluck('email')
+                    ->filter(static fn (mixed $email): bool => is_string($email) && trim($email) !== '')
+                    ->map(static fn (string $email): string => mb_strtolower(trim($email)))
+                    ->unique()
+                    ->values()
+                    ->all();
+
+                if ($lockedUserEmails !== [] && Schema::hasTable($resetTable)) {
+                    foreach (array_chunk($lockedUserEmails, 500) as $emailChunk) {
+                        DB::table($resetTable)
+                            ->whereIn(DB::raw('LOWER(email)'), $emailChunk)
+                            ->delete();
                     }
                 }
 

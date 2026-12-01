@@ -8,7 +8,9 @@ use App\Models\Server;
 use App\Models\User;
 use App\Models\UserActivity;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Password;
 
 test('profile page is displayed', function () {
     $user = User::factory()->create();
@@ -359,4 +361,48 @@ test('updating only the name does not revoke other sessions', function () {
 
     expect(DB::table('sessions')->where('id', 'other-device')->exists())->toBeTrue()
         ->and($user->refresh()->getRememberToken())->toBe('old-remember-token');
+});
+
+test('deleting an account revokes pending password reset tokens and prevents resetting a newly registered account with the same email', function () {
+    $email = 'reused@example.com';
+    $user = User::factory()->create(['email' => $email]);
+    $otherUser = User::factory()->create(['email' => 'other@example.com']);
+
+    $staleToken = Password::broker()->createToken($user);
+    $otherToken = Password::broker()->createToken($otherUser);
+
+    expect(DB::table('password_reset_tokens')->where('email', $email)->exists())->toBeTrue()
+        ->and(DB::table('password_reset_tokens')->where('email', $otherUser->email)->exists())->toBeTrue();
+
+    $this
+        ->actingAs($user)
+        ->delete(route('profile.destroy'), [
+            'password' => 'password',
+        ])
+        ->assertSessionHasNoErrors()
+        ->assertRedirect('/');
+
+    expect($user->fresh())->toBeNull()
+        ->and(DB::table('password_reset_tokens')->where('email', $email)->exists())->toBeFalse()
+        ->and(DB::table('password_reset_tokens')->where('email', $otherUser->email)->exists())->toBeTrue()
+        ->and(Password::broker()->tokenExists($otherUser, $otherToken))->toBeTrue();
+
+    $newAccount = User::factory()->create([
+        'email' => $email,
+        'password' => 'VictimNewPass123!',
+    ]);
+
+    expect(Password::broker()->tokenExists($newAccount, $staleToken))->toBeFalse();
+
+    $this
+        ->post(route('password.update'), [
+            'token' => $staleToken,
+            'email' => $email,
+            'password' => 'AttackerPass123!',
+            'password_confirmation' => 'AttackerPass123!',
+        ])
+        ->assertSessionHasErrors('email');
+
+    expect(Hash::check('VictimNewPass123!', $newAccount->refresh()->password))->toBeTrue()
+        ->and(Hash::check('AttackerPass123!', $newAccount->password))->toBeFalse();
 });

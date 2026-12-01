@@ -864,3 +864,34 @@ test('user deletion service handles already deleted user ids cleanly', function 
         'remote_failures' => 0,
     ]);
 });
+
+test('user deletion service revokes password reset tokens case-insensitively for deleted users', function () {
+    $userOne = User::factory()->create(['email' => 'BulkOne@Example.COM']);
+    $userTwo = User::factory()->create(['email' => 'bulktwo@example.com']);
+    $survivor = User::factory()->create(['email' => 'survivor@example.com']);
+
+    DB::table('password_reset_tokens')->insert([
+        [
+            'email' => 'bulkone@example.com',
+            'token' => bcrypt('token-one'),
+            'created_at' => now(),
+        ],
+        [
+            'email' => 'BULKTWO@EXAMPLE.COM',
+            'token' => bcrypt('token-two'),
+            'created_at' => now(),
+        ],
+        [
+            'email' => 'survivor@example.com',
+            'token' => bcrypt('token-survivor'),
+            'created_at' => now(),
+        ],
+    ]);
+
+    $result = app(UserDeletionService::class)->deleteByIds([$userOne->id, $userTwo->id]);
+
+    expect($result['deleted_users'])->toBe(2)
+        ->and(DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', ['bulkone@example.com'])->exists())->toBeFalse()
+        ->and(DB::table('password_reset_tokens')->whereRaw('LOWER(email) = ?', ['bulktwo@example.com'])->exists())->toBeFalse()
+        ->and(DB::table('password_reset_tokens')->where('email', 'survivor@example.com')->exists())->toBeTrue();
+});
