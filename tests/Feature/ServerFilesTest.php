@@ -8,6 +8,7 @@ use App\Models\NodeCredential;
 use App\Models\Server;
 use App\Models\ServerUser;
 use App\Models\User;
+use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -151,6 +152,29 @@ test('server owner can open and save a file', function () {
     ])
         ->assertOk()
         ->assertJsonPath('message', 'File saved successfully.');
+});
+
+test('saving a file keeps its exact whitespace and trailing newline', function () {
+    Http::fake([
+        'https://node.example.com:2800/api/daemon/servers/*/files/contents*' => Http::response([
+            'message' => 'File saved successfully.',
+            'ok' => true,
+        ]),
+    ]);
+
+    $dependencies = serverFilesDependencies();
+    $contents = "  indented: true\nmotd=Updated\n\n";
+
+    actingAs($dependencies['user']);
+
+    putJson("/api/client/servers/{$dependencies['server']->id}/files/contents", [
+        'contents' => $contents,
+        'path' => ' config.yml ',
+    ])->assertOk();
+
+    Http::assertSent(fn (Request $request): bool => $request->method() === 'PUT'
+        && $request['contents'] === $contents
+        && $request['path'] === 'config.yml');
 });
 
 test('server owner can create files and directories', function () {

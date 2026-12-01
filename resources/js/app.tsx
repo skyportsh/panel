@@ -106,7 +106,8 @@ if (typeof document !== 'undefined') {
     let lastPrefetched = '';
 
     document.addEventListener('pointerenter', (event) => {
-        const link = (event.target as HTMLElement).closest('a[href]') as HTMLAnchorElement | null;
+        if (!(event.target instanceof Element)) return;
+        const link = event.target.closest('a[href]') as HTMLAnchorElement | null;
         if (!link) return;
 
         const href = link.getAttribute('href');

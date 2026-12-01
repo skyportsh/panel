@@ -94,7 +94,7 @@ export default function CodeEditor({
     useEffect(() => {
         let mounted = true;
 
-        import('@monaco-editor/react').then((module) => {
+        import('@/lib/monaco').then((module) => {
             if (mounted) {
                 setEditorComponent(() => module.default);
             }

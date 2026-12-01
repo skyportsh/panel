@@ -25,7 +25,7 @@ class SecureHeaders
             "script-src 'self' 'nonce-{$nonce}'",
             "style-src 'self' 'unsafe-inline' https://fonts.bunny.net https://fonts.googleapis.com",
             "font-src 'self' data: https://fonts.bunny.net https://fonts.gstatic.com",
-            "img-src 'self' data: blob:",
+            "img-src 'self' data: blob: https://i.ibb.co",
             "connect-src 'self' ws: wss:",
             "base-uri 'self'",
             "form-action 'self'",

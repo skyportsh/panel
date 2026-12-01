@@ -64,7 +64,7 @@ test('web responses include secure headers and strict content security policy', 
 
         expect($directives)
             ->toHaveKey('default-src', "'self'")
-            ->toHaveKey('img-src', "'self' data: blob:")
+            ->toHaveKey('img-src', "'self' data: blob: https://i.ibb.co")
             ->toHaveKey('connect-src', "'self' ws: wss:")
             ->toHaveKey('base-uri', "'self'")
             ->toHaveKey('form-action', "'self'")
