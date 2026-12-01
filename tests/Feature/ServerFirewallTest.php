@@ -9,6 +9,7 @@ use App\Models\NodeCredential;
 use App\Models\Server;
 use App\Models\User;
 use App\Services\ServerConfigurationService;
+use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
 
 use function Pest\Laravel\actingAs;
@@ -16,11 +17,18 @@ use function Pest\Laravel\delete;
 use function Pest\Laravel\get;
 use function Pest\Laravel\post;
 
+beforeEach(function () {
+    Http::fake([
+        'https://node.example.com:2800/*' => Http::response(['ok' => true]),
+    ]);
+});
+
 function firewallTestDependencies(): array
 {
     $location = Location::factory()->create();
     $node = Node::factory()->create([
         'daemon_port' => 2800,
+        'daemon_uuid' => '550e8400-e29b-41d4-a716-446655440000',
         'fqdn' => 'node.example.com',
         'location_id' => $location->id,
         'use_ssl' => true,
@@ -242,4 +250,79 @@ test('firewall rules are included in server sync payload', function () {
     expect($payload['firewall_rules'])->toHaveCount(1);
     expect($payload['firewall_rules'][0]['protocol'])->toBe('tcp');
     expect($payload['firewall_rules'][0]['port_start'])->toBe(22);
+});
+
+test('firewall source must be a valid ip address or cidr range', function (string $source, bool $valid) {
+    $deps = firewallTestDependencies();
+
+    actingAs($deps['user']);
+
+    $response = post("/server/{$deps['server']->id}/networking/firewall", [
+        'direction' => 'inbound',
+        'action' => 'deny',
+        'protocol' => 'tcp',
+        'source' => $source,
+        'port_start' => 25565,
+    ]);
+
+    if ($valid) {
+        $response->assertSessionHasNoErrors();
+        expect(FirewallRule::query()->where('source', $source)->exists())->toBeTrue();
+    } else {
+        $response->assertSessionHasErrors('source');
+        expect(FirewallRule::query()->count())->toBe(0);
+    }
+})->with([
+    'ipv4' => ['203.0.113.5', true],
+    'ipv4 cidr' => ['10.0.0.0/8', true],
+    'any ipv4' => ['0.0.0.0/0', true],
+    'ipv6' => ['2001:db8::1', true],
+    'ipv6 cidr' => ['2001:db8::/32', true],
+    'hostname' => ['example.com', false],
+    'shell injection' => ['1.2.3.4; rm -rf /', false],
+    'bad prefix' => ['10.0.0.0/33', false],
+    'garbage' => ['not-an-ip', false],
+]);
+
+test('firewall rules are capped per server', function () {
+    $deps = firewallTestDependencies();
+
+    FirewallRule::factory()->count(50)->create(['server_id' => $deps['server']->id]);
+
+    actingAs($deps['user']);
+
+    post("/server/{$deps['server']->id}/networking/firewall", [
+        'direction' => 'inbound',
+        'action' => 'deny',
+        'protocol' => 'tcp',
+        'source' => '203.0.113.5',
+        'port_start' => 25565,
+    ])->assertSessionHasErrors('rules');
+
+    expect($deps['server']->firewallRules()->count())->toBe(50);
+});
+
+test('creating and deleting firewall rules pushes server config to the daemon', function () {
+    $deps = firewallTestDependencies();
+
+    actingAs($deps['user']);
+
+    post("/server/{$deps['server']->id}/networking/firewall", [
+        'direction' => 'inbound',
+        'action' => 'deny',
+        'protocol' => 'tcp',
+        'source' => '203.0.113.5',
+        'port_start' => 25565,
+    ])->assertSessionHas('success', 'Firewall rule created.')->assertSessionMissing('warning');
+
+    Http::assertSent(fn ($request) => $request->url() === 'https://node.example.com:2800/api/daemon/servers/sync'
+        && collect($request['server']['firewall_rules'])->pluck('source')->all() === ['203.0.113.5']);
+
+    $rule = FirewallRule::query()->firstOrFail();
+
+    delete("/server/{$deps['server']->id}/networking/firewall/{$rule->id}")
+        ->assertSessionHas('success', 'Firewall rule deleted.');
+
+    Http::assertSent(fn ($request) => $request->url() === 'https://node.example.com:2800/api/daemon/servers/sync'
+        && $request['server']['firewall_rules'] === []);
 });

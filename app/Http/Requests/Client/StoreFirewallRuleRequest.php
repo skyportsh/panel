@@ -2,12 +2,16 @@
 
 namespace App\Http\Requests\Client;
 
+use App\Models\Server;
+use App\Rules\ValidIpOrCidr;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
 
 class StoreFirewallRuleRequest extends FormRequest
 {
+    public const int MAX_RULES_PER_SERVER = 50;
+
     public function authorize(): bool
     {
         return true;
@@ -22,7 +26,7 @@ class StoreFirewallRuleRequest extends FormRequest
             'direction' => ['required', 'in:inbound,outbound'],
             'action' => ['required', 'in:allow,deny'],
             'protocol' => ['required', 'in:tcp,udp,icmp'],
-            'source' => ['required', 'string', 'max:45'],
+            'source' => ['required', 'string', 'max:49', new ValidIpOrCidr],
             'port_start' => ['nullable', 'integer', 'between:1,65535'],
             'port_end' => ['nullable', 'integer', 'between:1,65535'],
             'notes' => ['nullable', 'string', 'max:255'],
@@ -32,6 +36,16 @@ class StoreFirewallRuleRequest extends FormRequest
     public function after(): array
     {
         return [
+            function (Validator $validator): void {
+                $server = $this->route('server');
+
+                if ($server instanceof Server && $server->firewallRules()->count() >= self::MAX_RULES_PER_SERVER) {
+                    $validator->errors()->add(
+                        'rules',
+                        sprintf('A server can have at most %d firewall rules.', self::MAX_RULES_PER_SERVER),
+                    );
+                }
+            },
             function (Validator $validator): void {
                 $protocol = $this->input('protocol');
 
@@ -62,6 +76,7 @@ class StoreFirewallRuleRequest extends FormRequest
             'action.required' => 'Please select an action.',
             'protocol.required' => 'Please select a protocol.',
             'source.required' => 'Please enter a source address.',
+            'source.max' => 'The source must be a valid IPv4/IPv6 address or CIDR range.',
         ];
     }
 }

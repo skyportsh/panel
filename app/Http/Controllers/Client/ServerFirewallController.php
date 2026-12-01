@@ -8,6 +8,7 @@ use App\Http\Requests\Client\StoreFirewallRuleRequest;
 use App\Models\FirewallRule;
 use App\Models\Server;
 use App\Models\ServerUser;
+use App\Services\ServerRemoteUpdateService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Redirect;
@@ -17,6 +18,10 @@ use Inertia\Response;
 class ServerFirewallController extends Controller
 {
     use AuthorizesServerAccess;
+
+    public function __construct(
+        private ServerRemoteUpdateService $serverRemoteUpdateService,
+    ) {}
 
     public function index(Request $request, Server $server): Response
     {
@@ -54,7 +59,7 @@ class ServerFirewallController extends Controller
 
         $server->firewallRules()->create($request->validated());
 
-        return Redirect::back()->with('success', 'Firewall rule created.');
+        return $this->syncFirewall($server, 'Firewall rule created.');
     }
 
     public function destroy(Request $request, Server $server, FirewallRule $rule): RedirectResponse
@@ -69,6 +74,19 @@ class ServerFirewallController extends Controller
 
         $rule->delete();
 
-        return Redirect::back()->with('success', 'Firewall rule deleted.');
+        return $this->syncFirewall($server, 'Firewall rule deleted.');
+    }
+
+    private function syncFirewall(Server $server, string $successMessage): RedirectResponse
+    {
+        $freshServer = $server->fresh() ?? $server;
+
+        if ($this->serverRemoteUpdateService->push($freshServer)) {
+            return Redirect::back()->with('success', $successMessage);
+        }
+
+        return Redirect::back()
+            ->with('success', $successMessage)
+            ->with('warning', 'skyportd could not be updated automatically. This server will need to be synced later.');
     }
 }

@@ -10,6 +10,7 @@ use App\Http\Resources\Api\V1\FirewallRuleResource;
 use App\Models\FirewallRule;
 use App\Models\Server;
 use App\Models\ServerUser;
+use App\Services\ServerRemoteUpdateService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -18,6 +19,10 @@ class ServerFirewallController extends Controller
 {
     use AuthorizesApiServerAccess;
     use FormatsApiResponses;
+
+    public function __construct(
+        private ServerRemoteUpdateService $serverRemoteUpdateService,
+    ) {}
 
     public function index(Request $request, Server $server): JsonResponse
     {
@@ -39,10 +44,13 @@ class ServerFirewallController extends Controller
         /** @var FirewallRule $rule */
         $rule = $server->firewallRules()->create($request->validated());
 
+        $synced = $this->serverRemoteUpdateService->push($server->fresh() ?? $server);
+
         return $this->resourceResponse(
             'firewall_rule',
             FirewallRuleResource::transform($rule),
             Response::HTTP_CREATED,
+            ['daemon_synced' => $synced],
         );
     }
 
@@ -57,6 +65,8 @@ class ServerFirewallController extends Controller
         );
 
         $rule->delete();
+
+        $this->serverRemoteUpdateService->push($server->fresh() ?? $server);
 
         return $this->emptyResponse();
     }

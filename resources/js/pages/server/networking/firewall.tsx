@@ -1,5 +1,6 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
 import {
+    AlertCircle,
     Ban,
     Check,
     Plus,
@@ -12,6 +13,7 @@ import {
 } from '@/actions/App/Http/Controllers/Client/ServerFirewallController';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -484,6 +486,18 @@ export default function ServerFirewall({ server, rules }: Props) {
                 />
 
                 <div className="space-y-4">
+                    <Alert className="border-amber-500/30 bg-amber-500/5">
+                        <AlertCircle className="text-amber-500" />
+                        <AlertTitle>
+                            Firewall rules are not enforced yet
+                        </AlertTitle>
+                        <AlertDescription>
+                            Rules are saved and sent to the node, but skyportd
+                            does not apply them to network traffic yet. Do not
+                            rely on these rules to block access to this server.
+                        </AlertDescription>
+                    </Alert>
+
                     <div className="rounded-md bg-sidebar p-1">
                         <div className="flex items-center justify-between rounded-md border border-sidebar-accent bg-background px-4 py-3">
                             <div className="min-w-0 flex-1">
