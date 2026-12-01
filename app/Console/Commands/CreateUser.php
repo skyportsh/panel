@@ -13,7 +13,7 @@ class CreateUser extends Command
     protected $signature = 'user:create
                             {--name= : The name of the user}
                             {--email= : The email address}
-                            {--password= : The password}
+                            {--password= : The password (insecure: visible in shell history and the process list; omit to be prompted)}
                             {--admin : Grant administrator privileges}';
 
     protected $description = 'Create a new user account';
@@ -22,7 +22,14 @@ class CreateUser extends Command
     {
         $name = $this->option('name') ?? $this->ask('Name');
         $email = $this->option('email') ?? $this->ask('Email address');
-        $password = $this->option('password') ?? $this->secret('Password');
+        $password = $this->option('password');
+
+        if ($password !== null) {
+            $this->warn('Passing --password exposes it in your shell history and the process list. Omit it to be prompted securely, and rotate this password after first login.');
+        } else {
+            $password = $this->secret('Password (input hidden)');
+        }
+
         $isAdmin = $this->option('admin')
             || (! $this->option('no-interaction') && $this->confirm('Should this user be an administrator?', false));
 
