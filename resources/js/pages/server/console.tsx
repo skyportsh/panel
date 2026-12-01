@@ -40,12 +40,20 @@ import {
 	formatServerAddress,
 	powerActionsForState,
 } from "@/lib/server-runtime";
+import {
+	createSocketAuthLifecycle,
+	fetchServerWebsocketCredentials,
+	sendSocketAuth,
+} from "@/lib/server-websocket";
+import type {
+	ServerSocketPayload,
+	SocketAuthLifecycle,
+} from "@/lib/server-websocket";
 import { cn } from "@/lib/utils";
 import { home } from "@/routes";
 import {
 	power as powerServer,
 	console as serverConsole,
-	websocket as websocketCredentials,
 } from "@/routes/client/servers";
 import type { BreadcrumbItem } from "@/types";
 
@@ -77,14 +85,6 @@ type Props = {
 	};
 };
 
-type WebsocketCredentials = {
-	data: {
-		expires_at: string;
-		socket: string;
-		token: string;
-	};
-};
-
 type ConsoleLineTone = "default" | "error" | "input" | "system";
 
 type ConsoleLine = {
@@ -93,10 +93,7 @@ type ConsoleLine = {
 	tone: ConsoleLineTone;
 };
 
-type SocketPayload = {
-	event: string;
-	args?: unknown[];
-};
+type SocketPayload = ServerSocketPayload;
 
 type AnsiSegment = {
 	className: string;
@@ -132,25 +129,6 @@ function csrfToken(): string {
 			.querySelector('meta[name="csrf-token"]')
 			?.getAttribute("content") ?? ""
 	);
-}
-
-async function fetchWebsocketToken(
-	serverId: number,
-): Promise<WebsocketCredentials["data"]> {
-	const response = await fetch(websocketCredentials.url(serverId), {
-		headers: {
-			Accept: "application/json",
-			"X-Requested-With": "XMLHttpRequest",
-		},
-	});
-
-	if (!response.ok) {
-		throw new Error("Failed to fetch websocket credentials.");
-	}
-
-	const payload = (await response.json()) as WebsocketCredentials;
-
-	return payload.data;
 }
 
 function formatPercent(value: number): string {
@@ -607,6 +585,7 @@ export default function ServerConsole({ server }: Props) {
 		"connecting" | "requesting-logs" | "ready"
 	>("connecting");
 	const [socketError, setSocketError] = useState<string | null>(null);
+	const [socketAuthError, setSocketAuthError] = useState<string | null>(null);
 	const [consoleLines, setConsoleLines] = useState<ConsoleLine[]>([]);
 	const [runtimeUsage, setRuntimeUsage] = useState<ResourceUsage>({
 		cpuPercent: 0,
@@ -645,6 +624,7 @@ export default function ServerConsole({ server }: Props) {
 	const consolePhaseTimeoutRef = useRef<number | null>(null);
 	const lastMessageAtRef = useRef<number>(Date.now());
 	const heartbeatIntervalRef = useRef<number | null>(null);
+	const socketAuthLifecycleRef = useRef<SocketAuthLifecycle | null>(null);
 
 	const effectiveState = useMemo(() => {
 		if (
@@ -700,12 +680,16 @@ export default function ServerConsole({ server }: Props) {
 			: `${formatPercent(runtimeUsage.cpuPercent)} / ${server.cpu_limit}%`;
 	const memoryUsageLabel = `${formatMib(runtimeUsage.memoryMib)} / ${formatMib(server.memory_mib)}`;
 	const diskUsageLabel = `${formatMib(runtimeUsage.diskMib)} / ${formatMib(server.disk_mib)}`;
-	const consoleOverlayTitle = socketError
+	const consoleOverlayTitle = socketAuthError
+		? "Console authentication failed"
+		: socketError
 		? "Cannot reach the daemon"
 		: consolePhase === "connecting"
 			? "Connecting..."
 			: "Requesting console logs...";
-	const consoleOverlayDescription = socketError
+	const consoleOverlayDescription = socketAuthError
+		? `${socketAuthError} Reload the page to try again.`
+		: socketError
 		? "Waiting for connectivity..."
 		: consolePhase === "connecting"
 			? "Opening the websocket connection."
@@ -713,7 +697,9 @@ export default function ServerConsole({ server }: Props) {
 	const consoleInputPlaceholder =
 		socketConnected && consolePhase === "ready"
 			? "Type a command and press enter…"
-			: socketError
+			: socketAuthError
+				? "Console authentication failed…"
+				: socketError
 				? "Cannot reach the daemon…"
 				: "Console is reconnecting…";
 
@@ -893,24 +879,34 @@ export default function ServerConsole({ server }: Props) {
 			socketRef.current = null;
 		}
 
+		socketAuthLifecycleRef.current?.dispose();
+		socketAuthLifecycleRef.current = null;
 		setSocketConnected(false);
+		setSocketAuthError(null);
 		setConsolePhase("connecting");
 
 		try {
-			const credentials = await fetchWebsocketToken(server.id);
+			const credentials = await fetchServerWebsocketCredentials(server.id);
 			const socket = new WebSocket(credentials.socket);
 
 			socketRef.current = socket;
 
+			const authLifecycle = createSocketAuthLifecycle({
+				serverId: server.id,
+				socket,
+				onAuthFailed: (message) => {
+					setSocketAuthError(message);
+					setSocketConnected(false);
+					skipNextCloseRef.current = true;
+					socket.close();
+				},
+			});
+			socketAuthLifecycleRef.current = authLifecycle;
+
 			socket.addEventListener("open", () => {
 				setSocketError(null);
 				lastMessageAtRef.current = Date.now();
-				socket.send(
-					JSON.stringify({
-						event: "auth",
-						args: [credentials.token],
-					}),
-				);
+				sendSocketAuth(socket, credentials.token);
 
 				// Start a heartbeat that checks for stale connections.
 				if (heartbeatIntervalRef.current) {
@@ -943,6 +939,20 @@ export default function ServerConsole({ server }: Props) {
 			socket.addEventListener("message", (event) => {
 				try {
 					const payload = JSON.parse(event.data) as SocketPayload;
+					const wasAuthenticated = authLifecycle.hasAuthenticated();
+
+					if (authLifecycle.handle(payload)) {
+						lastMessageAtRef.current = Date.now();
+						return;
+					}
+
+					if (payload.event === "auth success" && wasAuthenticated) {
+						lastMessageAtRef.current = Date.now();
+						setSocketConnected(true);
+						setSocketError(null);
+						return;
+					}
+
 					handleSocketPayload(payload);
 				} catch {
 					appendConsoleLine("Received an unreadable console payload.", "error");
@@ -950,6 +960,12 @@ export default function ServerConsole({ server }: Props) {
 			});
 
 			socket.addEventListener("close", () => {
+				authLifecycle.dispose();
+
+				if (socketAuthLifecycleRef.current === authLifecycle) {
+					socketAuthLifecycleRef.current = null;
+				}
+
 				setSocketConnected(false);
 				setConsolePhase("connecting");
 				socketRef.current = null;
@@ -1010,6 +1026,9 @@ export default function ServerConsole({ server }: Props) {
 		void connect();
 
 		return () => {
+			socketAuthLifecycleRef.current?.dispose();
+			socketAuthLifecycleRef.current = null;
+
 			if (socketRef.current) {
 				skipNextCloseRef.current = true;
 				socketRef.current.close();

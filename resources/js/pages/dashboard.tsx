@@ -8,11 +8,14 @@ import { Switch } from '@/components/ui/switch';
 import { useFlashWarning } from '@/hooks/use-flash-warning';
 import AppLayout from '@/layouts/app-layout';
 import { formatServerAddress } from '@/lib/server-runtime';
-import { home } from '@/routes';
+import type { ServerSocketPayload } from '@/lib/server-websocket';
 import {
-    console as serverConsole,
-    websocket as websocketCredentials,
-} from '@/routes/client/servers';
+    createSocketAuthLifecycle,
+    fetchServerWebsocketCredentials,
+    sendSocketAuth,
+} from '@/lib/server-websocket';
+import { home } from '@/routes';
+import { console as serverConsole } from '@/routes/client/servers';
 import type { Auth, BreadcrumbItem } from '@/types';
 
 type DashboardServer = {
@@ -42,14 +45,6 @@ type Props = {
         search: string;
     };
     servers: PaginatedData<DashboardServer>;
-};
-
-type WebsocketCredentials = {
-    data: {
-        expires_at: string;
-        socket: string;
-        token: string;
-    };
 };
 
 type ServerStats = {
@@ -107,27 +102,6 @@ function formatCpuUsage(cpu: string, limit: number): string {
     return `${current} / ${limit === 0 ? 'Unlimited' : `${limit}%`}`;
 }
 
-async function fetchWebsocketCredentials(
-    serverId: number,
-): Promise<WebsocketCredentials['data']> {
-    const response = await fetch(websocketCredentials.url(serverId), {
-        headers: {
-            Accept: 'application/json',
-            'X-Requested-With': 'XMLHttpRequest',
-        },
-    });
-
-    if (!response.ok) {
-        throw new Error(
-            `Failed to fetch websocket credentials for server ${serverId}.`,
-        );
-    }
-
-    const payload = (await response.json()) as WebsocketCredentials;
-
-    return payload.data;
-}
-
 export default function Home({ auth, filters, servers }: Props) {
     useFlashWarning();
 
@@ -135,6 +109,7 @@ export default function Home({ auth, filters, servers }: Props) {
     const [stats, setStats] = useState<Record<number, ServerStats>>({});
     const sockets = useRef<Map<number, WebSocket>>(new Map());
     const reconnectTimeouts = useRef<Map<number, number>>(new Map());
+    const authFailedServers = useRef<Set<number>>(new Set());
 
     const visibleServerIds = useMemo(
         () =>
@@ -191,7 +166,8 @@ export default function Home({ auth, filters, servers }: Props) {
             cleanupSocket(serverId);
 
             try {
-                const credentials = await fetchWebsocketCredentials(serverId);
+                const credentials =
+                    await fetchServerWebsocketCredentials(serverId);
 
                 if (!active) {
                     return;
@@ -200,20 +176,31 @@ export default function Home({ auth, filters, servers }: Props) {
                 const socket = new WebSocket(credentials.socket);
                 sockets.current.set(serverId, socket);
 
+                const authLifecycle = createSocketAuthLifecycle({
+                    serverId,
+                    socket,
+                    onAuthFailed: () => {
+                        authFailedServers.current.add(serverId);
+                        socket.close();
+                    },
+                });
+
                 socket.addEventListener('open', () => {
-                    socket.send(
-                        JSON.stringify({
-                            event: 'auth',
-                            args: [credentials.token],
-                        }),
-                    );
+                    sendSocketAuth(socket, credentials.token);
                 });
 
                 socket.addEventListener('message', (event) => {
-                    const payload = JSON.parse(event.data) as {
-                        event: string;
-                        args?: unknown[];
-                    };
+                    let payload: ServerSocketPayload;
+
+                    try {
+                        payload = JSON.parse(event.data) as ServerSocketPayload;
+                    } catch {
+                        return;
+                    }
+
+                    if (authLifecycle.handle(payload)) {
+                        return;
+                    }
 
                     if (payload.event === 'auth success') {
                         socket.send(
@@ -271,9 +258,19 @@ export default function Home({ auth, filters, servers }: Props) {
                 });
 
                 socket.addEventListener('close', () => {
+                    authLifecycle.dispose();
+
+                    if (sockets.current.get(serverId) !== socket) {
+                        return;
+                    }
+
                     sockets.current.delete(serverId);
 
-                    if (!active || !visibleServerIds.includes(serverId)) {
+                    if (
+                        !active ||
+                        !visibleServerIds.includes(serverId) ||
+                        authFailedServers.current.has(serverId)
+                    ) {
                         return;
                     }
 
@@ -295,6 +292,8 @@ export default function Home({ auth, filters, servers }: Props) {
                 reconnectTimeouts.current.set(serverId, timeout);
             }
         };
+
+        authFailedServers.current.clear();
 
         visibleServerIds.forEach((serverId) => {
             void connect(serverId);
