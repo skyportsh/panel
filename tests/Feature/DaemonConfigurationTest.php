@@ -405,6 +405,49 @@ test('daemon server sync enforces protocol version and allows mismatched app ver
         ]);
 });
 
+test('daemon server sync requires matching daemon uuid', function () {
+    $node = Node::factory()->create([
+        'daemon_uuid' => '550e8400-e29b-41d4-a716-446655440000',
+    ]);
+    NodeCredential::factory()->create([
+        'daemon_secret_hash' => hash('sha256', 'daemon-secret'),
+        'node_id' => $node->id,
+    ]);
+    $server = Server::factory()->create([
+        'allocation_id' => Allocation::factory()->create(['node_id' => $node->id])->id,
+        'cargo_id' => Cargo::factory()->create()->id,
+        'node_id' => $node->id,
+        'user_id' => User::factory()->create()->id,
+    ]);
+
+    $this->getJson(
+        "/api/daemon/servers/{$server->id}/sync?uuid=550e8400-e29b-41d4-a716-446655440000&version=".config('app.version').'&protocol_version='.config('app.protocol_version'),
+        ['Authorization' => 'Bearer daemon-secret'],
+    )
+        ->assertSuccessful()
+        ->assertJsonPath('server.id', $server->id);
+
+    $this->getJson(
+        "/api/daemon/servers/{$server->id}/sync?uuid=550e8400-e29b-41d4-a716-446655440001&version=".config('app.version').'&protocol_version='.config('app.protocol_version'),
+        ['Authorization' => 'Bearer daemon-secret'],
+    )
+        ->assertForbidden()
+        ->assertJson([
+            'message' => 'The daemon identity does not match this node.',
+        ]);
+
+    $node->forceFill(['daemon_uuid' => null])->save();
+
+    $this->getJson(
+        "/api/daemon/servers/{$server->id}/sync?uuid=550e8400-e29b-41d4-a716-446655440000&version=".config('app.version').'&protocol_version='.config('app.protocol_version'),
+        ['Authorization' => 'Bearer daemon-secret'],
+    )
+        ->assertForbidden()
+        ->assertJson([
+            'message' => 'The daemon identity does not match this node.',
+        ]);
+});
+
 test('app version config falls back to composer.json version when APP_VERSION is unset', function () {
     $composer = json_decode((string) file_get_contents(base_path('composer.json')), true);
     $repository = Env::getRepository();

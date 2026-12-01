@@ -55,6 +55,20 @@ class ServerSyncController extends Controller
             'protocol_version' => ['required', 'integer', 'min:1'],
         ]);
 
+        $expectedUuid = $credential->node->daemon_uuid;
+        $providedUuid = $request->string('uuid')->value();
+
+        if (
+            ! is_string($expectedUuid) ||
+            $expectedUuid === '' ||
+            ! hash_equals($expectedUuid, $providedUuid)
+        ) {
+            return response()->json(
+                ['message' => 'The daemon identity does not match this node.'],
+                Response::HTTP_FORBIDDEN,
+            );
+        }
+
         try {
             $this->panelVersionService->ensureCompatible($request->integer('protocol_version'));
         } catch (InvalidArgumentException $exception) {
