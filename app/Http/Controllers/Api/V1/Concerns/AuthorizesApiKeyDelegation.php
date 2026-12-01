@@ -4,11 +4,21 @@ namespace App\Http\Controllers\Api\V1\Concerns;
 
 use App\Models\ApiKey;
 use App\Rules\ValidIpOrCidr;
+use App\Services\Api\ApiPermissionRegistry;
 use Illuminate\Support\Carbon;
 use Symfony\Component\HttpFoundation\Response;
 
 trait AuthorizesApiKeyDelegation
 {
+    protected function apiPermissionRegistry(): ApiPermissionRegistry
+    {
+        if (property_exists($this, 'permissionRegistry') && $this->permissionRegistry instanceof ApiPermissionRegistry) {
+            return $this->permissionRegistry;
+        }
+
+        return app(ApiPermissionRegistry::class);
+    }
+
     /**
      * Validate that child key creation/update attributes stay strictly within the parent key's envelope.
      *
@@ -21,7 +31,7 @@ trait AuthorizesApiKeyDelegation
         bool $isCreate,
     ): ?string {
         if (isset($attributes['permissions']) && is_array($attributes['permissions'])) {
-            if (! $this->permissionRegistry->isSubsetOf(
+            if (! $this->apiPermissionRegistry()->isSubsetOf(
                 $expectedType,
                 $attributes['permissions'],
                 $currentKey->permissionList(),
@@ -116,7 +126,7 @@ trait AuthorizesApiKeyDelegation
         );
 
         abort_unless(
-            $this->permissionRegistry->isSubsetOf(
+            $this->apiPermissionRegistry()->isSubsetOf(
                 $expectedType,
                 $targetKey->permissionList(),
                 $currentKey->permissionList(),

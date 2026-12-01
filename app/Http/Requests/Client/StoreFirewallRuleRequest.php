@@ -2,7 +2,9 @@
 
 namespace App\Http\Requests\Client;
 
+use App\Http\Requests\Client\Concerns\AuthorizesClientServerRequest;
 use App\Models\Server;
+use App\Models\ServerUser;
 use App\Rules\ValidIpOrCidr;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
@@ -10,11 +12,13 @@ use Illuminate\Validation\Validator;
 
 class StoreFirewallRuleRequest extends FormRequest
 {
+    use AuthorizesClientServerRequest;
+
     public const int MAX_RULES_PER_SERVER = 50;
 
     public function authorize(): bool
     {
-        return true;
+        return $this->authorizeClientServerPermission(ServerUser::PERMISSION_FIREWALL_CREATE);
     }
 
     /**

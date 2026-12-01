@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\ApiKeys;
 
+use App\Http\Controllers\Api\V1\Concerns\AuthorizesApiKeyDelegation;
 use App\Models\ApiKey;
 use App\Models\Server;
 use App\Rules\ValidIpOrCidr;
@@ -10,12 +11,59 @@ use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
+use Symfony\Component\HttpFoundation\Response;
 
 class UpdateApiKeyRequest extends FormRequest
 {
+    use AuthorizesApiKeyDelegation;
+
     public function authorize(): bool
     {
-        return $this->user() !== null;
+        $user = $this->user();
+        $apiKey = $this->route('apiKey');
+
+        if ($user === null || ! $apiKey instanceof ApiKey) {
+            return false;
+        }
+
+        /** @var ApiKey|null $currentKey */
+        $currentKey = $this->attributes->get('api_key');
+
+        if ($this->routeIs('admin.api-keys.*')) {
+            return $user->is_admin;
+        }
+
+        if ($this->routeIs('api.v1.application.api-keys.*') || $currentKey?->type === ApiKey::TYPE_APPLICATION) {
+            if (! $user->is_admin || ! $currentKey instanceof ApiKey || $currentKey->type !== ApiKey::TYPE_APPLICATION) {
+                return false;
+            }
+
+            if (! $currentKey->hasPermission('admin.api_keys.update')) {
+                return false;
+            }
+
+            $this->ensureTargetKeyWithinDelegationEnvelope($currentKey, $apiKey, ApiKey::TYPE_APPLICATION);
+
+            return true;
+        }
+
+        if ($currentKey instanceof ApiKey) {
+            if ($currentKey->type !== ApiKey::TYPE_CLIENT || ! $currentKey->hasPermission('account.api_keys.update')) {
+                return false;
+            }
+        }
+
+        abort_unless(
+            $apiKey->user_id === $user->id && $apiKey->type === ApiKey::TYPE_CLIENT,
+            Response::HTTP_NOT_FOUND,
+            'API key not found.',
+        );
+
+        if ($currentKey instanceof ApiKey) {
+            $this->ensureTargetKeyWithinDelegationEnvelope($currentKey, $apiKey, ApiKey::TYPE_CLIENT);
+        }
+
+        return true;
     }
 
     protected function prepareForValidation(): void

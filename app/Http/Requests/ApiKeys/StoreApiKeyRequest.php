@@ -15,7 +15,32 @@ class StoreApiKeyRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return $this->user() !== null;
+        $user = $this->user();
+
+        if ($user === null) {
+            return false;
+        }
+
+        /** @var ApiKey|null $currentKey */
+        $currentKey = $this->attributes->get('api_key');
+
+        if ($this->routeIs('admin.api-keys.*')) {
+            return $user->is_admin;
+        }
+
+        if ($this->routeIs('api.v1.application.api-keys.*') || $currentKey?->type === ApiKey::TYPE_APPLICATION) {
+            return $user->is_admin
+                && $currentKey instanceof ApiKey
+                && $currentKey->type === ApiKey::TYPE_APPLICATION
+                && $currentKey->hasPermission('admin.api_keys.create');
+        }
+
+        if ($currentKey instanceof ApiKey) {
+            return $currentKey->type === ApiKey::TYPE_CLIENT
+                && $currentKey->hasPermission('account.api_keys.create');
+        }
+
+        return true;
     }
 
     protected function prepareForValidation(): void

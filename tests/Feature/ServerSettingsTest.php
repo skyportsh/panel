@@ -14,6 +14,7 @@ use Inertia\Testing\AssertableInertia as Assert;
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\get;
 use function Pest\Laravel\patch;
+use function Pest\Laravel\patchJson;
 
 function serverSettingsDependencies(): array
 {
@@ -205,4 +206,23 @@ test('server settings sftp host respects sftp ip mode', function () {
         ->assertOk()
         ->assertInertia(fn (Assert $page) => $page
             ->where('server.sftp.host', 'node.example.com'));
+});
+
+test('unauthorized user probing startup settings with invalid docker image gets 403 instead of 422', function () {
+    Http::fake();
+
+    $dependencies = serverSettingsDependencies();
+    $otherUser = User::factory()->create();
+
+    actingAs($otherUser);
+
+    patch("/server/{$dependencies['server']->id}/settings/startup", [
+        'docker_image' => 'ghcr.io/skyportsh/yolks:not-allowed',
+    ])->assertForbidden();
+
+    patchJson("/server/{$dependencies['server']->id}/settings/startup", [
+        'docker_image' => 'ghcr.io/skyportsh/yolks:not-allowed',
+    ])->assertForbidden();
+
+    Http::assertNothingSent();
 });

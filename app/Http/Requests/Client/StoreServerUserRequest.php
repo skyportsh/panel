@@ -2,7 +2,7 @@
 
 namespace App\Http\Requests\Client;
 
-use App\Models\Server;
+use App\Http\Requests\Client\Concerns\AuthorizesClientServerRequest;
 use App\Models\ServerUser;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
@@ -10,14 +10,11 @@ use Illuminate\Validation\Rule;
 
 class StoreServerUserRequest extends FormRequest
 {
+    use AuthorizesClientServerRequest;
+
     public function authorize(): bool
     {
-        $server = $this->route('server');
-        $user = $this->user();
-
-        return $user !== null
-            && $server instanceof Server
-            && ($user->id === $server->user_id || $user->is_admin);
+        return $this->authorizeClientServerOwnerOrAdmin('user.create');
     }
 
     protected function prepareForValidation(): void

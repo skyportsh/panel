@@ -2,16 +2,20 @@
 
 namespace App\Http\Requests\Client;
 
+use App\Http\Requests\Client\Concerns\AuthorizesClientServerRequest;
 use App\Models\Server;
+use App\Models\ServerUser;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 class UpdateServerStartupRequest extends FormRequest
 {
+    use AuthorizesClientServerRequest;
+
     public function authorize(): bool
     {
-        return true;
+        return $this->authorizeClientServerPermission(ServerUser::PERMISSION_SETTINGS_STARTUP);
     }
 
     /**

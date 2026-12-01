@@ -2,14 +2,17 @@
 
 namespace App\Http\Requests\Client;
 
+use App\Http\Requests\Client\Concerns\AuthorizesClientServerRequest;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StoreInterconnectRequest extends FormRequest
 {
+    use AuthorizesClientServerRequest;
+
     public function authorize(): bool
     {
-        return true;
+        return $this->authorizeClientServerOwnerOrAdmin('interconnect.create');
     }
 
     /**

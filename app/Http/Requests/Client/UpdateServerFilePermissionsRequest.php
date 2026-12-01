@@ -2,15 +2,19 @@
 
 namespace App\Http\Requests\Client;
 
+use App\Http\Requests\Client\Concerns\AuthorizesClientServerRequest;
+use App\Models\ServerUser;
 use Closure;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
 class UpdateServerFilePermissionsRequest extends FormRequest
 {
+    use AuthorizesClientServerRequest;
+
     public function authorize(): bool
     {
-        return true;
+        return $this->authorizeClientServerPermission(ServerUser::PERMISSION_FILE_UPDATE);
     }
 
     /**

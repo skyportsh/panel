@@ -665,3 +665,110 @@ test('client api dynamically enforces narrowed parent ip, permissions, servers, 
         ->getJson('/api/v1/client/account')
         ->assertUnauthorized();
 });
+
+test('client api returns 403 not 422 when probing unowned or unscoped server settings/startup with invalid docker_image', function () {
+    $ownerA = User::factory()->create();
+    $ownerB = User::factory()->create();
+
+    $fixtureA = createServerFixture($ownerA);
+    $fixtureB = createServerFixture($ownerB);
+
+    // Owner A with wildcard key probing Owner B's unowned server with an invalid docker_image must get 403, not 422.
+    $keyA = app(ApiKeyService::class)->create($ownerA, ApiKey::TYPE_CLIENT, [
+        'name' => 'Tenant A Wildcard Key',
+        'permissions' => ['*'],
+    ]);
+
+    $this->withToken($keyA['plainTextToken'])
+        ->patchJson("/api/v1/client/servers/{$fixtureB['server']->id}/settings/startup", [
+            'docker_image' => 'ghcr.io/attacker/invalid:probe',
+        ])
+        ->assertForbidden()
+        ->assertJsonPath('errors.0.code', 'AuthorizationException');
+
+    // Owner A's own server but API key scoped away from that server must also get 403, not 422.
+    $otherOwned = createServerFixture($ownerA);
+    $scopedKeyA = app(ApiKeyService::class)->create($ownerA, ApiKey::TYPE_CLIENT, [
+        'name' => 'Scoped Key A',
+        'permissions' => ['settings.startup'],
+        'allowed_servers' => [$otherOwned['server']->id],
+    ]);
+
+    $this->withToken($scopedKeyA['plainTextToken'])
+        ->patchJson("/api/v1/client/servers/{$fixtureA['server']->id}/settings/startup", [
+            'docker_image' => 'ghcr.io/attacker/invalid:probe',
+        ])
+        ->assertForbidden()
+        ->assertJsonPath('errors.0.code', 'AuthorizationException');
+
+    // Subuser lacking settings.startup probing with an invalid docker_image must get 403, not 422.
+    $subuser = User::factory()->create();
+    ServerUser::factory()->create([
+        'server_id' => $fixtureA['server']->id,
+        'user_id' => $subuser->id,
+        'permissions' => [ServerUser::PERMISSION_SETTINGS_READ],
+    ]);
+    $subuserKey = app(ApiKeyService::class)->create($subuser, ApiKey::TYPE_CLIENT, [
+        'name' => 'Subuser Wildcard',
+        'permissions' => ['*'],
+    ]);
+
+    $this->withToken($subuserKey['plainTextToken'])
+        ->patchJson("/api/v1/client/servers/{$fixtureA['server']->id}/settings/startup", [
+            'docker_image' => 'ghcr.io/attacker/invalid:probe',
+        ])
+        ->assertForbidden()
+        ->assertJsonPath('errors.0.code', 'AuthorizationException');
+});
+
+test('client api authorizes form requests before validation on firewall, power, and api key updates', function () {
+    $ownerA = User::factory()->create();
+    $ownerB = User::factory()->create();
+
+    $fixtureA = createServerFixture($ownerA);
+    $fixtureB = createServerFixture($ownerB);
+
+    $keyA = app(ApiKeyService::class)->create($ownerA, ApiKey::TYPE_CLIENT, [
+        'name' => 'Tenant A Key',
+        'permissions' => ['*'],
+    ]);
+
+    // Invalid firewall payload against unowned server -> 403, not 422.
+    $this->withToken($keyA['plainTextToken'])
+        ->postJson("/api/v1/client/servers/{$fixtureB['server']->id}/networking/firewall", [
+            'direction' => 'invalid-direction',
+        ])
+        ->assertForbidden();
+
+    // Invalid power signal against unowned server -> 403, not 422.
+    $this->withToken($keyA['plainTextToken'])
+        ->postJson("/api/v1/client/servers/{$fixtureB['server']->id}/power", [
+            'signal' => 'not-a-signal',
+        ])
+        ->assertForbidden();
+
+    // Probing a foreign user's API key with invalid fields preserves 404, not 422.
+    $foreignKeyB = app(ApiKeyService::class)->create($ownerB, ApiKey::TYPE_CLIENT, [
+        'name' => 'Tenant B Key',
+        'permissions' => ['server.read'],
+    ]);
+
+    $this->withToken($keyA['plainTextToken'])
+        ->patchJson("/api/v1/client/account/api-keys/{$foreignKeyB['apiKey']->id}", [
+            'permissions' => ['invalid.permission'],
+            'allowed_servers' => [999999],
+        ])
+        ->assertNotFound();
+
+    // Restricted client key probing an owned broader key with invalid fields gets 403, not 422.
+    $restrictedKeyA = app(ApiKeyService::class)->create($ownerA, ApiKey::TYPE_CLIENT, [
+        'name' => 'Restricted Key A',
+        'permissions' => ['account.api_keys.*', 'server.read'],
+    ]);
+
+    $this->withToken($restrictedKeyA['plainTextToken'])
+        ->patchJson("/api/v1/client/account/api-keys/{$keyA['apiKey']->id}", [
+            'permissions' => ['invalid.permission'],
+        ])
+        ->assertForbidden();
+});

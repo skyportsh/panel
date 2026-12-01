@@ -2,19 +2,17 @@
 
 namespace App\Http\Requests\Client;
 
+use App\Http\Requests\Client\Concerns\AuthorizesClientServerRequest;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StoreWorkflowRequest extends FormRequest
 {
+    use AuthorizesClientServerRequest;
+
     public function authorize(): bool
     {
-        $server = $this->route('server');
-        $user = $this->user();
-
-        return $user !== null
-            && $server !== null
-            && ($user->id === $server->user_id || $user->is_admin);
+        return $this->authorizeClientServerOwnerOrAdmin('workflow.create');
     }
 
     /**
