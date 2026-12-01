@@ -294,8 +294,8 @@ test('daemon heartbeat rejects an invalid secret', function () {
         ]);
 });
 
-test('daemon api routes are rate limited', function () {
-    foreach (range(1, 300) as $attempt) {
+test('unauthenticated daemon api requests are rate limited per ip', function () {
+    foreach (range(1, 60) as $attempt) {
         postJson(
             '/api/daemon/heartbeat',
             [

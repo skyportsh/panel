@@ -5,6 +5,7 @@ namespace App\Providers;
 use App\Contracts\DatabaseProvisioner;
 use App\Hashing\CompatibleArgon2IdHasher;
 use App\Models\ApiKey;
+use App\Models\NodeCredential;
 use App\Services\Database\PdoDatabaseProvisioner;
 use App\Support\AuditContext;
 use Carbon\CarbonImmutable;
@@ -50,9 +51,18 @@ class AppServiceProvider extends ServiceProvider
         DB::prohibitDestructiveCommands(app()->isProduction());
 
         RateLimiter::for('daemon', function (Request $request): Limit {
-            return Limit::perMinute(300)->by(
-                $request->bearerToken() ?: $request->ip(),
-            );
+            $bearerToken = $request->bearerToken();
+            $nodeId = is_string($bearerToken) && $bearerToken !== ''
+                ? NodeCredential::query()
+                    ->where('daemon_secret_hash', hash('sha256', $bearerToken))
+                    ->value('node_id')
+                : null;
+
+            if ($nodeId !== null) {
+                return Limit::perMinute(300)->by('daemon-node:'.$nodeId);
+            }
+
+            return Limit::perMinute(60)->by('daemon-ip:'.$request->ip());
         });
 
         RateLimiter::for('api-v1', function (Request $request): Limit {

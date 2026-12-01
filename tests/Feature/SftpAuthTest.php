@@ -508,7 +508,7 @@ test('subuser with file.sftp permission can authenticate while file.read alone i
     ])->assertForbidden();
 });
 
-test('legacy daemon_callback_token fallback authenticates SFTP requests', function () {
+test('daemon_callback_token is not accepted as an sftp auth bearer', function () {
     $deps = sftpAuthDependencies();
     $deps['node']->credential->update([
         'daemon_callback_token' => 'legacy-callback-token',
@@ -519,20 +519,47 @@ test('legacy daemon_callback_token fallback authenticates SFTP requests', functi
         'password' => 'secret123',
     ], [
         'Authorization' => 'Bearer legacy-callback-token',
-    ])
-        ->assertOk()
-        ->assertJson([
-            'server_id' => $deps['server']->id,
-            'user_id' => $deps['user']->id,
-            'permissions' => ['*'],
-        ]);
+    ])->assertUnauthorized();
+});
+
+test('daemon rate limiter keys unauthenticated requests by ip so random bearers share a bucket', function () {
+    sftpAuthDependencies();
+
+    for ($i = 0; $i < 60; $i++) {
+        postJson('/api/daemon/sftp/auth', [
+            'username' => 'x@example.com.1',
+            'password' => 'x',
+        ], [
+            'Authorization' => 'Bearer random-'.$i,
+        ])->assertUnauthorized();
+    }
+
+    postJson('/api/daemon/sftp/auth', [
+        'username' => 'x@example.com.1',
+        'password' => 'x',
+    ], [
+        'Authorization' => 'Bearer random-final',
+    ])->assertTooManyRequests();
+});
+
+test('daemon rate limiter keys authenticated requests by node', function () {
+    $deps = sftpAuthDependencies();
+
+    for ($i = 0; $i < 60; $i++) {
+        postJson('/api/daemon/sftp/auth', [
+            'username' => 'x@example.com.1',
+            'password' => 'x',
+        ], [
+            'Authorization' => 'Bearer random-'.$i,
+        ])->assertUnauthorized();
+    }
 
     postJson('/api/daemon/sftp/auth', [
         'username' => "player@example.com.{$deps['server']->id}",
         'password' => 'secret123',
     ], [
-        'Authorization' => 'Bearer wrong-daemon-token',
-    ])->assertUnauthorized();
+        'Authorization' => 'Bearer sftp-daemon-secret',
+    ])->assertOk();
 });
 
 test('subuser sftp permissions never include legacy umbrella or non-file keys', function () {

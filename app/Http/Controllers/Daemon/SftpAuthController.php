@@ -7,7 +7,6 @@ use App\Models\NodeCredential;
 use App\Models\Server;
 use App\Models\ServerUser;
 use App\Models\User;
-use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -239,28 +238,8 @@ class SftpAuthController extends Controller
 
     private function resolveNodeCredential(string $bearerToken): ?NodeCredential
     {
-        $credential = NodeCredential::query()
+        return NodeCredential::query()
             ->where('daemon_secret_hash', hash('sha256', $bearerToken))
             ->first();
-
-        if ($credential) {
-            return $credential;
-        }
-
-        // Legacy skyportd releases (<= 1.0.0-alpha9) send daemon_callback_token on SFTP auth requests.
-        return NodeCredential::query()
-            ->whereNotNull('daemon_callback_token')
-            ->get(['id', 'node_id', 'daemon_callback_token'])
-            ->first(function (NodeCredential $candidate) use ($bearerToken): bool {
-                try {
-                    $callbackToken = $candidate->daemon_callback_token;
-                } catch (DecryptException) {
-                    return false;
-                }
-
-                return is_string($callbackToken)
-                    && $callbackToken !== ''
-                    && hash_equals($callbackToken, $bearerToken);
-            });
     }
 }
