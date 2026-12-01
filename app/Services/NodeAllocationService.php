@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Allocation;
 use App\Models\Node;
+use App\Models\ServerTransfer;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -56,6 +57,12 @@ class NodeAllocationService
             ]);
         }
 
+        if ($allocation->isReservedByActiveTransfer()) {
+            throw ValidationException::withMessages([
+                'allocation' => 'This allocation is reserved for an in-progress server transfer and cannot be deleted.',
+            ]);
+        }
+
         $allocation->delete();
     }
 
@@ -69,7 +76,10 @@ class NodeAllocationService
             ->where('node_id', $node->id)
             ->where(function ($query): void {
                 $query->whereNotNull('server_id')
-                    ->orWhereHas('server');
+                    ->orWhereHas('server')
+                    ->orWhereIn('id', ServerTransfer::query()
+                        ->select('target_allocation_id')
+                        ->whereIn('status', ServerTransfer::ACTIVE_STATUSES));
             })
             ->count();
 
@@ -84,6 +94,7 @@ class NodeAllocationService
             ->where('node_id', $node->id)
             ->whereNull('server_id')
             ->doesntHave('server')
+            ->withoutActiveTransferReservation()
             ->delete();
     }
 }

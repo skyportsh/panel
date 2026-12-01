@@ -7,10 +7,13 @@ use App\Models\Location;
 use App\Models\Node;
 use App\Models\NodeCredential;
 use App\Models\Server;
+use App\Models\ServerTransfer;
 use App\Models\User;
 use App\Services\AppSettingsService;
+use App\Services\ServerManagementService;
 use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\delete;
@@ -466,4 +469,89 @@ test('server created without explicit allocation_limit inherits global allocatio
         ->assertSessionHas('success', 'Allocation added.');
 
     expect($extra->fresh()?->server_id)->toBe($created->id);
+});
+
+function reserveAllocationForTransfer(Allocation $allocation, string $status = 'transferring'): ServerTransfer
+{
+    $sourceNode = Node::factory()->create(['location_id' => Location::factory()->create()->id]);
+    $transferring = Server::factory()->create([
+        'allocation_id' => Allocation::factory()->create(['node_id' => $sourceNode->id])->id,
+        'cargo_id' => Cargo::factory()->create()->id,
+        'node_id' => $sourceNode->id,
+        'status' => 'transferring',
+        'user_id' => User::factory()->create()->id,
+    ]);
+
+    return ServerTransfer::factory()->create([
+        'server_id' => $transferring->id,
+        'source_node_id' => $sourceNode->id,
+        'target_node_id' => $allocation->node_id,
+        'target_allocation_id' => $allocation->id,
+        'status' => $status,
+    ]);
+}
+
+test('claiming an allocation never hands out an active transfer target', function () {
+    Http::fake();
+    $deps = allocationTestDependencies();
+    enableAllocations();
+
+    $reserved = Allocation::factory()->create([
+        'node_id' => $deps['node']->id,
+        'port' => 25570,
+        'server_id' => null,
+    ]);
+    reserveAllocationForTransfer($reserved);
+
+    actingAs($deps['user']);
+
+    post("/server/{$deps['server']->id}/networking/allocations")
+        ->assertRedirect()
+        ->assertSessionHasErrors('allocation');
+
+    expect($reserved->fresh()->server_id)->toBeNull();
+});
+
+test('allocations from finished transfers can be claimed again', function () {
+    Http::fake();
+    $deps = allocationTestDependencies();
+    enableAllocations();
+
+    $released = Allocation::factory()->create([
+        'node_id' => $deps['node']->id,
+        'port' => 25571,
+        'server_id' => null,
+    ]);
+    reserveAllocationForTransfer($released, 'failed');
+
+    actingAs($deps['user']);
+
+    post("/server/{$deps['server']->id}/networking/allocations")
+        ->assertRedirect()
+        ->assertSessionHas('success', 'Allocation added.');
+
+    expect($released->fresh()->server_id)->toBe($deps['server']->id);
+});
+
+test('admin cannot manually assign or create a server on an active transfer target', function () {
+    Http::fake();
+    $deps = allocationTestDependencies();
+    $admin = User::factory()->create(['is_admin' => true]);
+
+    $reserved = Allocation::factory()->create([
+        'node_id' => $deps['node']->id,
+        'port' => 25572,
+        'server_id' => null,
+    ]);
+    reserveAllocationForTransfer($reserved);
+
+    actingAs($admin);
+
+    post("/admin/servers/{$deps['server']->id}/allocations", [
+        'allocation_id' => $reserved->id,
+    ])->assertStatus(422);
+
+    expect($reserved->fresh()->server_id)->toBeNull()
+        ->and(fn () => app(ServerManagementService::class)->ensureAllocationIsAvailable($reserved->id, $deps['node']->id))
+        ->toThrow(HttpException::class);
 });

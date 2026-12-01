@@ -264,6 +264,12 @@ class ServerManagementService
             'The selected allocation is already assigned to another server.',
         );
 
+        abort_if(
+            $allocation->isReservedByActiveTransfer($server?->id),
+            422,
+            'The selected allocation is reserved for an in-progress server transfer.',
+        );
+
         return $allocation;
     }
 

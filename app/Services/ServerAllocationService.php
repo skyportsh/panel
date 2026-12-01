@@ -86,6 +86,12 @@ class ServerAllocationService
                     'This allocation is already assigned to another server.',
                 );
 
+                abort_if(
+                    $candidate->isReservedByActiveTransfer(),
+                    422,
+                    'This allocation is reserved for an in-progress server transfer.',
+                );
+
                 $candidate->update(['server_id' => $lockedServer->id]);
 
                 return $candidate;
@@ -230,6 +236,7 @@ class ServerAllocationService
             ->where('node_id', $lockedServer->node_id)
             ->whereNull('server_id')
             ->whereDoesntHave('server')
+            ->withoutActiveTransferReservation()
             ->when(
                 $randomOrder,
                 fn ($query) => $query->inRandomOrder(),

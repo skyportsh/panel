@@ -49,6 +49,35 @@ class Allocation extends Model
             ->orderBy('id');
     }
 
+    /**
+     * Exclude allocations reserved as the target of an active server transfer.
+     */
+    public function scopeWithoutActiveTransferReservation(Builder $query, ?int $exceptServerId = null): Builder
+    {
+        return $query->whereNotExists(function ($subquery) use ($exceptServerId): void {
+            $subquery->selectRaw('1')
+                ->from('server_transfers')
+                ->whereColumn('server_transfers.target_allocation_id', 'allocations.id')
+                ->whereIn('server_transfers.status', ServerTransfer::ACTIVE_STATUSES)
+                ->when(
+                    $exceptServerId !== null,
+                    fn ($inner) => $inner->where('server_transfers.server_id', '!=', $exceptServerId),
+                );
+        });
+    }
+
+    public function isReservedByActiveTransfer(?int $exceptServerId = null): bool
+    {
+        return ServerTransfer::query()
+            ->where('target_allocation_id', $this->id)
+            ->whereIn('status', ServerTransfer::ACTIVE_STATUSES)
+            ->when(
+                $exceptServerId !== null,
+                fn ($query) => $query->where('server_id', '!=', $exceptServerId),
+            )
+            ->exists();
+    }
+
     protected function casts(): array
     {
         return [
