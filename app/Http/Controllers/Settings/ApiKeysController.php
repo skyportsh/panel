@@ -11,18 +11,47 @@ use App\Models\Server;
 use App\Models\User;
 use App\Services\Api\ApiKeyService;
 use App\Services\Api\ApiPermissionRegistry;
+use Closure;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Controllers\HasMiddleware;
+use Illuminate\Routing\Controllers\Middleware;
 use Illuminate\Support\Facades\Redirect;
 use Inertia\Inertia;
 use Inertia\Response;
 
-class ApiKeysController extends Controller
+class ApiKeysController extends Controller implements HasMiddleware
 {
     public function __construct(
         private ApiKeyService $apiKeyService,
         private ApiPermissionRegistry $permissionRegistry,
     ) {}
+
+    /**
+     * Minting or re-scoping a client API key yields a durable credential
+     * that outlives the browser session, so it is refused while an admin
+     * is impersonating the account and requires a fresh password
+     * confirmation.
+     *
+     * @return array<int, Middleware>
+     */
+    public static function middleware(): array
+    {
+        return [
+            new Middleware(static function (Request $request, Closure $next): mixed {
+                if ($request->session()->has('impersonator_id')) {
+                    $message = 'API keys cannot be created or changed while impersonating another user.';
+
+                    return Redirect::back()
+                        ->with('warning', $message)
+                        ->withErrors(['api_key' => $message]);
+                }
+
+                return $next($request);
+            }, only: ['store', 'update']),
+            new Middleware('password.confirm', only: ['store', 'update']),
+        ];
+    }
 
     public function index(Request $request): Response
     {

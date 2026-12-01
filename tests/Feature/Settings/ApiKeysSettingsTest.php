@@ -28,6 +28,8 @@ test('authenticated user can view, create, update, and delete personal client ap
         'allocation_id' => Allocation::factory()->create(['node_id' => $node->id])->id,
     ]);
 
+    $this->withSession(['auth.password_confirmed_at' => time()]);
+
     $this->actingAs($user)
         ->get(route('api-keys.index'))
         ->assertOk()
@@ -89,4 +91,59 @@ test('authenticated user can view, create, update, and delete personal client ap
         ->assertRedirect();
 
     expect(ApiKey::query()->find($key->id))->toBeNull();
+});
+
+test('creating or updating a client api key requires a recent password confirmation', function () {
+    $user = User::factory()->create();
+    $key = ApiKey::factory()->create([
+        'user_id' => $user->id,
+        'type' => ApiKey::TYPE_CLIENT,
+        'name' => 'Original',
+    ]);
+
+    $this->actingAs($user)
+        ->from(route('api-keys.index'))
+        ->post(route('api-keys.store'), [
+            'name' => 'Hijacker Key',
+            'permissions' => ['account.read'],
+        ])
+        ->assertRedirect(route('password.confirm'));
+
+    $this->actingAs($user)
+        ->patchJson(route('api-keys.update', $key), ['name' => 'Renamed'])
+        ->assertStatus(423);
+
+    expect(ApiKey::query()->where('user_id', $user->id)->count())->toBe(1)
+        ->and($key->fresh()->name)->toBe('Original');
+});
+
+test('client api keys cannot be created or updated while impersonating', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $user = User::factory()->create();
+    $key = ApiKey::factory()->create([
+        'user_id' => $user->id,
+        'type' => ApiKey::TYPE_CLIENT,
+        'name' => 'Original',
+    ]);
+
+    $this->actingAs($user)
+        ->withSession([
+            'impersonator_id' => $admin->id,
+            'auth.password_confirmed_at' => time(),
+        ])
+        ->from(route('api-keys.index'))
+        ->post(route('api-keys.store'), [
+            'name' => 'Admin Minted',
+            'permissions' => ['account.read'],
+        ])
+        ->assertRedirect(route('api-keys.index'))
+        ->assertSessionHasErrors('api_key');
+
+    $this->actingAs($user)
+        ->from(route('api-keys.index'))
+        ->patch(route('api-keys.update', $key), ['name' => 'Renamed', 'revoked' => false])
+        ->assertSessionHasErrors('api_key');
+
+    expect(ApiKey::query()->where('user_id', $user->id)->count())->toBe(1)
+        ->and($key->fresh()->name)->toBe('Original');
 });

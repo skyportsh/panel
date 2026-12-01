@@ -18,6 +18,7 @@ import {
     type ApiKeyItem,
     type ApiPermissionGroup,
 } from '@/components/api/permission-matrix';
+import ConfirmPasswordDialog from '@/components/confirm-password-dialog';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
 import {
@@ -54,6 +55,7 @@ import { useClipboard } from '@/hooks/use-clipboard';
 import AppLayout from '@/layouts/app-layout';
 import SettingsLayout from '@/layouts/settings/layout';
 import { formatDate, formatRelativeTime } from '@/lib/format';
+import { passwordIsConfirmed } from '@/lib/password-confirmation';
 import { cn } from '@/lib/utils';
 import {
     destroy,
@@ -145,6 +147,21 @@ export default function SettingsApiKeys({
     const [deletingKey, setDeletingKey] = useState<ApiKeyItem | null>(null);
     const [submitting, setSubmitting] = useState(false);
     const submitStart = useRef(0);
+    const [actionAwaitingPassword, setActionAwaitingPassword] = useState<
+        (() => void) | null
+    >(null);
+
+    const withPasswordConfirmation = async (
+        action: () => void,
+    ): Promise<void> => {
+        if (await passwordIsConfirmed()) {
+            action();
+
+            return;
+        }
+
+        setActionAwaitingPassword(() => action);
+    };
 
     const createForm = useForm<ApiKeyFormData>({
         name: '',
@@ -175,6 +192,10 @@ export default function SettingsApiKeys({
 
     const handleCreateSubmit = (event: FormEvent) => {
         event.preventDefault();
+        void withPasswordConfirmation(submitCreate);
+    };
+
+    const submitCreate = () => {
         submitStart.current = Date.now();
         setSubmitting(true);
 
@@ -215,6 +236,10 @@ export default function SettingsApiKeys({
 
     const handleEditSubmit = (event: FormEvent) => {
         event.preventDefault();
+        void withPasswordConfirmation(submitEdit);
+    };
+
+    const submitEdit = () => {
         if (!editingKey) {
             return;
         }
@@ -242,6 +267,10 @@ export default function SettingsApiKeys({
     };
 
     const toggleRevoke = (key: ApiKeyItem) => {
+        void withPasswordConfirmation(() => submitToggleRevoke(key));
+    };
+
+    const submitToggleRevoke = (key: ApiKeyItem) => {
         router.patch(
             update.url(key.id),
             { revoked: !key.is_revoked },
@@ -995,6 +1024,21 @@ export default function SettingsApiKeys({
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
+            <ConfirmPasswordDialog
+                open={actionAwaitingPassword !== null}
+                description="API keys grant long-lived access to your account. Confirm your password to continue."
+                onOpenChange={(open) => {
+                    if (!open) {
+                        setActionAwaitingPassword(null);
+                    }
+                }}
+                onConfirmed={() => {
+                    const action = actionAwaitingPassword;
+
+                    setActionAwaitingPassword(null);
+                    action?.();
+                }}
+            />
         </AppLayout>
     );
 }
