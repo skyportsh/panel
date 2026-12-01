@@ -149,3 +149,60 @@ test('admin can install the proxy and mod loader depot entries', function (strin
     'fabric' => ['minecraft-fabric', 'minecraft-fabric', 'stop', true],
     'neoforge' => ['minecraft-neoforge', 'minecraft-neoforge', 'stop', true],
 ]);
+
+/**
+ * @return array<string, mixed>
+ */
+function depotItem(string $key): array
+{
+    return collect(config('depot.items'))->firstWhere('key', $key);
+}
+
+test('depot install scripts verify downloads against upstream checksums', function (string $key, array $expectedFragments) {
+    $script = depotItem($key)['install_script'];
+
+    foreach ($expectedFragments as $fragment) {
+        expect($script)->toContain($fragment);
+    }
+
+    expect($script)->toMatch('/exit 1/');
+})->with([
+    'vanilla uses the mojang manifest sha1' => ['minecraft-vanilla', [
+        ".downloads.server.sha1 // empty'",
+        'sha1sum -c -',
+    ]],
+    'forge uses the maven sha1 sidecar' => ['minecraft-forge', [
+        '"${INSTALLER_URL}.sha1"',
+        'sha1sum -c -',
+    ]],
+    'neoforge verifies the installer and the adoptium jre' => ['minecraft-neoforge', [
+        '"${INSTALLER_URL}.sha256"',
+        '.[0].binary.package.checksum // empty',
+        'echo "${JRE_SHA256}  /tmp/jre.tar.gz" | sha256sum -c -',
+    ]],
+    'paper uses the fill api sha256' => ['minecraft-paper', ['sha256sum -c -']],
+    'velocity uses the fill api sha256' => ['minecraft-velocity', ['sha256sum -c -']],
+]);
+
+test('depot downloads without an upstream checksum are documented and fail closed', function (string $key) {
+    $script = depotItem($key)['install_script'];
+
+    expect($script)->toMatch('/no (published checksum|upstream hash)/')
+        ->and($script)->toContain('curl -fsSL');
+})->with(['minecraft-fabric', 'minecraft-bungeecord', 'game-rust', 'game-garrysmod', 'game-tf2']);
+
+test('every depot download uses https with curl --fail', function () {
+    foreach (config('depot.items') as $item) {
+        $script = $item['install_script'];
+
+        expect($script)->not->toContain('http://');
+
+        preg_match_all('/\bcurl\s+(-\S+)/', $script, $matches);
+
+        foreach ($matches[1] as $flags) {
+            expect(str_contains($flags, 'f'))->toBeTrue("{$item['key']} has a curl call without --fail");
+        }
+
+        expect(str_contains($script, 'wget '))->toBeFalse("{$item['key']} uses wget");
+    }
+});

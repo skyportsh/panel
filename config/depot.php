@@ -93,8 +93,25 @@ if [ -z "${MANIFEST_URL}" ] || [ "${MANIFEST_URL}" == "null" ]; then
     exit 1
 fi
 
-DOWNLOAD_URL=$(curl -fsSL "${MANIFEST_URL}" | jq -r '.downloads.server.url')
+VERSION_JSON=$(curl -fsSL "${MANIFEST_URL}")
+DOWNLOAD_URL=$(echo "${VERSION_JSON}" | jq -r '.downloads.server.url // empty')
+EXPECTED_SHA1=$(echo "${VERSION_JSON}" | jq -r '.downloads.server.sha1 // empty')
+
+if [[ ! "${DOWNLOAD_URL}" =~ ^https:// ]] || [[ ! "${EXPECTED_SHA1}" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "Minecraft ${MINECRAFT_VERSION} has no verifiable server download."
+    exit 1
+fi
+
 curl -fsSL -o "${SERVER_JARFILE}" "${DOWNLOAD_URL}"
+
+# Mojang publishes the server jar's SHA-1 in the version manifest
+# (launchermeta), separately from the jar host (piston-data).
+if ! echo "${EXPECTED_SHA1}  ${SERVER_JARFILE}" | sha1sum -c -; then
+    echo "Checksum mismatch for the Minecraft server jar; aborting."
+    rm -f "${SERVER_JARFILE}"
+    exit 1
+fi
+
 echo "eula=true" > eula.txt
 BASH,
             'variables' => [
@@ -246,6 +263,18 @@ cd /mnt/server
 
 INSTALLER_URL="https://maven.minecraftforge.net/net/minecraftforge/forge/${MINECRAFT_VERSION}-${FORGE_VERSION}/forge-${MINECRAFT_VERSION}-${FORGE_VERSION}-installer.jar"
 curl -fsSL -o forge-installer.jar "${INSTALLER_URL}"
+
+# Forge publishes no hash outside its Maven, so verify against the Maven
+# .sha1 sidecar; this catches corrupted or swapped downloads but not a
+# compromise of maven.minecraftforge.net itself.
+EXPECTED_SHA1=$(curl -fsSL "${INSTALLER_URL}.sha1" | tr -d '[:space:]')
+
+if [[ ! "${EXPECTED_SHA1}" =~ ^[0-9a-f]{40}$ ]] || ! echo "${EXPECTED_SHA1}  forge-installer.jar" | sha1sum -c -; then
+    echo "Checksum verification failed for the Forge installer; aborting."
+    rm -f forge-installer.jar
+    exit 1
+fi
+
 java -jar forge-installer.jar --installServer
 rm -f forge-installer.jar forge-installer.jar.log
 echo "eula=true" > eula.txt
@@ -323,6 +352,9 @@ fi
 INSTALLER_VERSION=$(latest_stable installer)
 
 echo "Installing Fabric ${LOADER_VERSION} for Minecraft ${MINECRAFT_VERSION}."
+# The Fabric server launcher is generated on demand by meta.fabricmc.net and
+# has no published checksum, so it can only be fetched over HTTPS with --fail.
+# The launcher verifies the Mojang server jar it downloads on first start.
 curl -fsSL -o "${SERVER_JARFILE}" "${API}/loader/${MINECRAFT_VERSION}/${LOADER_VERSION}/${INSTALLER_VERSION}/server/jar"
 
 mkdir -p mods
@@ -433,14 +465,41 @@ case "$(uname -m)" in
     *) echo "Unsupported architecture: $(uname -m)"; exit 1 ;;
 esac
 
+# Adoptium's API publishes the JRE archive's SHA-256 separately from the
+# GitHub release asset that hosts it.
+JRE_ASSET=$(curl -fsSL "https://api.adoptium.net/v3/assets/latest/25/hotspot?architecture=${JAVA_ARCH}&image_type=jre&os=linux&vendor=eclipse")
+JRE_URL=$(echo "${JRE_ASSET}" | jq -r '.[0].binary.package.link // empty')
+JRE_SHA256=$(echo "${JRE_ASSET}" | jq -r '.[0].binary.package.checksum // empty')
+
+if [[ ! "${JRE_URL}" =~ ^https:// ]] || [[ ! "${JRE_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "Could not resolve a verifiable Java runtime download."
+    exit 1
+fi
+
+curl -fsSL -o /tmp/jre.tar.gz "${JRE_URL}"
+
+if ! echo "${JRE_SHA256}  /tmp/jre.tar.gz" | sha256sum -c -; then
+    echo "Checksum mismatch for the Java runtime; aborting."
+    exit 1
+fi
+
 mkdir -p /tmp/jre
-curl -fsSL "https://api.adoptium.net/v3/binary/latest/25/ga/linux/${JAVA_ARCH}/jre/hotspot/normal/eclipse" \
-    | tar -xz -C /tmp/jre --strip-components=1
+tar -xzf /tmp/jre.tar.gz -C /tmp/jre --strip-components=1
+rm -f /tmp/jre.tar.gz
 
 echo "Installing NeoForge ${NEOFORGE_VERSION}."
 INSTALLER_URL="${MAVEN}/releases/net/neoforged/neoforge/${NEOFORGE_VERSION}/neoforge-${NEOFORGE_VERSION}-installer.jar"
 curl -fsSL -o neoforge-installer.jar "${INSTALLER_URL}"
-echo "$(curl -fsSL "${INSTALLER_URL}.sha256")  neoforge-installer.jar" | sha256sum -c -
+
+# NeoForge only publishes hashes as Maven sidecars on the same host, so this
+# guards against corrupted or swapped downloads, not a compromised Maven.
+EXPECTED_SHA256=$(curl -fsSL "${INSTALLER_URL}.sha256" | tr -d '[:space:]')
+
+if [[ ! "${EXPECTED_SHA256}" =~ ^[0-9a-f]{64}$ ]] || ! echo "${EXPECTED_SHA256}  neoforge-installer.jar" | sha256sum -c -; then
+    echo "Checksum verification failed for the NeoForge installer; aborting."
+    rm -f neoforge-installer.jar
+    exit 1
+fi
 
 /tmp/jre/bin/java -jar neoforge-installer.jar --install-server .
 
@@ -603,6 +662,9 @@ if [ "${BUNGEE_BUILD}" == "latest" ]; then
 fi
 
 echo "Installing BungeeCord (${BUNGEE_BUILD})."
+# BungeeCord is only distributed as a Jenkins artifact and its CI API is not
+# reachable for automated fingerprint lookups, so there is no upstream hash to
+# verify; the jar is fetched over HTTPS with --fail only.
 curl -fsSL -o "${SERVER_JARFILE}" "https://ci.md-5.net/job/BungeeCord/${BUNGEE_BUILD}/artifact/bootstrap/target/BungeeCord.jar"
 
 # Seed the listener so the panel can bind it to the allocated port on boot.
@@ -668,6 +730,8 @@ apt install -y curl tar lib32gcc-s1
 
 mkdir -p /mnt/server/steamcmd
 cd /mnt/server/steamcmd
+# The SteamCMD bootstrap archive has no published checksum from Valve; it is fetched
+# over HTTPS with --fail, and SteamCMD then validates the game files it installs.
 curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz
 
 # SteamCMD often fails on its first run while self-updating or before appinfo is cached, so prime and retry.
@@ -812,6 +876,8 @@ apt install -y curl tar lib32gcc-s1 lib32stdc++6
 
 mkdir -p /mnt/server/steamcmd
 cd /mnt/server/steamcmd
+# The SteamCMD bootstrap archive has no published checksum from Valve; it is fetched
+# over HTTPS with --fail, and SteamCMD then validates the game files it installs.
 curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz
 
 # SteamCMD often fails on its first run while self-updating or before appinfo is cached, so prime and retry.
@@ -906,6 +972,8 @@ apt install -y curl tar lib32gcc-s1 lib32stdc++6
 
 mkdir -p /mnt/server/steamcmd
 cd /mnt/server/steamcmd
+# The SteamCMD bootstrap archive has no published checksum from Valve; it is fetched
+# over HTTPS with --fail, and SteamCMD then validates the game files it installs.
 curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz
 
 # SteamCMD often fails on its first run while self-updating or before appinfo is cached, so prime and retry.
