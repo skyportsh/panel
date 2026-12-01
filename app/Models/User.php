@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Database\Factories\UserFactory;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -10,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Fortify\TwoFactorAuthenticatable;
+use Throwable;
 
 #[Fillable(['name', 'email', 'password', 'is_admin', 'suspended_at'])]
 #[
@@ -20,7 +22,7 @@ use Laravel\Fortify\TwoFactorAuthenticatable;
         'remember_token',
     ]),
 ]
-class User extends Authenticatable
+class User extends Authenticatable implements MustVerifyEmail
 {
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable, TwoFactorAuthenticatable;
@@ -39,6 +41,20 @@ class User extends Authenticatable
             'suspended_at' => 'datetime',
             'two_factor_confirmed_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Send the verification link without letting a missing or broken mail
+     * transport abort registration or an email change on self-hosted
+     * installs; the user can resend it from their profile.
+     */
+    public function sendEmailVerificationNotification(): void
+    {
+        try {
+            parent::sendEmailVerificationNotification();
+        } catch (Throwable $exception) {
+            report($exception);
+        }
     }
 
     public function isSuspended(): bool

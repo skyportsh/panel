@@ -9,6 +9,9 @@ use App\Models\Server;
 use App\Models\ServerUser;
 use App\Models\User;
 use App\Models\UserActivity;
+use Illuminate\Auth\Notifications\VerifyEmail;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\URL;
 use Inertia\Testing\AssertableInertia as Assert;
 
 use function Pest\Laravel\actingAs;
@@ -205,6 +208,87 @@ test('unmatched subuser invite is not claimed by unverified registration', funct
     ]);
 
     actingAs($squatter);
+
+    get("/server/{$deps['server']->id}/console")->assertForbidden();
+});
+
+test('inviting an existing unverified account leaves the invitation pending', function () {
+    $deps = serverUsersTestDependencies();
+    $squatter = User::factory()->unverified()->create(['email' => 'victim@example.com']);
+
+    actingAs($deps['user']);
+
+    post("/server/{$deps['server']->id}/users", [
+        'email' => 'victim@example.com',
+        'permissions' => [ServerUser::PERMISSION_CONTROL_CONSOLE],
+    ])->assertSessionHasNoErrors();
+
+    $row = ServerUser::query()->where('server_id', $deps['server']->id)->where('email', 'victim@example.com')->first();
+
+    expect($row)->not->toBeNull()
+        ->and($row->user_id)->toBeNull();
+
+    actingAs($squatter);
+
+    get("/server/{$deps['server']->id}/console")->assertForbidden();
+});
+
+test('pending invitations are linked once the invited address is verified', function () {
+    $deps = serverUsersTestDependencies();
+
+    actingAs($deps['user']);
+
+    post("/server/{$deps['server']->id}/users", [
+        'email' => 'future@example.com',
+        'permissions' => [ServerUser::PERMISSION_CONTROL_CONSOLE],
+    ])->assertSessionHasNoErrors();
+
+    $invitee = User::factory()->unverified()->create(['email' => 'future@example.com']);
+
+    $verificationUrl = URL::temporarySignedRoute(
+        'verification.verify',
+        now()->addMinutes(60),
+        ['id' => $invitee->id, 'hash' => sha1($invitee->email)],
+    );
+
+    actingAs($invitee);
+
+    get($verificationUrl)->assertRedirect();
+
+    expect($invitee->fresh()->hasVerifiedEmail())->toBeTrue()
+        ->and(ServerUser::query()->where('server_id', $deps['server']->id)->where('user_id', $invitee->id)->exists())->toBeTrue();
+
+    get("/server/{$deps['server']->id}/console")->assertOk();
+});
+
+test('changing your email to an invited address does not claim the invitation until verified', function () {
+    Notification::fake();
+
+    $deps = serverUsersTestDependencies();
+    $attacker = User::factory()->create(['email' => 'attacker@example.com']);
+
+    actingAs($deps['user']);
+
+    post("/server/{$deps['server']->id}/users", [
+        'email' => 'victim@example.com',
+        'permissions' => [ServerUser::PERMISSION_CONTROL_CONSOLE],
+    ])->assertSessionHasNoErrors();
+
+    actingAs($attacker);
+
+    patch(route('profile.update'), [
+        'name' => $attacker->name,
+        'email' => 'victim@example.com',
+        'current_password' => 'password',
+    ])->assertSessionHasNoErrors();
+
+    $attacker->refresh();
+
+    expect($attacker->email)->toBe('victim@example.com')
+        ->and($attacker->hasVerifiedEmail())->toBeFalse()
+        ->and(ServerUser::query()->where('user_id', $attacker->id)->exists())->toBeFalse();
+
+    Notification::assertSentTo($attacker, VerifyEmail::class);
 
     get("/server/{$deps['server']->id}/console")->assertForbidden();
 });

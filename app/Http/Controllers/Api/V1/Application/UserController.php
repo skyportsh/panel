@@ -10,6 +10,7 @@ use App\Http\Resources\Api\V1\UserResource;
 use App\Models\User;
 use App\Services\Api\ApiKeyService;
 use App\Services\UserDeletionService;
+use Illuminate\Auth\Events\Verified;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -76,6 +77,10 @@ class UserController extends Controller
             'password' => $request->validated('password'),
             'is_admin' => $request->boolean('is_admin'),
         ]);
+
+        if ($user->markEmailAsVerified()) {
+            event(new Verified($user));
+        }
 
         return $this->resourceResponse('user', UserResource::transform($user), Response::HTTP_CREATED);
     }

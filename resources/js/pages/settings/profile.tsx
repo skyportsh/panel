@@ -1,4 +1,4 @@
-import { Form, Head, usePage } from '@inertiajs/react';
+import { Form, Head, Link, usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from '@/components/ui/sonner';
 import DeleteUser from '@/components/delete-user';
@@ -12,6 +12,7 @@ import { Spinner } from '@/components/ui/spinner';
 import AppLayout from '@/layouts/app-layout';
 import SettingsLayout from '@/layouts/settings/layout';
 import { edit, update as updateProfile } from '@/routes/profile';
+import { send } from '@/routes/verification';
 import type { BreadcrumbItem } from '@/types';
 
 const breadcrumbs: BreadcrumbItem[] = [
@@ -21,7 +22,13 @@ const breadcrumbs: BreadcrumbItem[] = [
     },
 ];
 
-export default function Profile({ status }: { status?: string }) {
+export default function Profile({
+    mustVerifyEmail = false,
+    status,
+}: {
+    mustVerifyEmail?: boolean;
+    status?: string;
+}) {
     const { auth } = usePage().props;
     const [email, setEmail] = useState(auth.user.email);
     const [submitting, setSubmitting] = useState(false);
@@ -167,6 +174,22 @@ export default function Profile({ status }: { status?: string }) {
                             </>
                         )}
                     </Form>
+
+                    {mustVerifyEmail &&
+                        auth.user.email_verified_at === null && (
+                            <p className="text-sm text-muted-foreground">
+                                Your email address is unverified. Server
+                                invitations sent to it are only granted after
+                                you verify it.{' '}
+                                <Link
+                                    href={send()}
+                                    as="button"
+                                    className="text-foreground underline decoration-neutral-300 underline-offset-4 transition-colors duration-300 ease-out hover:decoration-current! dark:decoration-neutral-500"
+                                >
+                                    Resend the verification email.
+                                </Link>
+                            </p>
+                        )}
                 </div>
 
                 <DeleteUser />

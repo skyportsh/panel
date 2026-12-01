@@ -86,9 +86,11 @@ class ServerSubuserService
                 ];
             }
 
+            $linkedUser = $targetUser?->hasVerifiedEmail() ? $targetUser : null;
+
             $serverUser = ServerUser::query()->create([
                 'server_id' => $lockedServer->id,
-                'user_id' => $targetUser?->id,
+                'user_id' => $linkedUser?->id,
                 'email' => $normalizedEmail,
                 'permissions' => $uniquePermissions,
             ]);
@@ -121,6 +123,45 @@ class ServerSubuserService
             'serverUser' => $result['serverUser'],
             'outcome' => $result['outcome'],
         ];
+    }
+
+    /**
+     * Attach pending invitations addressed to the user's email once that
+     * address has been verified. Invitations are only ever bound to an
+     * account that proved ownership of the invited address, so registering
+     * (or switching to) an invitee's email cannot claim their access.
+     */
+    public function linkPendingInvitations(User $user): int
+    {
+        if (! $user->hasVerifiedEmail()) {
+            return 0;
+        }
+
+        $email = mb_strtolower(trim((string) $user->email));
+
+        if ($email === '') {
+            return 0;
+        }
+
+        return DB::transaction(function () use ($user, $email): int {
+            $alreadyLinkedServerIds = ServerUser::query()
+                ->where('user_id', $user->id)
+                ->pluck('server_id');
+
+            $pending = ServerUser::query()
+                ->whereNull('user_id')
+                ->where('email', $email)
+                ->whereNotIn('server_id', $alreadyLinkedServerIds)
+                ->whereHas('server', fn ($query) => $query->where('user_id', '!=', $user->id))
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($pending as $serverUser) {
+                $serverUser->update(['user_id' => $user->id]);
+            }
+
+            return $pending->count();
+        });
     }
 
     /**

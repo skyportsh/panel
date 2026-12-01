@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\User;
+use Illuminate\Auth\Events\Verified;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
@@ -48,6 +49,10 @@ class CreateUser extends Command
             'password' => Hash::make($password),
             'is_admin' => $isAdmin,
         ]);
+
+        if ($user->markEmailAsVerified()) {
+            event(new Verified($user));
+        }
 
         $this->info("User {$user->name} <{$user->email}> created successfully.");
 

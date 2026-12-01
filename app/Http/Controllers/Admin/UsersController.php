@@ -8,6 +8,7 @@ use App\Http\Requests\Admin\UpdateUserRequest;
 use App\Models\User;
 use App\Services\Api\ApiKeyService;
 use App\Services\UserDeletionService;
+use Illuminate\Auth\Events\Verified;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -58,12 +59,16 @@ class UsersController extends Controller
 
     public function store(StoreUserRequest $request): RedirectResponse
     {
-        User::query()->create([
+        $user = User::query()->create([
             'name' => $request->validated('name'),
             'email' => $request->validated('email'),
             'password' => $request->validated('password'),
             'is_admin' => $request->boolean('is_admin'),
         ]);
+
+        if ($user->markEmailAsVerified()) {
+            event(new Verified($user));
+        }
 
         return Redirect::back()->with('success', 'User created.');
     }

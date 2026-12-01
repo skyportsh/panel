@@ -107,6 +107,12 @@ class FortifyServiceProvider extends ServiceProvider
 
         Fortify::registerView(fn () => Inertia::render('auth/register'));
 
+        Fortify::verifyEmailView(
+            fn (Request $request) => Inertia::render('auth/verify-email', [
+                'status' => $request->session()->get('status'),
+            ]),
+        );
+
         Fortify::twoFactorChallengeView(
             fn () => Inertia::render('auth/two-factor-challenge'),
         );
