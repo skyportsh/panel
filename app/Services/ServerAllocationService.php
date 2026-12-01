@@ -21,6 +21,8 @@ class ServerAllocationService
         $available = DB::transaction(function () use ($server): ?Allocation {
             $lockedServer = Server::query()->lockForUpdate()->findOrFail($server->id);
 
+            $this->backfillPrimaryAllocationOwnership($lockedServer);
+
             $extraCount = Allocation::query()
                 ->where('server_id', $lockedServer->id)
                 ->when(
@@ -228,6 +230,31 @@ class ServerAllocationService
         });
 
         return $this->syncServerConfiguration($server);
+    }
+
+    /**
+     * Legacy servers may predate allocations.server_id; record ownership of the primary
+     * allocation on the write path without overwriting another server's claim.
+     */
+    private function backfillPrimaryAllocationOwnership(Server $lockedServer): void
+    {
+        if ($lockedServer->allocation_id === null) {
+            return;
+        }
+
+        $claimedByAnotherServer = Server::query()
+            ->where('allocation_id', $lockedServer->allocation_id)
+            ->where('id', '!=', $lockedServer->id)
+            ->exists();
+
+        if ($claimedByAnotherServer) {
+            return;
+        }
+
+        Allocation::query()
+            ->whereKey($lockedServer->allocation_id)
+            ->whereNull('server_id')
+            ->update(['server_id' => $lockedServer->id]);
     }
 
     private function claimNextAvailable(Server $lockedServer, bool $randomOrder): ?Allocation

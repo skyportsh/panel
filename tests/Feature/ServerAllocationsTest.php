@@ -555,3 +555,39 @@ test('admin cannot manually assign or create a server on an active transfer targ
         ->and(fn () => app(ServerManagementService::class)->ensureAllocationIsAvailable($reserved->id, $deps['node']->id))
         ->toThrow(HttpException::class);
 });
+
+test('viewing allocations does not mutate allocation ownership', function () {
+    $deps = allocationTestDependencies();
+    $deps['primaryAllocation']->update(['server_id' => null]);
+
+    actingAs($deps['user']);
+
+    get("/server/{$deps['server']->id}/networking/allocations")
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->has('allocations', 1)
+            ->where('allocations.0.id', $deps['primaryAllocation']->id)
+            ->where('allocations.0.is_primary', true));
+
+    expect($deps['primaryAllocation']->fresh()->server_id)->toBeNull();
+});
+
+test('claiming an allocation backfills legacy primary allocation ownership', function () {
+    Http::fake();
+    $deps = allocationTestDependencies();
+    enableAllocations();
+    $deps['primaryAllocation']->update(['server_id' => null]);
+
+    Allocation::factory()->create([
+        'node_id' => $deps['node']->id,
+        'port' => 25580,
+        'server_id' => null,
+    ]);
+
+    actingAs($deps['user']);
+
+    post("/server/{$deps['server']->id}/networking/allocations")
+        ->assertSessionHas('success', 'Allocation added.');
+
+    expect($deps['primaryAllocation']->fresh()->server_id)->toBe($deps['server']->id);
+});

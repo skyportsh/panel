@@ -31,20 +31,6 @@ class ServerAllocationsController extends Controller
 
         $server->loadMissing(['allocation', 'allocations', 'node']);
 
-        // Backfill server_id on the primary allocation for servers created
-        // before the server_id column existed on allocations, without
-        // overwriting ownership if another server already claims it.
-        if (
-            $server->allocation
-            && $server->allocation->server_id === null
-            && ! Server::query()
-                ->where('allocation_id', $server->allocation->id)
-                ->where('id', '!=', $server->id)
-                ->exists()
-        ) {
-            $server->allocation->update(['server_id' => $server->id]);
-        }
-
         $allocations = Allocation::query()
             ->forServer($server)
             ->get()
