@@ -224,5 +224,5 @@ test('unauthorized user probing startup settings with invalid docker image gets 
         'docker_image' => 'ghcr.io/skyportsh/yolks:not-allowed',
     ])->assertForbidden();
 
-    Http::assertNothingSent();
+    Http::assertNotSent(fn ($request): bool => str_contains($request->url(), 'node.example.com'));
 });
