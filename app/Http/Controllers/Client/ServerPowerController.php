@@ -28,9 +28,19 @@ class ServerPowerController extends Controller
         Server $server,
     ): JsonResponse {
         $signal = (string) $request->validated('signal');
-        $requiredPermission = ServerUser::permissionForPowerSignal($signal) ?? ServerUser::PERMISSION_CONTROL_START;
+        if ($signal === ServerPowerState::REINSTALL) {
+            $this->authorizeOwnerOrAdmin(
+                $request,
+                $server,
+                'Only the server owner or an administrator can reinstall a server.',
+            );
+        } else {
+            $requiredPermission = ServerUser::permissionForPowerSignal($signal);
 
-        $this->authorizeServerAccess($request, $server, $requiredPermission);
+            abort_if($requiredPermission === null, Response::HTTP_FORBIDDEN, 'Unknown power signal.');
+
+            $this->authorizeServerAccess($request, $server, $requiredPermission);
+        }
 
         $this->auditContext->put([
             'server_id' => $server->id,

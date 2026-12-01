@@ -169,7 +169,10 @@ class ServerController extends Controller
                 'Only the server owner or an administrator can reinstall a server.',
             );
         } else {
-            $requiredPermission = ServerUser::permissionForPowerSignal($signal) ?? ServerUser::PERMISSION_CONTROL_START;
+            $requiredPermission = ServerUser::permissionForPowerSignal($signal);
+
+            abort_if($requiredPermission === null, Response::HTTP_FORBIDDEN, 'Unknown power signal.');
+
             $this->authorizeApiServerAccess($request, $server, $requiredPermission);
         }
 

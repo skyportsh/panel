@@ -110,6 +110,39 @@ test('granular power permissions allow only granted signals', function () {
     expect($decoded['permissions'])->toContain(ServerUser::PERMISSION_CONTROL_START);
 });
 
+test('subuser with control.start cannot reinstall the server via the web power route', function () {
+    Http::fake();
+    $deps = serverSubuserPermissionsDependencies();
+    $subuser = User::factory()->create();
+
+    ServerUser::factory()->create([
+        'server_id' => $deps['server']->id,
+        'user_id' => $subuser->id,
+        'permissions' => [
+            ServerUser::PERMISSION_CONTROL_CONSOLE,
+            ServerUser::PERMISSION_CONTROL_START,
+            ServerUser::PERMISSION_CONTROL_STOP,
+            ServerUser::PERMISSION_CONTROL_RESTART,
+            ServerUser::PERMISSION_CONTROL_KILL,
+        ],
+    ]);
+
+    actingAs($subuser);
+
+    postJson("/api/client/servers/{$deps['server']->id}/power", ['signal' => 'reinstall'])->assertForbidden();
+
+    Http::assertNothingSent();
+});
+
+test('server owner can reinstall the server via the web power route', function () {
+    Http::fake();
+    $deps = serverSubuserPermissionsDependencies();
+
+    actingAs($deps['owner']);
+
+    postJson("/api/client/servers/{$deps['server']->id}/power", ['signal' => 'reinstall'])->assertOk();
+});
+
 test('subuser with all four granular power signals receives power websocket capability', function () {
     $deps = serverSubuserPermissionsDependencies();
     $subuser = User::factory()->create();
