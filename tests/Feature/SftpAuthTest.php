@@ -501,3 +501,30 @@ test('subuser with file.sftp permission can authenticate while file.read alone i
         'Authorization' => 'Bearer sftp-daemon-secret',
     ])->assertForbidden();
 });
+
+test('legacy daemon_callback_token fallback authenticates SFTP requests', function () {
+    $deps = sftpAuthDependencies();
+    $deps['node']->credential()->update([
+        'daemon_callback_token' => 'legacy-callback-token',
+    ]);
+
+    postJson('/api/daemon/sftp/auth', [
+        'username' => "player@example.com.{$deps['server']->id}",
+        'password' => 'secret123',
+    ], [
+        'Authorization' => 'Bearer legacy-callback-token',
+    ])
+        ->assertOk()
+        ->assertJson([
+            'server_id' => $deps['server']->id,
+            'user_id' => $deps['user']->id,
+            'permissions' => ['*'],
+        ]);
+
+    postJson('/api/daemon/sftp/auth', [
+        'username' => "player@example.com.{$deps['server']->id}",
+        'password' => 'secret123',
+    ], [
+        'Authorization' => 'Bearer wrong-daemon-token',
+    ])->assertUnauthorized();
+});
