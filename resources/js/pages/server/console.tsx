@@ -1,4 +1,4 @@
-import { Head, usePage } from "@inertiajs/react";
+import { Head, router, usePage } from "@inertiajs/react";
 import { AlertCircle, Play, RotateCw, Square, X } from "lucide-react";
 import {
 	type ComponentType,
@@ -1022,7 +1022,20 @@ export default function ServerConsole({ server }: Props) {
 		);
 	}, [commandHistory, server.id]);
 
+	const isTransferring = runtimeState === "transferring";
+
 	useEffect(() => {
+		setRuntimeState(server.status);
+	}, [server.status]);
+
+	useEffect(() => {
+		if (isTransferring) {
+			// The page is locked by the transfer overlay; pick up the shared
+			// transfer state so it shows even if the transfer began after load.
+			router.reload({ only: ["serverTransfer"] });
+			return;
+		}
+
 		void connect();
 
 		return () => {
@@ -1050,7 +1063,7 @@ export default function ServerConsole({ server }: Props) {
 				heartbeatIntervalRef.current = null;
 			}
 		};
-	}, [connect]);
+	}, [connect, isTransferring]);
 
 	const lastConsoleLineId = consoleLines.at(-1)?.id ?? 0;
 

@@ -17,6 +17,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
         'archive_size_bytes',
         'archive_sha256',
         'progress',
+        'bytes_done',
+        'bytes_total',
+        'bytes_per_second',
         'target_prepared_at',
         'status',
         'error',
@@ -59,6 +62,16 @@ class ServerTransfer extends Model
         return in_array($this->status, self::ACTIVE_STATUSES, true);
     }
 
+    /**
+     * Position of an active status in the transfer pipeline, or null for terminal statuses.
+     */
+    public static function phaseRank(?string $status): ?int
+    {
+        $rank = array_search($status, self::ACTIVE_STATUSES, true);
+
+        return $rank === false ? null : $rank;
+    }
+
     protected function casts(): array
     {
         return [
@@ -68,6 +81,9 @@ class ServerTransfer extends Model
             'target_allocation_id' => 'integer',
             'archive_size_bytes' => 'integer',
             'progress' => 'integer',
+            'bytes_done' => 'integer',
+            'bytes_total' => 'integer',
+            'bytes_per_second' => 'integer',
             'target_prepared_at' => 'datetime',
         ];
     }

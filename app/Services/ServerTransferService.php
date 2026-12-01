@@ -144,6 +144,10 @@ class ServerTransferService
                 return ['updated' => false, 'orchestrate' => false];
             }
 
+            if ($this->isStaleProgress($lockedTransfer, $status, $payload)) {
+                return ['updated' => false, 'orchestrate' => false];
+            }
+
             $update = $this->progressUpdateAttributes($payload);
             $shouldOrchestrate = $status === 'transferring' && $lockedTransfer->target_prepared_at === null;
 
@@ -215,7 +219,12 @@ class ServerTransferService
             $transferUpdate = $this->progressUpdateAttributes($payload);
             $transferUpdate['status'] = 'completed';
             $transferUpdate['progress'] = 100;
+            $transferUpdate['bytes_per_second'] = null;
             $transferUpdate['error'] = null;
+
+            if ($lockedTransfer->bytes_total !== null) {
+                $transferUpdate['bytes_done'] = $lockedTransfer->bytes_total;
+            }
 
             $lockedTransfer->update($transferUpdate);
 
@@ -259,19 +268,53 @@ class ServerTransferService
     }
 
     /**
+     * Progress callbacks may race each other, so an update that would move the
+     * transfer back to an earlier phase or a lower percentage is discarded.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function isStaleProgress(ServerTransfer $transfer, ?string $status, array $payload): bool
+    {
+        $incomingRank = ServerTransfer::phaseRank($status);
+        $currentRank = ServerTransfer::phaseRank($transfer->status);
+
+        if ($incomingRank === null || $currentRank === null) {
+            return false;
+        }
+
+        if ($incomingRank !== $currentRank) {
+            return $incomingRank < $currentRank;
+        }
+
+        return isset($payload['transfer_progress'])
+            && (int) $payload['transfer_progress'] < (int) $transfer->progress;
+    }
+
+    /**
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
     private function progressUpdateAttributes(array $payload): array
     {
         $update = [];
+        $status = $payload['transfer_status'] ?? null;
 
-        if (isset($payload['transfer_status'])) {
-            $update['status'] = $payload['transfer_status'];
+        if ($status !== null) {
+            $update['status'] = $status;
         }
 
-        if (isset($payload['transfer_progress'])) {
+        if (isset($payload['transfer_progress']) && $status !== 'failed') {
             $update['progress'] = min(100, max(0, (int) $payload['transfer_progress']));
+        }
+
+        foreach ([
+            'transfer_bytes_done' => 'bytes_done',
+            'transfer_bytes_total' => 'bytes_total',
+            'transfer_bytes_per_second' => 'bytes_per_second',
+        ] as $key => $column) {
+            if (isset($payload[$key])) {
+                $update[$column] = max(0, (int) $payload[$key]);
+            }
         }
 
         if (isset($payload['transfer_archive_size'])) {

@@ -11,6 +11,12 @@ class ServerPowerService
 {
     public function dispatch(Server $server, string $signal): Server
     {
+        if ($server->isTransferring()) {
+            throw new InvalidArgumentException(
+                'This server is being transferred to another node. Power actions are unavailable until the transfer completes.',
+            );
+        }
+
         $server->loadMissing('node.credential');
 
         $callbackToken = $server->node->credential?->daemon_callback_token;

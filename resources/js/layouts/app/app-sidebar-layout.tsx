@@ -4,6 +4,7 @@ import { AppShell } from '@/components/app-shell';
 import { AppSidebar } from '@/components/app-sidebar';
 import { AppSidebarHeader } from '@/components/app-sidebar-header';
 import { NodeOfflineOverlay } from '@/components/node-offline-overlay';
+import { ServerTransferOverlay } from '@/components/server-transfer-overlay';
 import type { AppLayoutProps } from '@/types';
 
 export default function AppSidebarLayout({
@@ -21,6 +22,7 @@ export default function AppSidebarLayout({
                 <AnnouncementBanner />
                 {children}
                 <NodeOfflineOverlay />
+                <ServerTransferOverlay />
             </AppContent>
         </AppShell>
     );

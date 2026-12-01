@@ -36,6 +36,12 @@ class ServerWebsocketTokenService
      */
     public function issue(Server $server, array $permissions = []): array
     {
+        if ($server->isTransferring()) {
+            throw new InvalidArgumentException(
+                'The console is unavailable while this server is being transferred to another node.',
+            );
+        }
+
         $server->loadMissing('node.credential');
 
         $callbackToken = $server->node->credential?->daemon_callback_token;

@@ -16,6 +16,7 @@ import {
     ServerVariableFields,
     variableValues,
 } from '@/components/admin/server-variable-fields';
+import { ServerTransferProgress } from '@/components/admin/server-transfer-progress';
 import InputError from '@/components/input-error';
 import {
     AlertDialog,
@@ -63,10 +64,12 @@ import {
     TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { useFlashWarning } from '@/hooks/use-flash-warning';
+import { useServerTransfer } from '@/hooks/use-server-transfer';
 import AdminLayout from '@/layouts/admin/layout';
 import AppLayout from '@/layouts/app-layout';
 import { formatDate } from '@/lib/format';
 import { formatServerAddress } from '@/lib/server-runtime';
+import type { ServerTransferSnapshot } from '@/lib/server-transfer';
 import { cn } from '@/lib/utils';
 import {
     index as adminServers,
@@ -132,13 +135,7 @@ type AdminServer = {
     allocation_limit: number | null;
     database_limit: number;
     databases_count?: number;
-    transfer: {
-        id: number;
-        status: string;
-        progress: number;
-        source_node: string;
-        target_node: string;
-    } | null;
+    transfer: ServerTransferSnapshot | null;
     startup_command: string;
     startup_command_override: string | null;
     docker_image_override: string | null;
@@ -986,6 +983,7 @@ function TransferTab({
     const [targetAllocationId, setTargetAllocationId] = useState<string>('');
     const [submitting, setSubmitting] = useState(false);
     const [cancelling, setCancelling] = useState(false);
+    const { transfer, watch } = useServerTransfer(server.id, server.transfer);
 
     const targetAllocations = allocations.filter(
         (a) => a.node_id === Number(targetNodeId) && !a.server_id,
@@ -1004,10 +1002,12 @@ function TransferTab({
             {
                 preserveScroll: true,
                 onSuccess: (page) => {
+                    watch();
                     if (hasFailureWarning(page.props)) {
-                        onClose();
                         return;
                     }
+                    setTargetNodeId('');
+                    setTargetAllocationId('');
                     toast.success('Transfer initiated.');
                 },
                 onError: (errors) =>
@@ -1027,6 +1027,7 @@ function TransferTab({
             {
                 preserveScroll: true,
                 onSuccess: (page) => {
+                    watch();
                     if (hasFailureWarning(page.props)) {
                         if (
                             isServerMissing(
@@ -1051,56 +1052,21 @@ function TransferTab({
         );
     };
 
-    if (server.transfer) {
+    if (transfer?.is_active) {
         return (
             <div className="max-w-xl space-y-4">
-                <div className="rounded-lg border border-border/70 bg-muted/20 p-5">
-                    <div className="flex items-center justify-between">
-                        <div>
-                            <p className="text-sm font-medium text-foreground">
-                                Transfer in progress
-                            </p>
-                            <p className="mt-0.5 text-xs text-muted-foreground">
-                                {server.transfer.source_node} →{' '}
-                                {server.transfer.target_node}
-                            </p>
-                        </div>
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                            <Spinner className="h-3 w-3" />
-                            {server.transfer.status}
-                        </span>
-                    </div>
-                    <div className="mt-4">
-                        <div className="h-2 overflow-hidden rounded-full bg-muted">
-                            <div
-                                className="h-full rounded-full bg-primary transition-all duration-500"
-                                style={{
-                                    width: `${server.transfer.progress}%`,
-                                }}
-                            />
-                        </div>
-                        <p className="mt-1.5 text-xs text-muted-foreground">
-                            {server.transfer.progress}% complete
-                        </p>
-                    </div>
-                    <div className="mt-4">
-                        <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={handleCancel}
-                            disabled={cancelling}
-                        >
-                            {cancelling && <Spinner />}
-                            Cancel transfer
-                        </Button>
-                    </div>
-                </div>
+                <ServerTransferProgress
+                    transfer={transfer}
+                    onCancel={handleCancel}
+                    cancelling={cancelling}
+                />
             </div>
         );
     }
 
     return (
         <div className="max-w-xl space-y-4">
+            {transfer && <ServerTransferProgress transfer={transfer} />}
             <div className="grid gap-2">
                 <Label>Current node</Label>
                 <Input value={server.node.name} disabled />
@@ -1809,6 +1775,27 @@ export default function Servers({
     const activeViewingServer = viewingServer
         ? (serverMap.get(viewingServer.id) ?? viewingServer)
         : null;
+    const hasActiveTransfer = useMemo(
+        () =>
+            servers.data.some(
+                (server) =>
+                    server.status === 'transferring' ||
+                    Boolean(server.transfer?.is_active),
+            ),
+        [servers.data],
+    );
+
+    useEffect(() => {
+        if (!hasActiveTransfer) {
+            return;
+        }
+
+        const poller = window.setInterval(() => {
+            router.reload({ only: ['servers', 'allocations'] });
+        }, 3000);
+
+        return () => window.clearInterval(poller);
+    }, [hasActiveTransfer]);
 
     const columns: Column<AdminServer>[] = [
         {
@@ -1917,6 +1904,7 @@ export default function Servers({
 
             {activeViewingServer ? (
                 <ServerModal
+                    key={activeViewingServer.id}
                     server={activeViewingServer}
                     users={users}
                     nodes={nodes}

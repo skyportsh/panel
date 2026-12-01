@@ -71,6 +71,7 @@ class HandleInertiaRequests extends Middleware
                 AppSettingsService::class,
             )->announcementIcon(),
             'themeCSS' => fn (): ?string => $this->buildThemeCSS(),
+            'serverTransfer' => fn (): ?array => $this->sharedServerTransfer($request),
             'serverAccess' => fn (): ?array => $this->sharedServerAccess(
                 $request,
             ),
@@ -78,6 +79,37 @@ class HandleInertiaRequests extends Middleware
                 $request,
             ),
         ];
+    }
+
+    protected function routeServer(Request $request): ?Server
+    {
+        if (! preg_match('#^/server/(\d+)#', $request->getPathInfo(), $matches)) {
+            return null;
+        }
+
+        $routeServer = $request->route('server');
+
+        return $routeServer instanceof Server
+            ? $routeServer
+            : Server::query()->find((int) $matches[1]);
+    }
+
+    /**
+     * Lets every server page lock itself while the server moves to another node.
+     *
+     * @return array{status: string, progress: int}|null
+     */
+    protected function sharedServerTransfer(Request $request): ?array
+    {
+        if (! $request->user() || ! Schema::hasTable('servers') || ! Schema::hasTable('server_transfers')) {
+            return null;
+        }
+
+        if ($this->sharedServerAccess($request) === null) {
+            return null;
+        }
+
+        return $this->routeServer($request)?->transferLockState();
     }
 
     /**
@@ -91,14 +123,7 @@ class HandleInertiaRequests extends Middleware
             return null;
         }
 
-        if (! preg_match('#^/server/(\d+)#', $request->getPathInfo(), $matches)) {
-            return null;
-        }
-
-        $routeServer = $request->route('server');
-        $server = $routeServer instanceof Server
-            ? $routeServer
-            : Server::query()->find((int) $matches[1]);
+        $server = $this->routeServer($request);
 
         if (! $server) {
             return null;

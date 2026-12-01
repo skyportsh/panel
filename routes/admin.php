@@ -174,6 +174,10 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
             ServersController::class,
             'transfer',
         ])->name('servers.transfer');
+        Route::get('servers/{server}/transfer', [
+            ServersController::class,
+            'showTransfer',
+        ])->name('servers.transfer.show');
         Route::post('servers/{server}/transfer/cancel', [
             ServersController::class,
             'cancelTransfer',

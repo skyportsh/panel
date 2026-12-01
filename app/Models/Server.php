@@ -87,6 +87,35 @@ class Server extends Model
         return $this->hasMany(Workflow::class);
     }
 
+    public function isTransferring(): bool
+    {
+        return $this->status === 'transferring';
+    }
+
+    /**
+     * What a locked server page shows while the server moves to another node.
+     *
+     * @return array{status: string, progress: int}|null
+     */
+    public function transferLockState(): ?array
+    {
+        if (! $this->isTransferring()) {
+            return null;
+        }
+
+        $transfer = $this->activeTransfer()->first();
+
+        return [
+            'status' => $transfer?->status ?? 'archiving',
+            'progress' => (int) ($transfer?->progress ?? 0),
+        ];
+    }
+
+    public function latestTransfer(): HasOne
+    {
+        return $this->hasOne(ServerTransfer::class)->latestOfMany();
+    }
+
     public function activeTransfer(): HasOne
     {
         return $this->hasOne(ServerTransfer::class)

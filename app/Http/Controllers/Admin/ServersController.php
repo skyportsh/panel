@@ -12,6 +12,7 @@ use App\Models\Allocation;
 use App\Models\Cargo;
 use App\Models\Node;
 use App\Models\Server;
+use App\Models\ServerTransfer;
 use App\Models\User;
 use App\Services\ServerAllocationService;
 use App\Services\ServerManagementService;
@@ -19,6 +20,7 @@ use App\Services\ServerPowerService;
 use App\Services\ServerRemoteUpdateService;
 use App\Services\ServerTransferService;
 use App\Support\AuditContext;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -186,13 +188,9 @@ class ServersController extends Controller
                     'docker_image' => $server->docker_image,
                     'variables' => (object) ($server->variables ?? []),
                     'status' => $server->status,
-                    'transfer' => $server->activeTransfer ? [
-                        'id' => $server->activeTransfer->id,
-                        'status' => $server->activeTransfer->status,
-                        'progress' => $server->activeTransfer->progress,
-                        'source_node' => $server->activeTransfer->sourceNode?->name,
-                        'target_node' => $server->activeTransfer->targetNode?->name,
-                    ] : null,
+                    'transfer' => $server->activeTransfer
+                        ? $this->formatTransfer($server->activeTransfer)
+                        : null,
                     'updated_at' => $server->updated_at?->toIso8601String(),
                     'user' => [
                         'email' => $server->user->email,
@@ -411,6 +409,38 @@ class ServersController extends Controller
         );
 
         return Redirect::back()->with('success', 'Server transfer initiated.');
+    }
+
+    public function showTransfer(Server $server): JsonResponse
+    {
+        $transfer = $server->latestTransfer()
+            ->with(['sourceNode:id,name', 'targetNode:id,name'])
+            ->first();
+
+        return response()->json([
+            'transfer' => $transfer ? $this->formatTransfer($transfer) : null,
+        ]);
+    }
+
+    /**
+     * @return array{id: int, status: string, is_active: bool, progress: int, bytes_done: ?int, bytes_total: ?int, bytes_per_second: ?int, error: ?string, source_node: ?string, target_node: ?string, started_at: ?string, updated_at: ?string}
+     */
+    protected function formatTransfer(ServerTransfer $transfer): array
+    {
+        return [
+            'id' => $transfer->id,
+            'status' => $transfer->status,
+            'is_active' => $transfer->isActive(),
+            'progress' => (int) ($transfer->progress ?? 0),
+            'bytes_done' => $transfer->bytes_done,
+            'bytes_total' => $transfer->bytes_total,
+            'bytes_per_second' => $transfer->bytes_per_second,
+            'error' => $transfer->error,
+            'source_node' => $transfer->sourceNode?->name,
+            'target_node' => $transfer->targetNode?->name,
+            'started_at' => $transfer->created_at?->toIso8601String(),
+            'updated_at' => $transfer->updated_at?->toIso8601String(),
+        ];
     }
 
     public function cancelTransfer(Server $server): RedirectResponse

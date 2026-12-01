@@ -11,6 +11,7 @@ use App\Http\Controllers\Client\ServerFirewallController;
 use App\Http\Controllers\Client\ServerInterconnectController;
 use App\Http\Controllers\Client\ServerPowerController;
 use App\Http\Controllers\Client\ServerSettingsController;
+use App\Http\Controllers\Client\ServerTransferStatusController;
 use App\Http\Controllers\Client\ServerUsersController;
 use App\Http\Controllers\Client\ServerWebsocketController;
 use App\Http\Controllers\Client\ServerWorkflowsController;
@@ -261,6 +262,8 @@ Route::middleware(['auth', 'throttle:client-mutations'])->group(function () {
         ServerWebsocketController::class,
         'show',
     ])->name('client.servers.websocket');
+    Route::get('api/client/servers/{server}/transfer', ServerTransferStatusController::class)
+        ->name('client.servers.transfer');
 });
 
 require __DIR__.'/settings.php';

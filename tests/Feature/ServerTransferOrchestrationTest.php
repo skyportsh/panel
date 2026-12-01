@@ -403,3 +403,196 @@ test('orchestration aborts and cancels source daemon if target node goes offline
     Http::assertSent(fn (Request $request) => str_contains($request->url(), 'source-node.example.test:2800') && ($request['action'] ?? null) === 'cancel');
     Http::assertNotSent(fn (Request $request) => str_contains($request->url(), 'target-node.example.test:2800'));
 });
+
+function transferProgressPayload(ServerTransfer $transfer, Node $node, array $overrides = []): array
+{
+    return [
+        'uuid' => $node->daemon_uuid,
+        'version' => config('app.version'),
+        'protocol_version' => config('app.protocol_version'),
+        'transfer_id' => $transfer->id,
+        ...$overrides,
+    ];
+}
+
+test('progress callbacks persist byte metrics and ignore stale or out-of-order updates', function () {
+    Http::fake();
+    $fixture = createTransferTestFixture();
+    $fixture['server']->update(['status' => 'transferring']);
+
+    $transfer = ServerTransfer::factory()->create([
+        'server_id' => $fixture['server']->id,
+        'source_node_id' => $fixture['sourceNode']->id,
+        'target_node_id' => $fixture['targetNode']->id,
+        'target_allocation_id' => $fixture['targetAllocation']->id,
+        'status' => 'transferring',
+        'progress' => 45,
+        'target_prepared_at' => now(),
+    ]);
+
+    $runtime = app(ServerRuntimeUpdateService::class);
+    $record = fn (array $overrides) => $runtime->record(
+        'source-secret',
+        $fixture['server'],
+        transferProgressPayload($transfer, $fixture['sourceNode'], $overrides),
+    );
+
+    $progressPayload = transferProgressPayload($transfer, $fixture['sourceNode'], [
+        'transfer_status' => 'transferring',
+        'transfer_progress' => 70,
+        'transfer_bytes_done' => 500,
+        'transfer_bytes_total' => 1000,
+        'transfer_bytes_per_second' => 250,
+    ]);
+    expect(Validator::make($progressPayload, (new UpdateServerRuntimeRequest)->rules())->passes())->toBeTrue();
+
+    $record([
+        'transfer_status' => 'transferring',
+        'transfer_progress' => 70,
+        'transfer_bytes_done' => 500,
+        'transfer_bytes_total' => 1000,
+        'transfer_bytes_per_second' => 250,
+    ]);
+
+    $transfer->refresh();
+    expect($transfer->progress)->toBe(70)
+        ->and($transfer->bytes_done)->toBe(500)
+        ->and($transfer->bytes_total)->toBe(1000)
+        ->and($transfer->bytes_per_second)->toBe(250);
+
+    $record(['transfer_status' => 'transferring', 'transfer_progress' => 60, 'transfer_bytes_done' => 300]);
+    expect($transfer->fresh()->progress)->toBe(70)
+        ->and($transfer->fresh()->bytes_done)->toBe(500);
+
+    $record(['transfer_status' => 'extracting', 'transfer_progress' => 96, 'transfer_bytes_done' => 1000]);
+    expect($transfer->fresh()->status)->toBe('extracting')
+        ->and($transfer->fresh()->progress)->toBe(96);
+
+    $record(['transfer_status' => 'transferring', 'transfer_progress' => 90]);
+    expect($transfer->fresh()->status)->toBe('extracting')
+        ->and($transfer->fresh()->progress)->toBe(96);
+
+    $record(['transfer_status' => 'archiving', 'transfer_progress' => 10]);
+    expect($transfer->fresh()->status)->toBe('extracting');
+
+    Http::assertNothingSent();
+});
+
+test('failed transfer keeps the last reported progress and records the error', function () {
+    Http::fake();
+    $fixture = createTransferTestFixture();
+    $fixture['server']->update(['status' => 'transferring']);
+
+    $transfer = ServerTransfer::factory()->create([
+        'server_id' => $fixture['server']->id,
+        'source_node_id' => $fixture['sourceNode']->id,
+        'target_node_id' => $fixture['targetNode']->id,
+        'target_allocation_id' => $fixture['targetAllocation']->id,
+        'status' => 'archiving',
+        'progress' => 30,
+    ]);
+
+    app(ServerRuntimeUpdateService::class)->record(
+        'source-secret',
+        $fixture['server'],
+        transferProgressPayload($transfer, $fixture['sourceNode'], [
+            'transfer_status' => 'failed',
+            'transfer_progress' => 0,
+            'transfer_error' => 'Failed to create transfer archive: disk full',
+        ]),
+    );
+
+    $transfer->refresh();
+    expect($transfer->status)->toBe('failed')
+        ->and($transfer->progress)->toBe(30)
+        ->and($transfer->error)->toBe('Failed to create transfer archive: disk full')
+        ->and($fixture['server']->fresh()->status)->toBe('offline');
+});
+
+test('admin can poll the latest transfer progress as json', function () {
+    Http::fake();
+    $fixture = createTransferTestFixture();
+
+    $this->actingAs(User::factory()->create(['is_admin' => true]))
+        ->getJson(route('admin.servers.transfer.show', $fixture['server']))
+        ->assertOk()
+        ->assertExactJson(['transfer' => null]);
+
+    ServerTransfer::factory()->create([
+        'server_id' => $fixture['server']->id,
+        'source_node_id' => $fixture['sourceNode']->id,
+        'target_node_id' => $fixture['targetNode']->id,
+        'target_allocation_id' => $fixture['targetAllocation']->id,
+        'status' => 'failed',
+        'error' => 'old failure',
+    ]);
+    $latest = ServerTransfer::factory()->create([
+        'server_id' => $fixture['server']->id,
+        'source_node_id' => $fixture['sourceNode']->id,
+        'target_node_id' => $fixture['targetNode']->id,
+        'target_allocation_id' => $fixture['targetAllocation']->id,
+        'status' => 'transferring',
+        'progress' => 62,
+        'bytes_done' => 2048,
+        'bytes_total' => 4096,
+        'bytes_per_second' => 1024,
+    ]);
+
+    $this->actingAs(User::factory()->create(['is_admin' => true]))
+        ->getJson(route('admin.servers.transfer.show', $fixture['server']))
+        ->assertOk()
+        ->assertJsonPath('transfer.id', $latest->id)
+        ->assertJsonPath('transfer.status', 'transferring')
+        ->assertJsonPath('transfer.is_active', true)
+        ->assertJsonPath('transfer.progress', 62)
+        ->assertJsonPath('transfer.bytes_done', 2048)
+        ->assertJsonPath('transfer.bytes_total', 4096)
+        ->assertJsonPath('transfer.bytes_per_second', 1024)
+        ->assertJsonPath('transfer.source_node', $fixture['sourceNode']->name)
+        ->assertJsonPath('transfer.target_node', $fixture['targetNode']->name);
+});
+
+test('non-admins cannot poll transfer progress', function () {
+    $fixture = createTransferTestFixture();
+
+    $this->actingAs(User::factory()->create(['is_admin' => false]))
+        ->getJson(route('admin.servers.transfer.show', $fixture['server']))
+        ->assertForbidden();
+});
+
+test('completed callback finalises byte metrics and clears the transfer rate', function () {
+    Http::fake();
+    $fixture = createTransferTestFixture();
+    $fixture['server']->update(['status' => 'transferring']);
+
+    $transfer = ServerTransfer::factory()->create([
+        'server_id' => $fixture['server']->id,
+        'source_node_id' => $fixture['sourceNode']->id,
+        'target_node_id' => $fixture['targetNode']->id,
+        'target_allocation_id' => $fixture['targetAllocation']->id,
+        'status' => 'extracting',
+        'progress' => 98,
+        'bytes_done' => 3000,
+        'bytes_total' => 4096,
+        'bytes_per_second' => 512,
+        'target_prepared_at' => now(),
+    ]);
+
+    app(ServerRuntimeUpdateService::class)->record(
+        'source-secret',
+        $fixture['server'],
+        transferProgressPayload($transfer, $fixture['sourceNode'], [
+            'transfer_status' => 'completed',
+            'transfer_progress' => 100,
+            'transfer_archive_size' => 4096,
+        ]),
+    );
+
+    $transfer->refresh();
+    expect($transfer->status)->toBe('completed')
+        ->and($transfer->progress)->toBe(100)
+        ->and($transfer->bytes_done)->toBe(4096)
+        ->and($transfer->bytes_total)->toBe(4096)
+        ->and($transfer->bytes_per_second)->toBeNull()
+        ->and($fixture['server']->fresh()->node_id)->toBe($fixture['targetNode']->id);
+});
