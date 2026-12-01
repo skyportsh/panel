@@ -161,7 +161,7 @@ test('database password is only returned when both api key and user hold databas
         ->assertJsonPath('data.0.attributes.password', 'TopSecretDbPass!1');
 });
 
-test('websocket jwt contains intersected key permissions and omits synthetic power alias unless all four signals are granted', function () {
+test('websocket jwt contains intersected granular key permissions and never the power alias', function () {
     $owner = User::factory()->create();
     $fixture = createServerFixture($owner);
 
@@ -196,7 +196,54 @@ test('websocket jwt contains intersected key permissions and omits synthetic pow
         true,
     );
 
-    expect($fullClaims['permissions'])->toContain('power');
+    expect($fullClaims['permissions'])
+        ->toContain('control.start', 'control.stop', 'control.restart', 'control.kill')
+        ->not->toContain('power')
+        ->not->toContain('control.reinstall');
+
+    $reinstallKey = app(ApiKeyService::class)->create($owner, ApiKey::TYPE_CLIENT, [
+        'name' => 'Owner Reinstall',
+        'permissions' => ['control.console', 'control.reinstall'],
+    ]);
+
+    $reinstallResponse = $this->withToken($reinstallKey['plainTextToken'])
+        ->getJson("/api/v1/client/servers/{$fixture['server']->id}/websocket")
+        ->assertOk();
+
+    $reinstallClaims = json_decode(
+        (string) hex2bin(explode('.', (string) $reinstallResponse->json('attributes.token'))[0]),
+        true,
+    );
+
+    expect($reinstallClaims['permissions'])->toContain('control.reinstall')
+        ->not->toContain('power');
+});
+
+test('websocket jwt never grants reinstall to a subuser even with a full control api key', function () {
+    $owner = User::factory()->create();
+    $subuser = User::factory()->create();
+    $fixture = createServerFixture($owner);
+
+    ServerUser::factory()->create([
+        'server_id' => $fixture['server']->id,
+        'user_id' => $subuser->id,
+        'permissions' => ['control.console', 'control.start', 'control.stop', 'control.restart', 'control.kill'],
+    ]);
+
+    $key = app(ApiKeyService::class)->create($subuser, ApiKey::TYPE_CLIENT, [
+        'name' => 'Subuser Full Control',
+        'permissions' => ['control.console', 'control.start', 'control.stop', 'control.restart', 'control.kill', 'control.reinstall'],
+    ]);
+
+    $response = $this->withToken($key['plainTextToken'])
+        ->getJson("/api/v1/client/servers/{$fixture['server']->id}/websocket")
+        ->assertOk();
+
+    $claims = json_decode((string) hex2bin(explode('.', (string) $response->json('attributes.token'))[0]), true);
+
+    expect($claims['permissions'])->not->toContain('control.reinstall')
+        ->not->toContain('power')
+        ->not->toContain('*');
 });
 
 test('client api subuser endpoint preserves non-enumerating privacy by omitting user ids and names', function () {

@@ -133,17 +133,6 @@ class ServerController extends Controller
 
         $permissions = $this->effectiveServerPermissions($request, $server);
 
-        if ($permissions !== ['*']) {
-            $hasAllPowerSignals = in_array(ServerUser::PERMISSION_CONTROL_START, $permissions, true)
-                && in_array(ServerUser::PERMISSION_CONTROL_STOP, $permissions, true)
-                && in_array(ServerUser::PERMISSION_CONTROL_RESTART, $permissions, true)
-                && in_array(ServerUser::PERMISSION_CONTROL_KILL, $permissions, true);
-
-            if ($hasAllPowerSignals) {
-                $permissions[] = ServerUser::PERMISSION_POWER;
-            }
-        }
-
         try {
             $payload = $this->serverWebsocketTokenService->issue($server, $permissions);
         } catch (InvalidArgumentException $exception) {

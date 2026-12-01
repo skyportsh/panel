@@ -143,7 +143,7 @@ test('server owner can reinstall the server via the web power route', function (
     postJson("/api/client/servers/{$deps['server']->id}/power", ['signal' => 'reinstall'])->assertOk();
 });
 
-test('subuser with all four granular power signals receives power websocket capability', function () {
+test('subuser with all four granular power signals receives granular websocket keys without power or reinstall', function () {
     $deps = serverSubuserPermissionsDependencies();
     $subuser = User::factory()->create();
 
@@ -166,7 +166,49 @@ test('subuser with all four granular power signals receives power websocket capa
     [$payloadHex] = explode('.', $token);
     $decoded = json_decode((string) hex2bin($payloadHex), true);
 
-    expect($decoded['permissions'])->toContain('power');
+    expect($decoded['permissions'])
+        ->toContain(
+            ServerUser::PERMISSION_CONTROL_START,
+            ServerUser::PERMISSION_CONTROL_STOP,
+            ServerUser::PERMISSION_CONTROL_RESTART,
+            ServerUser::PERMISSION_CONTROL_KILL,
+        )
+        ->not->toContain('power')
+        ->not->toContain('control.reinstall')
+        ->not->toContain('*');
+});
+
+test('legacy power umbrella subuser receives expanded websocket keys without power', function () {
+    $deps = serverSubuserPermissionsDependencies();
+    $subuser = User::factory()->create();
+
+    ServerUser::factory()->create([
+        'server_id' => $deps['server']->id,
+        'user_id' => $subuser->id,
+        'permissions' => [ServerUser::PERMISSION_CONSOLE, ServerUser::PERMISSION_POWER],
+    ]);
+
+    actingAs($subuser);
+
+    $token = (string) get("/api/client/servers/{$deps['server']->id}/websocket")->assertOk()->json('data.token');
+    $decoded = json_decode((string) hex2bin(explode('.', $token)[0]), true);
+
+    expect($decoded['permissions'])
+        ->toContain(ServerUser::PERMISSION_CONTROL_CONSOLE, ServerUser::PERMISSION_CONTROL_KILL)
+        ->not->toContain('power')
+        ->not->toContain('console')
+        ->not->toContain('control.reinstall');
+});
+
+test('server owner receives wildcard websocket permissions', function () {
+    $deps = serverSubuserPermissionsDependencies();
+
+    actingAs($deps['owner']);
+
+    $token = (string) get("/api/client/servers/{$deps['server']->id}/websocket")->assertOk()->json('data.token');
+    $decoded = json_decode((string) hex2bin(explode('.', $token)[0]), true);
+
+    expect($decoded['permissions'])->toBe(['*']);
 });
 
 test('granular file permissions isolate read, create, update, and delete', function () {

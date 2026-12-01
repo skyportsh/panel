@@ -29,18 +29,7 @@ class ServerWebsocketController extends Controller
         if ($user?->is_admin || $server->user_id === $user?->id) {
             $permissions = ['*'];
         } else {
-            $serverUser = $this->findServerUser($request, $server);
-            $permissions = $serverUser?->expandedPermissions() ?? [];
-
-            $hasAllPowerSignals = $serverUser !== null
-                && $serverUser->hasPermission(ServerUser::PERMISSION_CONTROL_START)
-                && $serverUser->hasPermission(ServerUser::PERMISSION_CONTROL_STOP)
-                && $serverUser->hasPermission(ServerUser::PERMISSION_CONTROL_RESTART)
-                && $serverUser->hasPermission(ServerUser::PERMISSION_CONTROL_KILL);
-
-            if ($hasAllPowerSignals) {
-                $permissions[] = ServerUser::PERMISSION_POWER;
-            }
+            $permissions = $this->findServerUser($request, $server)?->expandedPermissions() ?? [];
         }
 
         try {

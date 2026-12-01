@@ -3,12 +3,33 @@
 namespace App\Services;
 
 use App\Models\Server;
+use App\Models\ServerUser;
 use Illuminate\Support\Carbon;
 use InvalidArgumentException;
 use JsonException;
 
 class ServerWebsocketTokenService
 {
+    public const PERMISSION_CONTROL_REINSTALL = 'control.reinstall';
+
+    /**
+     * Normalize permissions to the daemon contract: ["*"] for full access, otherwise
+     * granular keys only. Legacy umbrella keys (e.g. "power") are never forwarded.
+     *
+     * @param  array<int, string>  $permissions
+     * @return list<string>
+     */
+    public static function daemonPermissions(array $permissions): array
+    {
+        if (in_array('*', $permissions, true)) {
+            return ['*'];
+        }
+
+        $allowed = [...ServerUser::availablePermissions(), self::PERMISSION_CONTROL_REINSTALL];
+
+        return array_values(array_unique(array_intersect($permissions, $allowed)));
+    }
+
     /**
      * @param  list<string>  $permissions
      * @return array{expires_at: string, socket: string, token: string}
@@ -31,7 +52,7 @@ class ServerWebsocketTokenService
             'daemon_uuid' => $daemonUuid,
             'exp' => $expiresAt->timestamp,
             'panel_version' => config('app.version'),
-            'permissions' => $permissions,
+            'permissions' => self::daemonPermissions($permissions),
             'protocol_version' => (int) config('app.protocol_version'),
             'server_id' => $server->id,
         ];

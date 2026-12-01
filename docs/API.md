@@ -87,7 +87,7 @@ Effective Server Permissions = (User / Subuser Server Permissions) ∩ (API Key 
 ```
 
 - Calling `GET /api/v1/client/servers/{server}/databases` hides database passwords unless **both** the user and the API key grant `database.view_password`.
-- Calling `GET /api/v1/client/servers/{server}/websocket` signs a daemon WebSocket JWT containing only the intersected permissions. The synthetic daemon `'power'` alias is withheld unless the key holds all four individual controls (`control.start`, `control.stop`, `control.restart`, `control.kill`).
+- Calling `GET /api/v1/client/servers/{server}/websocket` signs a daemon WebSocket JWT containing only the intersected permissions. Power capabilities are always granular (`control.start`, `control.stop`, `control.restart`, `control.kill`); the legacy `'power'` alias is never issued, and `control.reinstall` is only included for server owners/administrators whose key grants it.
 - Cross-tenant server resources (`backups`, `databases`, `allocations`, `firewall`, `subusers`, `workflows`, `interconnects`) belonging to another server return uniform `404 Not Found` rather than `422` existence leaks.
 
 ### Anti-Privilege Escalation, Delegation Inheritance & Root Isolation
