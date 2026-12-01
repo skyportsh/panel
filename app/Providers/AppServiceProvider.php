@@ -65,6 +65,8 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(60)->by('daemon-ip:'.$request->ip());
         });
 
+        $this->configureClientRateLimiters();
+
         RateLimiter::for('api-v1', function (Request $request): Limit {
             $apiKey = $request->attributes->get('api_key');
 
@@ -104,5 +106,32 @@ class AppServiceProvider extends ServiceProvider
                     : $rule;
             },
         );
+    }
+
+    /**
+     * Per-user rate limiters for web client (session) mutation routes. Read requests are never
+     * throttled by the general limiter so page loads and polling remain unaffected.
+     */
+    protected function configureClientRateLimiters(): void
+    {
+        $perUser = static fn (Request $request, string $scope): string => $scope.':'.($request->user()?->getAuthIdentifier() ?? 'ip:'.$request->ip());
+
+        RateLimiter::for('client-mutations', function (Request $request) use ($perUser): Limit {
+            if ($request->isMethodSafe()) {
+                return Limit::none();
+            }
+
+            return Limit::perMinute(120)->by($perUser($request, 'client-mutations'));
+        });
+
+        RateLimiter::for('client-power', fn (Request $request): Limit => Limit::perMinute(30)->by($perUser($request, 'client-power')));
+
+        RateLimiter::for('client-allocations', fn (Request $request): Limit => Limit::perMinute(20)->by($perUser($request, 'client-allocations')));
+
+        RateLimiter::for('client-databases', fn (Request $request): Limit => Limit::perMinute(10)->by($perUser($request, 'client-databases')));
+
+        RateLimiter::for('client-uploads', fn (Request $request): Limit => Limit::perMinute(60)->by($perUser($request, 'client-uploads')));
+
+        RateLimiter::for('client-archives', fn (Request $request): Limit => Limit::perMinute(10)->by($perUser($request, 'client-archives')));
     }
 }

@@ -43,7 +43,7 @@ Route::middleware('guest')->group(function () {
         ->name('passkeys.authentication.store');
 });
 
-Route::middleware(['auth'])->group(function () {
+Route::middleware(['auth', 'throttle:client-mutations'])->group(function () {
     Route::get('home', [HomeController::class, 'index'])->name('home');
     Route::get('server/{server}/console', [
         ServerConsoleController::class,
@@ -72,7 +72,9 @@ Route::middleware(['auth'])->group(function () {
     Route::post('server/{server}/networking/allocations', [
         ServerAllocationsController::class,
         'store',
-    ])->name('client.servers.allocations.store');
+    ])
+        ->middleware('throttle:client-allocations')
+        ->name('client.servers.allocations.store');
     Route::patch('server/{server}/networking/allocations/primary', [
         ServerAllocationsController::class,
         'updatePrimary',
@@ -80,7 +82,9 @@ Route::middleware(['auth'])->group(function () {
     Route::delete('server/{server}/networking/allocations/{allocation}', [
         ServerAllocationsController::class,
         'destroy',
-    ])->name('client.servers.allocations.destroy');
+    ])
+        ->middleware('throttle:client-allocations')
+        ->name('client.servers.allocations.destroy');
     Route::get('server/{server}/networking/firewall', [
         ServerFirewallController::class,
         'index',
@@ -136,7 +140,9 @@ Route::middleware(['auth'])->group(function () {
     Route::post('server/{server}/databases', [
         ServerDatabasesController::class,
         'store',
-    ])->name('client.servers.databases.store');
+    ])
+        ->middleware('throttle:client-databases')
+        ->name('client.servers.databases.store');
     Route::post('server/{server}/databases/{database}/rotate-password', [
         ServerDatabasesController::class,
         'rotatePassword',
@@ -144,7 +150,9 @@ Route::middleware(['auth'])->group(function () {
     Route::delete('server/{server}/databases/{database}', [
         ServerDatabasesController::class,
         'destroy',
-    ])->name('client.servers.databases.destroy');
+    ])
+        ->middleware('throttle:client-databases')
+        ->name('client.servers.databases.destroy');
     Route::get('server/{server}/users', [
         ServerUsersController::class,
         'index',
@@ -228,19 +236,27 @@ Route::middleware(['auth'])->group(function () {
     Route::post('api/client/servers/{server}/files/archive', [
         ServerFilesController::class,
         'archive',
-    ])->name('client.servers.files.archive');
+    ])
+        ->middleware('throttle:client-archives')
+        ->name('client.servers.files.archive');
     Route::post('api/client/servers/{server}/files/extract', [
         ServerFilesController::class,
         'extract',
-    ])->name('client.servers.files.extract');
+    ])
+        ->middleware('throttle:client-archives')
+        ->name('client.servers.files.extract');
     Route::post('api/client/servers/{server}/files/upload', [
         ServerFilesController::class,
         'upload',
-    ])->name('client.servers.files.upload');
+    ])
+        ->middleware('throttle:client-uploads')
+        ->name('client.servers.files.upload');
     Route::post('api/client/servers/{server}/power', [
         ServerPowerController::class,
         'store',
-    ])->name('client.servers.power');
+    ])
+        ->middleware('throttle:client-power')
+        ->name('client.servers.power');
     Route::get('api/client/servers/{server}/websocket', [
         ServerWebsocketController::class,
         'show',
