@@ -56,6 +56,7 @@ class CargoController extends Controller
                     ),
                     'id' => $cargo->id,
                     'name' => $cargo->name,
+                    'requires_privileged' => (bool) $cargo->requires_privileged,
                     'slug' => $cargo->slug,
                     'source_type' => $cargo->source_type,
                     'updated_at' => $cargo->updated_at?->toIso8601String(),
@@ -123,6 +124,11 @@ class CargoController extends Controller
         }
 
         $this->validateUniqueness($payload, $cargo);
+
+        $payload['requires_privileged'] = (bool) $request->validated(
+            'requires_privileged',
+            $cargo->requires_privileged,
+        );
 
         $cargo->update($payload);
 

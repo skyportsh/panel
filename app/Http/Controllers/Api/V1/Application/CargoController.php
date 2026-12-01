@@ -99,6 +99,11 @@ class CargoController extends Controller
 
         $this->validateUniqueness($payload, $cargo);
 
+        $payload['requires_privileged'] = (bool) $request->validated(
+            'requires_privileged',
+            $cargo->requires_privileged,
+        );
+
         $cargo->update($payload);
 
         return $this->resourceResponse('cargo', CargoResource::transform($cargo->fresh() ?? $cargo));

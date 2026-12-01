@@ -19,6 +19,7 @@ class UpdateCargoRequest extends FormRequest
     {
         return [
             'cargofile' => ['required', 'string'],
+            'requires_privileged' => ['sometimes', 'boolean'],
         ];
     }
 

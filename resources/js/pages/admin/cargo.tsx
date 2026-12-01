@@ -1,5 +1,5 @@
 import { Head, router, useForm } from '@inertiajs/react';
-import { Download, Ellipsis, FileUp, Plus, Trash2, Upload, Warehouse } from 'lucide-react';
+import { Download, Ellipsis, FileUp, Plus, Trash2, TriangleAlert, Upload, Warehouse } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import {
     bulkDestroy,
@@ -15,6 +15,7 @@ import DepotModal from '@/components/admin/depot-modal';
 import type { DepotPayload } from '@/components/admin/depot-modal';
 import InputError from '@/components/input-error';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
     Dialog,
     DialogContent,
@@ -94,6 +95,7 @@ type AdminCargo = {
     source_type: 'native' | 'pterodactyl';
     cargofile: string;
     definition: CargoDefinition;
+    requires_privileged: boolean;
     docker_images_count: number;
     variables_count: number;
     created_at: string;
@@ -119,6 +121,7 @@ type ImportCargoFormData = {
 
 type EditCargoFormData = {
     cargofile: string;
+    requires_privileged: boolean;
 };
 
 const breadcrumbs: BreadcrumbItem[] = [
@@ -476,6 +479,7 @@ function CargoModal({
     const [tab, setTab] = useState('overview');
     const form = useForm<EditCargoFormData>({
         cargofile: cargo.cargofile || stringifyCargofile(cargo.definition),
+        requires_privileged: cargo.requires_privileged,
     });
     const minimumMs = 500;
     const submitStart = useRef(0);
@@ -676,6 +680,57 @@ function CargoModal({
                                     <InputError
                                         message={form.errors.cargofile}
                                     />
+                                </div>
+
+                                <div
+                                    className={cn(
+                                        'rounded-lg border p-4',
+                                        form.data.requires_privileged
+                                            ? 'border-destructive/60 bg-destructive/5'
+                                            : 'border-border/70',
+                                    )}
+                                >
+                                    <div className="flex items-start gap-3">
+                                        <Checkbox
+                                            id="cargo-requires-privileged"
+                                            checked={
+                                                form.data.requires_privileged
+                                            }
+                                            onCheckedChange={(checked) =>
+                                                form.setData(
+                                                    'requires_privileged',
+                                                    checked === true,
+                                                )
+                                            }
+                                        />
+                                        <div className="grid gap-1">
+                                            <Label
+                                                htmlFor="cargo-requires-privileged"
+                                                className="flex items-center gap-1.5 text-destructive"
+                                            >
+                                                <TriangleAlert className="h-3.5 w-3.5" />
+                                                Run the install script in a
+                                                privileged container
+                                            </Label>
+                                            <p className="text-xs text-muted-foreground">
+                                                Dangerous. A privileged
+                                                container has full access to
+                                                the node's devices and kernel,
+                                                so the install script and image
+                                                can take over the host. Only
+                                                enable this for cargo you wrote
+                                                or fully trust. Imported cargo
+                                                and eggs never enable it
+                                                automatically.
+                                            </p>
+                                            <InputError
+                                                message={
+                                                    form.errors
+                                                        .requires_privileged
+                                                }
+                                            />
+                                        </div>
+                                    </div>
                                 </div>
 
                                 <div className="flex justify-end">

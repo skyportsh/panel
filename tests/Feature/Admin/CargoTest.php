@@ -234,6 +234,72 @@ test('admin can update cargo from cargofile content', function () {
     expect($cargo->config_files)->toContain('server.properties');
 });
 
+test('imported cargo and eggs can never enable a privileged install container', function (string $version) {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $egg = json_decode(pterodactylEggPayload(), true);
+    $egg['meta']['version'] = $version;
+    $egg['scripts']['installation']['requires_privileged'] = true;
+
+    actingAs($admin);
+
+    post('/admin/cargo/import', [
+        'content' => json_encode($egg, JSON_THROW_ON_ERROR),
+    ])->assertRedirect()->assertSessionHasNoErrors();
+
+    $cargo = Cargo::query()->where('name', 'Paper')->firstOrFail();
+
+    expect($cargo->requires_privileged)->toBeFalse()
+        ->and($cargo->definition['scripts']['installation'])->not->toHaveKey('requires_privileged')
+        ->and($cargo->cargofile)->not->toContain('requires_privileged');
+})->with([
+    'pterodactyl egg' => 'PTDL_v2',
+    'skyport cargofile' => CargoDefinitionService::VERSION,
+]);
+
+test('editing the cargofile cannot toggle privileged installs but the explicit admin control can', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $cargo = Cargo::factory()->create(['requires_privileged' => false]);
+    $service = app(CargoDefinitionService::class);
+    $payload = $service->starter([
+        'name' => 'Privileged Cargo',
+        'author' => 'ops@skyport.sh',
+        'description' => '',
+        'startup' => './boot.sh',
+    ]);
+    $payload['scripts']['installation']['requires_privileged'] = true;
+
+    actingAs($admin);
+
+    patch("/admin/cargo/{$cargo->id}", [
+        'cargofile' => $service->serialize($payload),
+    ])->assertSessionHasNoErrors();
+
+    expect($cargo->fresh()->requires_privileged)->toBeFalse();
+
+    patch("/admin/cargo/{$cargo->id}", [
+        'cargofile' => $service->serialize($payload),
+        'requires_privileged' => true,
+    ])->assertSessionHasNoErrors();
+
+    expect($cargo->fresh()->requires_privileged)->toBeTrue();
+
+    patch("/admin/cargo/{$cargo->id}", [
+        'cargofile' => $service->serialize($payload),
+    ])->assertSessionHasNoErrors();
+
+    expect($cargo->fresh()->requires_privileged)->toBeTrue();
+
+    get('/admin/cargo')->assertInertia(fn (Assert $page) => $page
+        ->where('cargo.data.0.requires_privileged', true));
+
+    patch("/admin/cargo/{$cargo->id}", [
+        'cargofile' => $service->serialize($payload),
+        'requires_privileged' => false,
+    ])->assertSessionHasNoErrors();
+
+    expect($cargo->fresh()->requires_privileged)->toBeFalse();
+});
+
 test('admin can delete cargo', function () {
     $admin = User::factory()->create(['is_admin' => true]);
     $cargo = Cargo::factory()->create();
