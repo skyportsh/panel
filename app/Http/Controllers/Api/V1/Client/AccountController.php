@@ -13,6 +13,7 @@ use App\Http\Resources\Api\V1\UserResource;
 use App\Models\User;
 use App\Models\UserActivity;
 use App\Services\Api\ApiKeyService;
+use App\Services\UserSessionService;
 use Illuminate\Auth\SessionGuard;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -34,6 +35,7 @@ class AccountController extends Controller
 
     public function __construct(
         private ApiKeyService $apiKeyService,
+        private UserSessionService $userSessions,
     ) {}
 
     public function show(Request $request): JsonResponse
@@ -84,21 +86,15 @@ class AccountController extends Controller
 
         if ($emailChanged) {
             $user->email_verified_at = null;
-            $user->setRememberToken(Str::random(60));
         }
 
         $user->save();
 
         if ($emailChanged) {
-            $connection = config('session.connection');
-            $table = (string) config('session.table', 'sessions');
-
-            if (config('session.driver') === 'database' && Schema::connection($connection)->hasTable($table)) {
-                DB::connection($connection)->table($table)->where('user_id', $user->id)->delete();
-            }
+            $this->userSessions->revokeAll($user);
+        } else {
+            $this->apiKeyService->flushCacheForUser($user);
         }
-
-        $this->apiKeyService->flushCacheForUser($user);
 
         return $this->resourceResponse('user', UserResource::transform($user));
     }
@@ -125,15 +121,7 @@ class AccountController extends Controller
             'password' => $validated['password'],
         ]);
 
-        $user->setRememberToken(Str::random(60));
-        $user->save();
-
-        $connection = config('session.connection');
-        $table = (string) config('session.table', 'sessions');
-
-        if (config('session.driver') === 'database' && Schema::connection($connection)->hasTable($table)) {
-            DB::connection($connection)->table($table)->where('user_id', $user->id)->delete();
-        }
+        $this->userSessions->revokeAll($user);
 
         return $this->resourceResponse('account_password', [
             'updated' => true,

@@ -19,6 +19,7 @@ use App\Models\Workflow;
 use App\Services\Api\ApiKeyService;
 use App\Services\AppSettingsService;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
@@ -128,6 +129,13 @@ test('client account endpoints update profile with password check, rotate passwo
     $user->setRememberToken('old-remember-token');
     $user->save();
 
+    $verifiedCacheKey = ApiKeyService::verifiedCacheKey(
+        $key['apiKey']->type,
+        $key['apiKey']->identifier,
+        $key['apiKey']->token_hash,
+    );
+    expect(Cache::get($verifiedCacheKey))->toBeArray();
+
     $this->withToken($key['plainTextToken'])
         ->putJson('/api/v1/client/account/password', [
             'current_password' => 'password',
@@ -139,7 +147,8 @@ test('client account endpoints update profile with password check, rotate passwo
     $refreshedUser = $user->fresh();
     expect(Hash::check('NewStrongPassword!99', $refreshedUser->password))->toBeTrue()
         ->and($refreshedUser->remember_token)->not->toBe('old-remember-token')
-        ->and(DB::table(config('session.table', 'sessions'))->where('user_id', $user->id)->count())->toBe(0);
+        ->and(DB::table(config('session.table', 'sessions'))->where('user_id', $user->id)->count())->toBe(0)
+        ->and(Cache::get($verifiedCacheKey))->toBeNull();
 
     // Key lifecycle.
     $created = $this->withToken($key['plainTextToken'])

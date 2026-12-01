@@ -1,9 +1,13 @@
 <?php
 
+use App\Models\ApiKey;
+use App\Models\Passkey;
 use App\Models\User;
 use App\Models\UserActivity;
+use App\Services\Api\ApiKeyService;
 use Illuminate\Auth\SessionGuard;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -174,4 +178,39 @@ test('changing the password revokes other sessions and remember tokens but keeps
         ->and(DB::table('sessions')->where('id', 'stolen-session')->exists())->toBeFalse()
         ->and(DB::table('sessions')->where('id', 'foreign-session')->exists())->toBeTrue()
         ->and($user->refresh()->getRememberToken())->not->toBe('old-remember-token');
+});
+
+test('changing the password flushes cached api key auth entries while preserving registered passkeys', function () {
+    $user = User::factory()->create();
+    $passkey = Passkey::factory()->for($user)->create();
+
+    $createdKey = app(ApiKeyService::class)->create($user, ApiKey::TYPE_CLIENT, [
+        'name' => 'Cached Client Key',
+        'permissions' => ['account.read'],
+    ]);
+
+    $this->withToken($createdKey['plainTextToken'])
+        ->getJson('/api/v1/client/account')
+        ->assertOk();
+
+    $verifiedCacheKey = ApiKeyService::verifiedCacheKey(
+        $createdKey['apiKey']->type,
+        $createdKey['apiKey']->identifier,
+        $createdKey['apiKey']->token_hash,
+    );
+
+    expect(Cache::get($verifiedCacheKey))->toBeArray();
+
+    $this->actingAs($user)
+        ->from(route('security.edit'))
+        ->put(route('user-password.update'), [
+            'current_password' => 'password',
+            'password' => 'StrongPass123!',
+            'password_confirmation' => 'StrongPass123!',
+        ])
+        ->assertSessionHasNoErrors()
+        ->assertRedirect(route('security.edit'));
+
+    expect(Cache::get($verifiedCacheKey))->toBeNull()
+        ->and($user->fresh()->passkeys()->whereKey($passkey->id)->exists())->toBeTrue();
 });

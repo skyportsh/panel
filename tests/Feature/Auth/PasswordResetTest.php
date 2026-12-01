@@ -1,7 +1,11 @@
 <?php
 
+use App\Models\ApiKey;
+use App\Models\Passkey;
 use App\Models\User;
+use App\Services\Api\ApiKeyService;
 use Illuminate\Auth\Notifications\ResetPassword;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Laravel\Fortify\Features;
@@ -91,6 +95,50 @@ test('resetting the password revokes every session and remember token', function
 
     expect(DB::table('sessions')->where('user_id', $user->id)->exists())->toBeFalse()
         ->and($user->refresh()->getRememberToken())->not->toBe('old-remember-token');
+});
+
+test('resetting the password revokes registered passkeys and flushes api key auth cache', function () {
+    Notification::fake();
+
+    $user = User::factory()->create();
+    $otherUser = User::factory()->create();
+
+    Passkey::factory()->for($user)->create();
+    $otherPasskey = Passkey::factory()->for($otherUser)->create();
+
+    $createdKey = app(ApiKeyService::class)->create($user, ApiKey::TYPE_CLIENT, [
+        'name' => 'Account Key',
+        'permissions' => ['account.read'],
+    ]);
+
+    $this->withToken($createdKey['plainTextToken'])
+        ->getJson('/api/v1/client/account')
+        ->assertOk();
+
+    $verifiedCacheKey = ApiKeyService::verifiedCacheKey(
+        $createdKey['apiKey']->type,
+        $createdKey['apiKey']->identifier,
+        $createdKey['apiKey']->token_hash,
+    );
+
+    expect(Cache::get($verifiedCacheKey))->toBeArray();
+
+    $this->post(route('password.email'), ['email' => $user->email]);
+
+    Notification::assertSentTo($user, ResetPassword::class, function ($notification) use ($user) {
+        $this->post(route('password.update'), [
+            'token' => $notification->token,
+            'email' => $user->email,
+            'password' => 'StrongPass123!',
+            'password_confirmation' => 'StrongPass123!',
+        ])->assertSessionHasNoErrors();
+
+        return true;
+    });
+
+    expect($user->fresh()->passkeys()->count())->toBe(0)
+        ->and($otherUser->fresh()->passkeys()->whereKey($otherPasskey->id)->exists())->toBeTrue()
+        ->and(Cache::get($verifiedCacheKey))->toBeNull();
 });
 
 test('password cannot be reset with invalid token', function () {

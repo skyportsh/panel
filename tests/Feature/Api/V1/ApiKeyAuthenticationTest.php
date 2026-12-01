@@ -193,6 +193,54 @@ test('api key cache stores plain arrays safely and evicts immediately on user su
         ->assertUnauthorized();
 });
 
+test('api key auth cache is flushed immediately on client api password rotation including descendant keys', function () {
+    $user = User::factory()->create();
+    $service = app(ApiKeyService::class);
+
+    $parentKey = $service->create($user, ApiKey::TYPE_CLIENT, [
+        'name' => 'Parent Account Key',
+        'permissions' => ['account.*'],
+    ]);
+
+    $childKey = $service->create($user, ApiKey::TYPE_CLIENT, [
+        'name' => 'Child Account Key',
+        'parent_id' => $parentKey['apiKey']->id,
+        'permissions' => ['account.read'],
+    ]);
+
+    $this->withToken($parentKey['plainTextToken'])
+        ->getJson('/api/v1/client/account')
+        ->assertOk();
+    $this->withToken($childKey['plainTextToken'])
+        ->getJson('/api/v1/client/account')
+        ->assertOk();
+
+    $parentCacheKey = ApiKeyService::verifiedCacheKey(
+        $parentKey['apiKey']->type,
+        $parentKey['apiKey']->identifier,
+        $parentKey['apiKey']->token_hash,
+    );
+    $childCacheKey = ApiKeyService::verifiedCacheKey(
+        $childKey['apiKey']->type,
+        $childKey['apiKey']->identifier,
+        $childKey['apiKey']->token_hash,
+    );
+
+    expect(Cache::get($parentCacheKey))->toBeArray()
+        ->and(Cache::get($childCacheKey))->toBeArray();
+
+    $this->withToken($parentKey['plainTextToken'])
+        ->putJson('/api/v1/client/account/password', [
+            'current_password' => 'password',
+            'password' => 'RotatedStrongPass!42',
+            'password_confirmation' => 'RotatedStrongPass!42',
+        ])
+        ->assertOk();
+
+    expect(Cache::get($parentCacheKey))->toBeNull()
+        ->and(Cache::get($childCacheKey))->toBeNull();
+});
+
 test('api rejects token prefix swap forgery between client and application keys', function () {
     $admin = User::factory()->create(['is_admin' => true]);
     $service = app(ApiKeyService::class);

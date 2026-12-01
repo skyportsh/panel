@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\User;
+use App\Services\Api\ApiKeyService;
 use Illuminate\Auth\SessionGuard;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cookie;
@@ -12,13 +13,17 @@ use Illuminate\Support\Str;
 
 class UserSessionService
 {
+    public function __construct(private ApiKeyService $apiKeys) {}
+
     /**
-     * Revoke every database session and "remember me" token for the user,
-     * optionally keeping the session the request is running in.
+     * Revoke every database session, "remember me" token, and cached API key
+     * auth entry for the user, optionally keeping the session the request is
+     * running in.
      *
      * Use this whenever a credential or the account identity changes
      * (password change/reset, email change, admin edits) so a stolen
-     * session or recaller cookie cannot outlive the change.
+     * session, recaller cookie, or cached API key record cannot outlive the
+     * change.
      */
     public function revokeAll(
         User $user,
@@ -28,6 +33,7 @@ class UserSessionService
         $deleted = $this->deleteSessions($user, $exceptSessionId);
 
         $this->rotateRememberToken($user, $forgetRecallerCookie);
+        $this->apiKeys->flushCacheForUser($user);
 
         return $deleted;
     }
