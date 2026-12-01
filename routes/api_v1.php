@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\V1\Application\LocationController as AppLocationCon
 use App\Http\Controllers\Api\V1\Application\NodeAllocationController as AppNodeAllocationController;
 use App\Http\Controllers\Api\V1\Application\NodeController as AppNodeController;
 use App\Http\Controllers\Api\V1\Application\OverviewController as AppOverviewController;
+use App\Http\Controllers\Api\V1\Application\ServerAllocationController as AppServerAllocationController;
 use App\Http\Controllers\Api\V1\Application\ServerController as AppServerController;
 use App\Http\Controllers\Api\V1\Application\SettingController as AppSettingController;
 use App\Http\Controllers\Api\V1\Application\UserController as AppUserController;
@@ -419,6 +420,18 @@ Route::prefix('v1')
                 Route::patch('servers/{server}/startup', [AppServerController::class, 'updateStartup'])
                     ->middleware('api.permission:admin.servers.startup')
                     ->name('servers.update-startup');
+                Route::get('servers/{server}/allocations', [AppServerAllocationController::class, 'index'])
+                    ->middleware('api.permission:admin.servers.read')
+                    ->name('servers.allocations.index');
+                Route::post('servers/{server}/allocations', [AppServerAllocationController::class, 'store'])
+                    ->middleware('api.permission:admin.servers.update')
+                    ->name('servers.allocations.store');
+                Route::patch('servers/{server}/allocations/primary', [AppServerAllocationController::class, 'updatePrimary'])
+                    ->middleware('api.permission:admin.servers.update')
+                    ->name('servers.allocations.primary.update');
+                Route::delete('servers/{server}/allocations/{allocation}', [AppServerAllocationController::class, 'destroy'])
+                    ->middleware('api.permission:admin.servers.update')
+                    ->name('servers.allocations.destroy');
                 Route::post('servers/{server}/reinstall', [AppServerController::class, 'reinstall'])
                     ->middleware('api.permission:admin.servers.reinstall')
                     ->name('servers.reinstall');

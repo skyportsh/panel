@@ -425,3 +425,129 @@ test('application api isolates client keys and blocks admin user privilege escal
         ->and($refreshedVictim->remember_token)->not->toBe('victim-remember-before')
         ->and(DB::table(config('session.table', 'sessions'))->where('user_id', $victim->id)->count())->toBe(0);
 });
+
+test('application api manages server extra allocations and includes them on server endpoints', function () {
+    Http::fake([
+        'https://node.example.com:2800/api/daemon/servers/sync' => Http::response(['ok' => true]),
+    ]);
+
+    $admin = User::factory()->create(['is_admin' => true]);
+    $owner = User::factory()->create();
+    $location = Location::factory()->create();
+    $node = Node::factory()->create([
+        'location_id' => $location->id,
+        'fqdn' => 'node.example.com',
+        'daemon_port' => 2800,
+        'daemon_uuid' => (string) Str::uuid(),
+        'use_ssl' => true,
+        'status' => 'online',
+        'last_seen_at' => now(),
+    ]);
+    NodeCredential::factory()->create([
+        'node_id' => $node->id,
+        'daemon_callback_token' => 'cb-token',
+    ]);
+    $cargo = Cargo::factory()->create();
+
+    $primary = Allocation::factory()->create(['node_id' => $node->id, 'port' => 25565]);
+    $extra1 = Allocation::factory()->create(['node_id' => $node->id, 'port' => 25566]);
+    $extra2 = Allocation::factory()->create(['node_id' => $node->id, 'port' => 25567]);
+
+    $otherNode = Node::factory()->create(['location_id' => $location->id]);
+    $foreignAlloc = Allocation::factory()->create(['node_id' => $otherNode->id, 'port' => 25568]);
+
+    $server = Server::factory()->create([
+        'user_id' => $owner->id,
+        'node_id' => $node->id,
+        'cargo_id' => $cargo->id,
+        'allocation_id' => $primary->id,
+        'allocation_limit' => 0,
+    ]);
+    $primary->update(['server_id' => $server->id]);
+
+    $key = app(ApiKeyService::class)->create($admin, ApiKey::TYPE_APPLICATION, [
+        'name' => 'Server Allocation Admin',
+        'permissions' => ['admin.servers.read', 'admin.servers.update'],
+    ]);
+    $token = $key['plainTextToken'];
+
+    // List current allocations
+    $this->withToken($token)
+        ->getJson("/api/v1/application/servers/{$server->id}/allocations")
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.attributes.port', 25565)
+        ->assertJsonPath('data.0.attributes.is_primary', true);
+
+    // Add a specific allocation
+    $this->withToken($token)
+        ->postJson("/api/v1/application/servers/{$server->id}/allocations", [
+            'allocation_id' => $extra1->id,
+        ])
+        ->assertCreated()
+        ->assertJsonPath('attributes.id', $extra1->id)
+        ->assertJsonPath('attributes.is_primary', false)
+        ->assertJsonPath('meta.daemon_synced', true);
+
+    // Auto-assign the remaining free allocation on the node
+    $this->withToken($token)
+        ->postJson("/api/v1/application/servers/{$server->id}/allocations")
+        ->assertCreated()
+        ->assertJsonPath('attributes.id', $extra2->id);
+
+    // Reject foreign node allocation
+    $this->withToken($token)
+        ->postJson("/api/v1/application/servers/{$server->id}/allocations", [
+            'allocation_id' => $foreignAlloc->id,
+        ])
+        ->assertUnprocessable();
+
+    // Server show/index with ?include=allocations embeds all 3 allocations
+    $this->withToken($token)
+        ->getJson("/api/v1/application/servers/{$server->id}?include=allocations")
+        ->assertOk()
+        ->assertJsonCount(3, 'attributes.allocations');
+
+    // Switch primary allocation
+    $this->withToken($token)
+        ->patchJson("/api/v1/application/servers/{$server->id}/allocations/primary", [
+            'allocation_id' => $extra1->id,
+        ])
+        ->assertOk()
+        ->assertJsonPath('attributes.id', $extra1->id)
+        ->assertJsonPath('attributes.is_primary', true)
+        ->assertJsonPath('meta.daemon_synced', true);
+
+    // Cross-server / foreign allocation returns 404 on primary update & delete
+    $this->withToken($token)
+        ->patchJson("/api/v1/application/servers/{$server->id}/allocations/primary", [
+            'allocation_id' => $foreignAlloc->id,
+        ])
+        ->assertNotFound();
+
+    $this->withToken($token)
+        ->deleteJson("/api/v1/application/servers/{$server->id}/allocations/{$foreignAlloc->id}")
+        ->assertNotFound();
+
+    // Cannot delete primary allocation
+    $this->withToken($token)
+        ->deleteJson("/api/v1/application/servers/{$server->id}/allocations/{$extra1->id}")
+        ->assertUnprocessable();
+
+    // Delete extra allocation
+    $this->withToken($token)
+        ->deleteJson("/api/v1/application/servers/{$server->id}/allocations/{$extra2->id}")
+        ->assertNoContent();
+
+    expect($extra2->fresh()?->server_id)->toBeNull();
+
+    // Read-only key cannot mutate allocations
+    $readOnlyKey = app(ApiKeyService::class)->create($admin, ApiKey::TYPE_APPLICATION, [
+        'name' => 'Read Only Servers',
+        'permissions' => ['admin.servers.read'],
+    ]);
+
+    $this->withToken($readOnlyKey['plainTextToken'])
+        ->postJson("/api/v1/application/servers/{$server->id}/allocations", [])
+        ->assertForbidden();
+});

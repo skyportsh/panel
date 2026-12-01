@@ -32,19 +32,7 @@ class ServerAllocationService
 
             abort_unless($extraCount < $limit, 422, 'You have reached the maximum number of extra allocations.');
 
-            $available = Allocation::query()
-                ->where('node_id', $lockedServer->node_id)
-                ->whereNull('server_id')
-                ->whereDoesntHave('server')
-                ->inRandomOrder()
-                ->lockForUpdate()
-                ->first();
-
-            if (! $available) {
-                return null;
-            }
-
-            $available->update(['server_id' => $lockedServer->id]);
+            $available = $this->claimNextAvailable($lockedServer, randomOrder: true);
 
             return $available;
         });
@@ -55,7 +43,67 @@ class ServerAllocationService
             ]);
         }
 
+        $this->syncServerConfiguration($server);
+
         return $available;
+    }
+
+    /**
+     * Assign a specific (or next available) allocation on the server's node as an administrator.
+     *
+     * @return array{allocation: Allocation, synced: bool}
+     */
+    public function assign(Server $server, ?int $allocationId = null): array
+    {
+        $allocation = DB::transaction(function () use ($server, $allocationId): ?Allocation {
+            $lockedServer = Server::query()->lockForUpdate()->findOrFail($server->id);
+
+            if ($allocationId !== null) {
+                $candidate = Allocation::query()
+                    ->lockForUpdate()
+                    ->find($allocationId);
+
+                abort_if($candidate === null, 422, 'The selected allocation could not be found.');
+                abort_if(
+                    $candidate->node_id !== $lockedServer->node_id,
+                    422,
+                    'The selected allocation does not belong to the server node.',
+                );
+
+                $alreadyOwnedByThisServer = $candidate->server_id === $lockedServer->id
+                    || $lockedServer->allocation_id === $candidate->id;
+                abort_if(
+                    $alreadyOwnedByThisServer,
+                    422,
+                    'This allocation is already assigned to this server.',
+                );
+
+                $assignedToAnotherServer = $candidate->server_id !== null
+                    || Server::query()->where('allocation_id', $candidate->id)->exists();
+                abort_if(
+                    $assignedToAnotherServer,
+                    422,
+                    'This allocation is already assigned to another server.',
+                );
+
+                $candidate->update(['server_id' => $lockedServer->id]);
+
+                return $candidate;
+            }
+
+            return $this->claimNextAvailable($lockedServer, randomOrder: false);
+        });
+
+        if (! $allocation) {
+            throw ValidationException::withMessages([
+                'allocation' => 'No available allocations on this node. Add more allocations to the node first.',
+            ]);
+        }
+
+        return [
+            'allocation' => $allocation,
+            'synced' => $this->syncServerConfiguration($server),
+        ];
     }
 
     /**
@@ -143,7 +191,7 @@ class ServerAllocationService
         ];
     }
 
-    public function release(Server $server, Allocation $allocation): void
+    public function release(Server $server, Allocation $allocation): bool
     {
         DB::transaction(function () use ($server, $allocation): void {
             $lockedServer = Server::query()->lockForUpdate()->findOrFail($server->id);
@@ -172,5 +220,43 @@ class ServerAllocationService
 
             $lockedAllocation->update(['server_id' => null]);
         });
+
+        return $this->syncServerConfiguration($server);
+    }
+
+    private function claimNextAvailable(Server $lockedServer, bool $randomOrder): ?Allocation
+    {
+        $available = Allocation::query()
+            ->where('node_id', $lockedServer->node_id)
+            ->whereNull('server_id')
+            ->whereDoesntHave('server')
+            ->when(
+                $randomOrder,
+                fn ($query) => $query->inRandomOrder(),
+                fn ($query) => $query->orderBy('port')->orderBy('id'),
+            )
+            ->lockForUpdate()
+            ->first();
+
+        if (! $available) {
+            return null;
+        }
+
+        $available->update(['server_id' => $lockedServer->id]);
+
+        return $available;
+    }
+
+    private function syncServerConfiguration(Server $server): bool
+    {
+        $freshServer = Server::query()
+            ->with(['allocation', 'cargo', 'node.credential', 'user'])
+            ->find($server->id);
+
+        if (! $freshServer || ! $freshServer->allocation) {
+            return false;
+        }
+
+        return $this->serverRemoteUpdateService->push($freshServer);
     }
 }

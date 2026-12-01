@@ -1,5 +1,13 @@
 import { Head, router, useForm } from '@inertiajs/react';
-import { Download, Ellipsis, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import {
+    Download,
+    Ellipsis,
+    Network,
+    Plus,
+    RotateCcw,
+    Star,
+    Trash2,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Column, PaginatedData } from '@/components/admin/data-table';
 import { ConfirmDeleteDialog, DataTable } from '@/components/admin/data-table';
@@ -9,6 +17,17 @@ import {
     variableValues,
 } from '@/components/admin/server-variable-fields';
 import InputError from '@/components/input-error';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+    AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
 import { Button, buttonVariants } from '@/components/ui/button';
 import {
     Dialog,
@@ -38,6 +57,11 @@ import type { Tab } from '@/components/ui/sliding-tabs';
 import { SlidingTabs } from '@/components/ui/sliding-tabs';
 import { toast } from '@/components/ui/sonner';
 import { Spinner } from '@/components/ui/spinner';
+import {
+    Tooltip,
+    TooltipContent,
+    TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { useFlashWarning } from '@/hooks/use-flash-warning';
 import AdminLayout from '@/layouts/admin/layout';
 import AppLayout from '@/layouts/app-layout';
@@ -55,6 +79,11 @@ import {
     update,
     updateStartup as updateStartupRoute,
 } from '@/routes/admin/servers';
+import {
+    destroy as destroyAllocationRoute,
+    store as storeAllocationRoute,
+} from '@/routes/admin/servers/allocations';
+import { update as updatePrimaryAllocationRoute } from '@/routes/admin/servers/allocations/primary';
 import { cancel as cancelTransferRoute } from '@/routes/admin/servers/transfer';
 import type { BreadcrumbItem } from '@/types';
 
@@ -85,6 +114,14 @@ type AllocationOption = {
     server_id: number | null;
 };
 
+type ServerAllocationEntry = {
+    id: number;
+    bind_ip: string;
+    port: number;
+    ip_alias: string | null;
+    is_primary: boolean;
+};
+
 type AdminServer = {
     id: number;
     name: string;
@@ -112,6 +149,7 @@ type AdminServer = {
     created_at: string;
     updated_at: string;
     allocation: Omit<AllocationOption, 'node_id' | 'server_id'> | null;
+    allocations: ServerAllocationEntry[];
     user: UserOption;
     node: NodeOption;
     cargo: Pick<CargoOption, 'id' | 'name'>;
@@ -160,6 +198,7 @@ const breadcrumbs: BreadcrumbItem[] = [
 const tabs: Tab[] = [
     { id: 'overview', label: 'Overview' },
     { id: 'edit', label: 'Edit' },
+    { id: 'allocations', label: 'Allocations' },
     { id: 'startup', label: 'Startup' },
     { id: 'transfer', label: 'Transfer' },
     { id: 'danger', label: 'Danger' },
@@ -637,6 +676,299 @@ function isServerMissing(
     const list = props.servers?.data;
 
     return !list || !list.some((item) => item.id === serverId);
+}
+
+function AllocationsTab({
+    server,
+    allocations,
+}: {
+    server: AdminServer;
+    allocations: AllocationOption[];
+}) {
+    const [selectedAllocationId, setSelectedAllocationId] =
+        useState<string>('');
+    const [adding, setAdding] = useState(false);
+    const [settingPrimaryId, setSettingPrimaryId] = useState<number | null>(
+        null,
+    );
+    const [removingId, setRemovingId] = useState<number | null>(null);
+
+    const availableAllocations = allocations.filter(
+        (allocation) =>
+            allocation.node_id === server.node.id &&
+            allocation.server_id === null,
+    );
+
+    const allocationVisitOptions = (
+        successMessage: string,
+        onFinish: () => void,
+        onSuccess?: () => void,
+    ): Parameters<typeof router.delete>[1] => ({
+        preserveScroll: true,
+        onSuccess: (page) => {
+            onSuccess?.();
+            if (hasFailureWarning(page.props)) {
+                return;
+            }
+            toast.success(successMessage);
+        },
+        onError: (errors) => {
+            Object.values(errors).forEach((message) => {
+                toast.error(message);
+            });
+        },
+        onFinish,
+    });
+
+    const handleAdd = (allocationId?: number) => {
+        setAdding(true);
+
+        router.post(
+            storeAllocationRoute.url(server.id),
+            allocationId ? { allocation_id: allocationId } : {},
+            allocationVisitOptions(
+                'Allocation added.',
+                () => setAdding(false),
+                () => setSelectedAllocationId(''),
+            ),
+        );
+    };
+
+    const handleSetPrimary = (allocationId: number) => {
+        setSettingPrimaryId(allocationId);
+
+        router.patch(
+            updatePrimaryAllocationRoute.url(server.id),
+            { allocation_id: allocationId },
+            allocationVisitOptions('Primary allocation updated.', () =>
+                setSettingPrimaryId(null),
+            ),
+        );
+    };
+
+    const handleRemove = (allocationId: number) => {
+        setRemovingId(allocationId);
+
+        router.delete(
+            destroyAllocationRoute.url({
+                server: server.id,
+                allocation: allocationId,
+            }),
+            allocationVisitOptions('Allocation removed.', () =>
+                setRemovingId(null),
+            ),
+        );
+    };
+
+    return (
+        <div className="max-w-3xl space-y-6">
+            <div className="space-y-3">
+                <div>
+                    <h3 className="text-sm font-semibold text-foreground">
+                        Add port allocation
+                    </h3>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                        Assign an extra port from {server.node.name} to this
+                        server. Resource and port updates apply immediately when
+                        offline, or on the next restart.
+                    </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                    <div className="min-w-[260px] flex-1">
+                        <SearchableSelect
+                            options={availableAllocations.map((allocation) => ({
+                                value: String(allocation.id),
+                                label: `${allocation.ip_alias ?? allocation.bind_ip}:${allocation.port}`,
+                                description: allocation.ip_alias
+                                    ? `${allocation.bind_ip}:${allocation.port}`
+                                    : undefined,
+                            }))}
+                            value={selectedAllocationId}
+                            onValueChange={setSelectedAllocationId}
+                            placeholder={
+                                availableAllocations.length > 0
+                                    ? 'Choose an available port'
+                                    : 'No available allocations on this node'
+                            }
+                            searchPlaceholder="Search IP or port…"
+                            disabled={
+                                availableAllocations.length === 0 || adding
+                            }
+                        />
+                    </div>
+                    <Button
+                        type="button"
+                        disabled={!selectedAllocationId || adding}
+                        onClick={() => handleAdd(Number(selectedAllocationId))}
+                    >
+                        {adding ? <Spinner /> : <Plus className="h-4 w-4" />}
+                        Add selected
+                    </Button>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        disabled={availableAllocations.length === 0 || adding}
+                        onClick={() => handleAdd()}
+                    >
+                        Auto-assign
+                    </Button>
+                </div>
+            </div>
+
+            <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-foreground">
+                        Assigned allocations ({server.allocations.length})
+                    </h3>
+                    <span className="text-xs text-muted-foreground">
+                        Extra limit:{' '}
+                        {server.allocation_limit === null
+                            ? 'Global setting'
+                            : server.allocation_limit}
+                    </span>
+                </div>
+
+                {server.allocations.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-border/70 px-4 py-6 text-center text-xs text-muted-foreground">
+                        No allocations assigned to this server.
+                    </div>
+                ) : (
+                    <div className="grid gap-2 sm:grid-cols-2">
+                        {server.allocations.map((allocation) => {
+                            const displayAddress = allocation.ip_alias
+                                ? `${allocation.ip_alias}:${allocation.port}`
+                                : `${allocation.bind_ip}:${allocation.port}`;
+                            const isSettingPrimary =
+                                settingPrimaryId === allocation.id;
+                            const isRemoving = removingId === allocation.id;
+
+                            return (
+                                <div
+                                    key={allocation.id}
+                                    className="group relative flex items-center gap-3 rounded-xl border border-border/70 bg-muted/20 px-1 py-1"
+                                >
+                                    <div className="relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-background text-muted-foreground shadow-xs ring-1 ring-border/60">
+                                        <PlaceholderPattern
+                                            patternSize={4}
+                                            className="pointer-events-none absolute inset-0 size-full stroke-current opacity-[0.12]"
+                                        />
+                                        <Network className="relative h-4 w-4" />
+                                    </div>
+                                    <div className="min-w-0 flex-1 pl-2">
+                                        <div className="flex items-center gap-2">
+                                            <code className="truncate text-sm font-medium text-foreground">
+                                                {displayAddress}
+                                            </code>
+                                            {allocation.is_primary ? (
+                                                <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                                                    <Star className="h-2.5 w-2.5 fill-current" />
+                                                    Primary
+                                                </span>
+                                            ) : null}
+                                        </div>
+                                        <p className="truncate text-xs text-muted-foreground">
+                                            {allocation.ip_alias
+                                                ? `${allocation.bind_ip}:${allocation.port}`
+                                                : `Port ${allocation.port}`}
+                                        </p>
+                                    </div>
+                                    {!allocation.is_primary ? (
+                                        <div className="flex items-center gap-1 pr-2">
+                                            <Tooltip>
+                                                <TooltipTrigger asChild>
+                                                    <Button
+                                                        type="button"
+                                                        variant="ghost"
+                                                        size="icon"
+                                                        className="h-8 w-8 text-muted-foreground"
+                                                        disabled={
+                                                            isSettingPrimary
+                                                        }
+                                                        onClick={() =>
+                                                            handleSetPrimary(
+                                                                allocation.id,
+                                                            )
+                                                        }
+                                                    >
+                                                        {isSettingPrimary ? (
+                                                            <Spinner className="h-3.5 w-3.5" />
+                                                        ) : (
+                                                            <Star className="h-3.5 w-3.5" />
+                                                        )}
+                                                    </Button>
+                                                </TooltipTrigger>
+                                                <TooltipContent>
+                                                    Make primary
+                                                </TooltipContent>
+                                            </Tooltip>
+                                            <AlertDialog>
+                                                <Tooltip>
+                                                    <TooltipTrigger asChild>
+                                                        <AlertDialogTrigger
+                                                            asChild
+                                                        >
+                                                            <Button
+                                                                type="button"
+                                                                variant="ghost"
+                                                                size="icon"
+                                                                className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                                                                disabled={
+                                                                    isRemoving
+                                                                }
+                                                            >
+                                                                {isRemoving ? (
+                                                                    <Spinner className="h-3.5 w-3.5" />
+                                                                ) : (
+                                                                    <Trash2 className="h-3.5 w-3.5" />
+                                                                )}
+                                                            </Button>
+                                                        </AlertDialogTrigger>
+                                                    </TooltipTrigger>
+                                                    <TooltipContent>
+                                                        Remove allocation
+                                                    </TooltipContent>
+                                                </Tooltip>
+                                                <AlertDialogContent>
+                                                    <AlertDialogHeader>
+                                                        <AlertDialogTitle>
+                                                            Remove allocation
+                                                        </AlertDialogTitle>
+                                                        <AlertDialogDescription>
+                                                            Are you sure you
+                                                            want to remove{' '}
+                                                            <code className="rounded bg-muted px-1.5 py-0.5 font-medium">
+                                                                {displayAddress}
+                                                            </code>{' '}
+                                                            from this server?
+                                                        </AlertDialogDescription>
+                                                    </AlertDialogHeader>
+                                                    <AlertDialogFooter>
+                                                        <AlertDialogCancel>
+                                                            Cancel
+                                                        </AlertDialogCancel>
+                                                        <AlertDialogAction
+                                                            onClick={() =>
+                                                                handleRemove(
+                                                                    allocation.id,
+                                                                )
+                                                            }
+                                                        >
+                                                            Remove
+                                                        </AlertDialogAction>
+                                                    </AlertDialogFooter>
+                                                </AlertDialogContent>
+                                            </AlertDialog>
+                                        </div>
+                                    ) : null}
+                                </div>
+                            );
+                        })}
+                    </div>
+                )}
+            </div>
+        </div>
+    );
 }
 
 function TransferTab({
@@ -1160,6 +1492,18 @@ function ServerModal({
                                             ),
                                         },
                                         {
+                                            label: 'Extra allocations',
+                                            value: String(
+                                                Math.max(
+                                                    0,
+                                                    server.allocations.length -
+                                                        (server.allocation
+                                                            ? 1
+                                                            : 0),
+                                                ),
+                                            ),
+                                        },
+                                        {
                                             label: 'Memory',
                                             value: formatLimit(
                                                 server.memory_mib,
@@ -1287,6 +1631,13 @@ function ServerModal({
                                 </div>
                             </form>
                         </div>
+                    ) : null}
+
+                    {tab === 'allocations' ? (
+                        <AllocationsTab
+                            server={server}
+                            allocations={allocations}
+                        />
                     ) : null}
 
                     {tab === 'startup' ? (
@@ -1455,6 +1806,9 @@ export default function Servers({
         () => new Map(servers.data.map((item) => [item.id, item])),
         [servers.data],
     );
+    const activeViewingServer = viewingServer
+        ? (serverMap.get(viewingServer.id) ?? viewingServer)
+        : null;
 
     const columns: Column<AdminServer>[] = [
         {
@@ -1561,9 +1915,9 @@ export default function Servers({
                 />
             ) : null}
 
-            {viewingServer ? (
+            {activeViewingServer ? (
                 <ServerModal
-                    server={viewingServer}
+                    server={activeViewingServer}
                     users={users}
                     nodes={nodes}
                     allocations={allocations}

@@ -376,7 +376,7 @@ class ApiPermissionRegistry
                     [
                         'key' => 'admin.servers.update',
                         'label' => 'Update servers',
-                        'description' => 'Update resource limits, primary allocation, or owner.',
+                        'description' => 'Update resource limits, port allocations, or owner.',
                     ],
                     [
                         'key' => 'admin.servers.startup',

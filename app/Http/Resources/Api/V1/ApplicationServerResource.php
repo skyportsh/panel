@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Api\V1;
 
+use App\Models\Allocation;
 use App\Models\Server;
 
 class ApplicationServerResource
@@ -42,6 +43,16 @@ class ApplicationServerResource
             $payload['allocation'] = $server->allocation !== null
                 ? AllocationResource::transform($server->allocation, true)
                 : null;
+        }
+
+        if ($server->relationLoaded('allocations')) {
+            $payload['allocations'] = $server->allocations
+                ->map(fn (Allocation $allocation): array => AllocationResource::transform(
+                    $allocation,
+                    $allocation->id === $server->allocation_id,
+                ))
+                ->values()
+                ->all();
         }
 
         if ($server->relationLoaded('user') && $server->user !== null) {

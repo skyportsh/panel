@@ -31,14 +31,7 @@ class ServerAllocationController extends Controller
         $this->authorizeApiServerAccess($request, $server, ServerUser::PERMISSION_ALLOCATION_READ);
 
         $allocations = Allocation::query()
-            ->where('node_id', $server->node_id)
-            ->where(function ($query) use ($server): void {
-                $query->where('server_id', $server->id)
-                    ->orWhere('id', $server->allocation_id);
-            })
-            ->whereDoesntHave('server', fn ($query) => $query->where('id', '!=', $server->id))
-            ->orderByRaw('id = ? DESC', [$server->allocation_id])
-            ->orderBy('port')
+            ->forServer($server)
             ->get();
 
         return $this->collectionResponse(

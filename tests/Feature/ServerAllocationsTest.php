@@ -106,6 +106,10 @@ test('other users cannot view the allocations page', function () {
 });
 
 test('server owner can add an allocation when enabled', function () {
+    Http::fake([
+        'https://node.example.com:2800/api/daemon/servers/sync' => Http::response(['ok' => true]),
+    ]);
+
     $deps = allocationTestDependencies();
     enableAllocations();
 
@@ -124,6 +128,9 @@ test('server owner can add an allocation when enabled', function () {
 
     $available->refresh();
     expect($available->server_id)->toBe($deps['server']->id);
+
+    Http::assertSent(fn ($request) => $request->url() === 'https://node.example.com:2800/api/daemon/servers/sync'
+        && collect($request['server']['allocations'])->pluck('port')->all() === [25565, 25566]);
 });
 
 test('cannot add allocation when feature is disabled', function () {
@@ -243,6 +250,10 @@ test('cannot set primary to allocation not belonging to server', function () {
 });
 
 test('server owner can release a non-primary allocation', function () {
+    Http::fake([
+        'https://node.example.com:2800/api/daemon/servers/sync' => Http::response(['ok' => true]),
+    ]);
+
     $deps = allocationTestDependencies();
     $secondAllocation = Allocation::factory()->create([
         'node_id' => $deps['node']->id,
@@ -259,6 +270,9 @@ test('server owner can release a non-primary allocation', function () {
     $secondAllocation->refresh();
     expect($secondAllocation->server_id)->toBeNull()
         ->and(Allocation::query()->find($secondAllocation->id))->not->toBeNull();
+
+    Http::assertSent(fn ($request) => $request->url() === 'https://node.example.com:2800/api/daemon/servers/sync'
+        && collect($request['server']['allocations'])->pluck('port')->all() === [25565]);
 });
 
 test('cannot delete the primary allocation', function () {
@@ -395,4 +409,61 @@ test('cannot hijack or release another servers primary allocation even with stal
     expect($victimServer->fresh()?->allocation_id)->toBe($stolenAllocation->id);
     expect($stolenAllocation->fresh()?->server_id)->toBe($attackerServer->id);
     Http::assertNothingSent();
+});
+
+test('server created without explicit allocation_limit inherits global allocations limit', function () {
+    Http::fake([
+        'https://node.example.com:2800/api/daemon/servers/sync' => Http::response(['ok' => true]),
+    ]);
+
+    $deps = allocationTestDependencies();
+    $deps['node']->forceFill([
+        'status' => 'online',
+        'last_seen_at' => now(),
+    ])->save();
+    enableAllocations(3);
+
+    $admin = User::factory()->create(['is_admin' => true]);
+    $primary = Allocation::factory()->create([
+        'node_id' => $deps['node']->id,
+        'port' => 25590,
+        'server_id' => null,
+    ]);
+    $extra = Allocation::factory()->create([
+        'node_id' => $deps['node']->id,
+        'port' => 25591,
+        'server_id' => null,
+    ]);
+
+    actingAs($admin);
+
+    post('/admin/servers', [
+        'name' => 'Global Limit Server',
+        'user_id' => $deps['user']->id,
+        'node_id' => $deps['node']->id,
+        'cargo_id' => $deps['server']->cargo_id,
+        'allocation_id' => $primary->id,
+        'memory_mib' => 2048,
+        'cpu_limit' => 100,
+        'disk_mib' => 10240,
+        'allocation_limit' => '',
+    ])->assertRedirect();
+
+    $created = Server::query()->where('name', 'Global Limit Server')->firstOrFail();
+    expect($created->allocation_limit)->toBeNull();
+
+    actingAs($deps['user']);
+
+    get("/server/{$created->id}/networking/allocations")
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('allocationsEnabled', true)
+            ->where('allocationsLimit', 3)
+            ->where('usesGlobalLimit', true));
+
+    post("/server/{$created->id}/networking/allocations")
+        ->assertRedirect()
+        ->assertSessionHas('success', 'Allocation added.');
+
+    expect($extra->fresh()?->server_id)->toBe($created->id);
 });

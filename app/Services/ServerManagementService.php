@@ -27,7 +27,6 @@ class ServerManagementService
     public function create(array $validated): array
     {
         $validated['backup_limit'] = $validated['backup_limit'] ?? 0;
-        $validated['allocation_limit'] = $validated['allocation_limit'] ?? 0;
         $validated['database_limit'] = $validated['database_limit'] ?? 0;
         $validated['variables'] = ServerVariables::overrides(
             Cargo::query()->find($validated['cargo_id']),
@@ -64,9 +63,6 @@ class ServerManagementService
     {
         if (array_key_exists('backup_limit', $validated)) {
             $validated['backup_limit'] = $validated['backup_limit'] ?? 0;
-        }
-        if (array_key_exists('allocation_limit', $validated)) {
-            $validated['allocation_limit'] = $validated['allocation_limit'] ?? 0;
         }
         if (array_key_exists('database_limit', $validated)) {
             $validated['database_limit'] = $validated['database_limit'] ?? 0;

@@ -3,14 +3,17 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\StoreServerAllocationRequest;
 use App\Http\Requests\Admin\StoreServerRequest;
 use App\Http\Requests\Admin\UpdateServerRequest;
 use App\Http\Requests\Admin\UpdateServerStartupRequest;
+use App\Http\Requests\Client\UpdateServerPrimaryAllocationRequest;
 use App\Models\Allocation;
 use App\Models\Cargo;
 use App\Models\Node;
 use App\Models\Server;
 use App\Models\User;
+use App\Services\ServerAllocationService;
 use App\Services\ServerManagementService;
 use App\Services\ServerPowerService;
 use App\Services\ServerRemoteUpdateService;
@@ -31,6 +34,7 @@ class ServersController extends Controller
 {
     public function __construct(
         private ServerManagementService $serverManagementService,
+        private ServerAllocationService $serverAllocationService,
         private ServerRemoteUpdateService $serverRemoteUpdateService,
         private ServerPowerService $serverPowerService,
         private ServerTransferService $serverTransferService,
@@ -104,7 +108,9 @@ class ServersController extends Controller
             ->with([
                 'activeTransfer.sourceNode:id,name',
                 'activeTransfer.targetNode:id,name',
-                'allocation:id,node_id,bind_ip,port,ip_alias',
+                'allocation:id,node_id,server_id,bind_ip,port,ip_alias',
+                'allocations:id,node_id,server_id,bind_ip,port,ip_alias',
+                'allocations.server:id,allocation_id',
                 'cargo:id,name',
                 'node:id,name',
                 'user:id,name,email',
@@ -154,6 +160,7 @@ class ServersController extends Controller
                             'port' => $server->allocation->port,
                         ]
                         : null,
+                    'allocations' => $this->formatServerAllocations($server),
                     'cargo' => [
                         'id' => $server->cargo->id,
                         'name' => $server->cargo->name,
@@ -205,6 +212,41 @@ class ServersController extends Controller
             perPage: 10,
             currentPage: $request->integer('page', 1),
         ))->withQueryString();
+    }
+
+    /**
+     * @return array<int, array{bind_ip: string, id: int, ip_alias: ?string, is_primary: bool, port: int}>
+     */
+    protected function formatServerAllocations(Server $server): array
+    {
+        $items = $server->allocations
+            ->filter(fn (Allocation $allocation): bool => $allocation->node_id === $server->node_id
+                && ($allocation->server === null || $allocation->server->id === $server->id));
+
+        if (
+            $server->allocation !== null
+            && $server->allocation->node_id === $server->node_id
+            && ! $items->contains('id', $server->allocation->id)
+        ) {
+            $items = $items->push($server->allocation);
+        }
+
+        return $items
+            ->sortBy([
+                fn (Allocation $a, Allocation $b): int => ($a->id === $server->allocation_id ? 0 : 1)
+                    <=> ($b->id === $server->allocation_id ? 0 : 1),
+                fn (Allocation $a, Allocation $b): int => $a->port <=> $b->port,
+                fn (Allocation $a, Allocation $b): int => $a->id <=> $b->id,
+            ])
+            ->values()
+            ->map(fn (Allocation $allocation): array => [
+                'bind_ip' => $allocation->bind_ip,
+                'id' => $allocation->id,
+                'ip_alias' => $allocation->ip_alias,
+                'is_primary' => $allocation->id === $server->allocation_id,
+                'port' => $allocation->port,
+            ])
+            ->all();
     }
 
     /**
@@ -298,6 +340,61 @@ class ServersController extends Controller
         return Redirect::back()
             ->with('success', 'Startup settings updated.')
             ->with('warning', 'skyportd could not be updated automatically.');
+    }
+
+    public function storeAllocation(
+        StoreServerAllocationRequest $request,
+        Server $server,
+    ): RedirectResponse {
+        $result = $this->serverAllocationService->assign($server, $request->allocationId());
+
+        return $this->allocationSyncRedirect($result['synced'], 'Allocation added.');
+    }
+
+    public function updatePrimaryAllocation(
+        UpdateServerPrimaryAllocationRequest $request,
+        Server $server,
+    ): RedirectResponse {
+        $result = $this->serverAllocationService->setPrimary(
+            $server,
+            (int) $request->validated('allocation_id'),
+        );
+
+        if ($result['unchanged']) {
+            return Redirect::back()->with('success', 'Primary allocation unchanged.');
+        }
+
+        return $this->allocationSyncRedirect($result['synced'], 'Primary allocation updated.');
+    }
+
+    public function destroyAllocation(Server $server, Allocation $allocation): RedirectResponse
+    {
+        abort_unless(
+            $allocation->node_id === $server->node_id && $allocation->server_id === $server->id,
+            422,
+            'This allocation does not belong to this server.',
+        );
+
+        $synced = $this->serverAllocationService->release($server, $allocation);
+
+        return $this->allocationSyncRedirect($synced, 'Allocation released.');
+    }
+
+    private function allocationSyncRedirect(bool $synced, string $message): RedirectResponse
+    {
+        if ($synced) {
+            return Redirect::back()->with(
+                'success',
+                "{$message} skyportd saved the new server state.",
+            );
+        }
+
+        return Redirect::back()
+            ->with('success', $message)
+            ->with(
+                'warning',
+                'skyportd could not be updated automatically. This server will need to be synced later.',
+            );
     }
 
     public function transfer(Request $request, Server $server): RedirectResponse

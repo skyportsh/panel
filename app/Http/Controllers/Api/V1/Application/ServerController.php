@@ -32,7 +32,7 @@ class ServerController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $includes = $this->requestedIncludes($request, ['user', 'node', 'cargo', 'allocation', 'transfer']);
+        $includes = $this->requestedIncludes($request, ['user', 'node', 'cargo', 'allocation', 'allocations', 'transfer']);
         $relations = [];
 
         if (in_array('user', $includes, true)) {
@@ -49,6 +49,10 @@ class ServerController extends Controller
 
         if (in_array('allocation', $includes, true)) {
             $relations[] = 'allocation:id,node_id,server_id,bind_ip,port,ip_alias';
+        }
+
+        if (in_array('allocations', $includes, true)) {
+            $relations[] = 'allocations:id,node_id,server_id,bind_ip,port,ip_alias';
         }
 
         if (in_array('transfer', $includes, true)) {
@@ -90,15 +94,22 @@ class ServerController extends Controller
         );
     }
 
-    public function show(Server $server): JsonResponse
+    public function show(Request $request, Server $server): JsonResponse
     {
-        $server->loadMissing([
+        $includes = $this->requestedIncludes($request, ['user', 'node', 'cargo', 'allocation', 'allocations', 'transfer']);
+        $relations = [
             'allocation:id,node_id,server_id,bind_ip,port,ip_alias',
             'cargo:id,name,slug,startup_command',
             'node:id,name,fqdn,sftp_port,status,last_seen_at',
             'user:id,name,email',
             'activeTransfer',
-        ]);
+        ];
+
+        if (in_array('allocations', $includes, true)) {
+            $relations[] = 'allocations:id,node_id,server_id,bind_ip,port,ip_alias';
+        }
+
+        $server->loadMissing($relations);
         $server->loadCount('databases');
 
         return $this->resourceResponse('server', ApplicationServerResource::transform($server));

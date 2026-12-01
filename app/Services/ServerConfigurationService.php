@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Allocation;
 use App\Models\Interconnect;
 use App\Models\Server;
 use App\Support\ServerVariables;
@@ -12,6 +13,7 @@ class ServerConfigurationService
     /**
      * @return array{
      *     allocation: array{bind_ip: string, id: int, ip_alias: string|null, port: int},
+     *     allocations: array<int, array{bind_ip: string, id: int, ip_alias: string|null, is_primary: bool, port: int}>,
      *     cargo: array{
      *         config_files: string,
      *         config_logs: string,
@@ -61,6 +63,19 @@ class ServerConfigurationService
             );
         }
 
+        $allocations = Allocation::query()
+            ->forServer($server)
+            ->get()
+            ->map(fn (Allocation $item): array => [
+                'bind_ip' => $item->bind_ip,
+                'id' => $item->id,
+                'ip_alias' => $item->ip_alias,
+                'is_primary' => $item->id === $allocation->id,
+                'port' => $item->port,
+            ])
+            ->values()
+            ->all();
+
         return [
             'allocation' => [
                 'bind_ip' => $allocation->bind_ip,
@@ -68,6 +83,7 @@ class ServerConfigurationService
                 'ip_alias' => $allocation->ip_alias,
                 'port' => $allocation->port,
             ],
+            'allocations' => $allocations,
             'cargo' => [
                 'config_files' => $server->cargo->config_files,
                 'config_logs' => $server->cargo->config_logs,

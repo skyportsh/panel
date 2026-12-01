@@ -25,7 +25,7 @@ return new class extends Migration
                 $table->unsignedInteger('backup_limit')->default(0)->after('disk_mib');
             }
             if (! Schema::hasColumn('servers', 'allocation_limit')) {
-                $table->unsignedInteger('allocation_limit')->default(0)->after('backup_limit');
+                $table->unsignedInteger('allocation_limit')->nullable()->after('backup_limit');
             }
             if (! Schema::hasColumn('servers', 'last_error')) {
                 $table->text('last_error')->nullable()->after('status');

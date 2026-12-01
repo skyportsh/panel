@@ -168,7 +168,7 @@ Selected endpoints accept comma-separated allowlisted relationships to eliminate
 | `GET /api/v1/client/servers` & `/servers/{server}` | `node`, `cargo`, `allocation`, `allocations` |
 | `GET /api/v1/application/users` | `api_keys` (counts/metadata) |
 | `GET /api/v1/application/nodes` | `location`, `allocations` |
-| `GET /api/v1/application/servers` | `user`, `node`, `cargo`, `allocation`, `transfer` |
+| `GET /api/v1/application/servers` & `/servers/{server}` | `user`, `node`, `cargo`, `allocation`, `allocations`, `transfer` |
 
 ### Error Envelope
 
@@ -415,6 +415,10 @@ Every authenticated response includes `X-RateLimit-Limit` and `X-RateLimit-Remai
 | `GET` | `/servers/{server}` | `admin.servers.read` | Inspect full server configuration |
 | `PATCH` | `/servers/{server}` | `admin.servers.update` | Update server limits, owner, primary allocation |
 | `PATCH` | `/servers/{server}/startup` | `admin.servers.startup` | Update startup command, image, environment variables |
+| `GET` | `/servers/{server}/allocations` | `admin.servers.read` | List primary and extra allocations assigned to server |
+| `POST` | `/servers/{server}/allocations` | `admin.servers.update` | Assign an extra allocation (`allocation_id` optional) & sync to `skyportd` |
+| `PATCH` | `/servers/{server}/allocations/primary` | `admin.servers.update` | Switch primary allocation (`allocation_id`) & sync to `skyportd` |
+| `DELETE` | `/servers/{server}/allocations/{allocation}` | `admin.servers.update` | Release non-primary allocation & sync to `skyportd` |
 | `POST` | `/servers/{server}/reinstall` | `admin.servers.reinstall` | Reinstall server on `skyportd` |
 | `GET` | `/servers/{server}/install-log` | `admin.servers.install_log` | Fetch server installation output |
 | `POST` | `/servers/{server}/transfer` | `admin.servers.transfer` | Start node-to-node transfer |

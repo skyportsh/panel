@@ -158,6 +158,18 @@ Route::middleware(['auth', EnsureUserIsAdmin::class])
             ServersController::class,
             'updateStartup',
         ])->name('servers.update-startup');
+        Route::post('servers/{server}/allocations', [
+            ServersController::class,
+            'storeAllocation',
+        ])->name('servers.allocations.store');
+        Route::patch('servers/{server}/allocations/primary', [
+            ServersController::class,
+            'updatePrimaryAllocation',
+        ])->name('servers.allocations.primary.update');
+        Route::delete('servers/{server}/allocations/{allocation}', [
+            ServersController::class,
+            'destroyAllocation',
+        ])->name('servers.allocations.destroy');
         Route::post('servers/{server}/transfer', [
             ServersController::class,
             'transfer',

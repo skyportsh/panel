@@ -1164,3 +1164,111 @@ test('failed ownership update rolls back interconnect and subuser cleanup', func
     expect($server->serverUsers()->where('user_id', $subuser->id)->exists())->toBeTrue();
     Http::assertNothingSent();
 });
+
+test('admin can add, promote, and remove extra port allocations on an existing server and sync skyportd', function () {
+    Http::fake([
+        'http://node.example.com:2800/api/daemon/servers/sync' => Http::response(['ok' => true]),
+    ]);
+
+    $admin = User::factory()->create(['is_admin' => true]);
+    $dependencies = serverDependencies();
+    $dependencies['node']->forceFill([
+        'daemon_uuid' => '550e8400-e29b-41d4-a716-446655440099',
+        'daemon_port' => 2800,
+        'fqdn' => 'node.example.com',
+        'use_ssl' => false,
+    ])->save();
+    NodeCredential::factory()->create([
+        'daemon_callback_token' => 'callback-token',
+        'node_id' => $dependencies['node']->id,
+    ]);
+
+    $server = Server::factory()->create([
+        'cargo_id' => $dependencies['cargo']->id,
+        'allocation_id' => $dependencies['allocation']->id,
+        'node_id' => $dependencies['node']->id,
+        'user_id' => $dependencies['user']->id,
+        'allocation_limit' => 0,
+    ]);
+    $dependencies['allocation']->update(['server_id' => $server->id]);
+
+    $extraSpecific = Allocation::factory()->create([
+        'node_id' => $dependencies['node']->id,
+        'port' => $dependencies['allocation']->port + 10,
+        'server_id' => null,
+    ]);
+    $extraAuto = Allocation::factory()->create([
+        'node_id' => $dependencies['node']->id,
+        'port' => $dependencies['allocation']->port + 20,
+        'server_id' => null,
+    ]);
+
+    $otherNode = Node::factory()->create(['location_id' => $dependencies['node']->location_id]);
+    $foreignAllocation = Allocation::factory()->create(['node_id' => $otherNode->id, 'server_id' => null]);
+
+    actingAs($admin);
+
+    // Admin can add a specific port even when global allocations are disabled and server allocation_limit is 0.
+    post("/admin/servers/{$server->id}/allocations", [
+        'allocation_id' => $extraSpecific->id,
+    ])
+        ->assertRedirect()
+        ->assertSessionHas('success', 'Allocation added. skyportd saved the new server state.');
+
+    expect($extraSpecific->fresh()?->server_id)->toBe($server->id);
+
+    // Admin can auto-assign the next free allocation on the same node.
+    post("/admin/servers/{$server->id}/allocations", [])
+        ->assertRedirect()
+        ->assertSessionHas('success', 'Allocation added. skyportd saved the new server state.');
+
+    expect($extraAuto->fresh()?->server_id)->toBe($server->id);
+
+    // Reject foreign node allocation.
+    post("/admin/servers/{$server->id}/allocations", [
+        'allocation_id' => $foreignAllocation->id,
+    ])->assertUnprocessable();
+
+    // Admin can promote an extra allocation to primary while keeping the others.
+    patch("/admin/servers/{$server->id}/allocations/primary", [
+        'allocation_id' => $extraSpecific->id,
+    ])
+        ->assertRedirect()
+        ->assertSessionHas('success', 'Primary allocation updated. skyportd saved the new server state.');
+
+    expect($server->fresh()?->allocation_id)->toBe($extraSpecific->id);
+
+    // Cannot delete primary allocation.
+    delete("/admin/servers/{$server->id}/allocations/{$extraSpecific->id}")->assertUnprocessable();
+
+    // Admin can remove an extra allocation.
+    delete("/admin/servers/{$server->id}/allocations/{$extraAuto->id}")
+        ->assertRedirect()
+        ->assertSessionHas('success', 'Allocation released. skyportd saved the new server state.');
+
+    expect($extraAuto->fresh()?->server_id)->toBeNull();
+
+    // Admin clearing allocation_limit on update resets it to null (global setting).
+    patch("/admin/servers/{$server->id}", [
+        'name' => $server->name,
+        'user_id' => $server->user_id,
+        'node_id' => $server->node_id,
+        'cargo_id' => $server->cargo_id,
+        'allocation_id' => $extraSpecific->id,
+        'memory_mib' => $server->memory_mib,
+        'cpu_limit' => $server->cpu_limit,
+        'disk_mib' => $server->disk_mib,
+        'allocation_limit' => '',
+    ])->assertRedirect();
+
+    expect($server->fresh()?->allocation_limit)->toBeNull();
+
+    Http::assertSent(function ($request) use ($server, $extraSpecific, $dependencies) {
+        $ports = collect($request['server']['allocations'] ?? [])->pluck('port')->all();
+
+        return $request->url() === 'http://node.example.com:2800/api/daemon/servers/sync'
+            && $request['server']['id'] === $server->id
+            && in_array($extraSpecific->port, $ports, true)
+            && in_array($dependencies['allocation']->port, $ports, true);
+    });
+});
