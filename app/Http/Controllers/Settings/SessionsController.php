@@ -4,21 +4,19 @@ namespace App\Http\Controllers\Settings;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
-use Illuminate\Auth\SessionGuard;
+use App\Services\UserSessionService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redirect;
-use Illuminate\Support\Facades\Schema;
-use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class SessionsController extends Controller
 {
+    public function __construct(private UserSessionService $userSessions) {}
+
     public function edit(Request $request): Response
     {
         if ($request->session()->has('impersonator_id')) {
@@ -127,52 +125,32 @@ class SessionsController extends Controller
         $user = $request->user();
         $currentSessionId = $request->session()->getId();
 
-        DB::connection($this->sessionConnection())
-            ->table($this->sessionTable())
-            ->where('user_id', $user->id)
-            ->where('id', '!=', $currentSessionId)
-            ->delete();
-
-        $this->revokeRecallerTokens($user);
+        $this->userSessions->revokeAll(
+            $user,
+            exceptSessionId: $currentSessionId,
+            forgetRecallerCookie: true,
+        );
 
         return Redirect::back()->with('success', 'All other sessions revoked.');
     }
 
     protected function revokeRecallerTokens(User $user): void
     {
-        $token = Str::random(60);
-        $user->setRememberToken($token);
-
-        $guard = Auth::guard('web');
-
-        if ($guard instanceof SessionGuard) {
-            $guard->getProvider()->updateRememberToken($user, $token);
-            Cookie::queue(Cookie::forget($guard->getRecallerName()));
-
-            return;
-        }
-
-        $user->save();
+        $this->userSessions->rotateRememberToken($user, forgetRecallerCookie: true);
     }
 
     protected function sessionConnection(): ?string
     {
-        $connection = config('session.connection');
-
-        return is_string($connection) && $connection !== ''
-            ? $connection
-            : null;
+        return $this->userSessions->sessionConnection();
     }
 
     protected function sessionTable(): string
     {
-        return (string) config('session.table', 'sessions');
+        return $this->userSessions->sessionTable();
     }
 
     protected function supportsManagedSessions(): bool
     {
-        return config('session.driver') === 'database'
-            && Schema::connection($this->sessionConnection())
-                ->hasTable($this->sessionTable());
+        return $this->userSessions->supportsManagedSessions();
     }
 }

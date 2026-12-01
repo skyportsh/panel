@@ -2,6 +2,7 @@
 
 use App\Models\User;
 use Illuminate\Auth\Notifications\ResetPassword;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Laravel\Fortify\Features;
 
@@ -62,6 +63,34 @@ test('password can be reset with valid token', function () {
 
         return true;
     });
+});
+
+test('resetting the password revokes every session and remember token', function () {
+    Notification::fake();
+
+    config(['session.driver' => 'database']);
+
+    $user = User::factory()->create(['remember_token' => 'old-remember-token']);
+
+    DB::table('sessions')->insert([
+        'id' => 'stolen-session', 'user_id' => $user->id, 'ip_address' => '198.51.100.9', 'user_agent' => 'Attacker', 'payload' => 'payload', 'last_activity' => now()->timestamp,
+    ]);
+
+    $this->post(route('password.email'), ['email' => $user->email]);
+
+    Notification::assertSentTo($user, ResetPassword::class, function ($notification) use ($user) {
+        $this->post(route('password.update'), [
+            'token' => $notification->token,
+            'email' => $user->email,
+            'password' => 'StrongPass123!',
+            'password_confirmation' => 'StrongPass123!',
+        ])->assertSessionHasNoErrors();
+
+        return true;
+    });
+
+    expect(DB::table('sessions')->where('user_id', $user->id)->exists())->toBeFalse()
+        ->and($user->refresh()->getRememberToken())->not->toBe('old-remember-token');
 });
 
 test('password cannot be reset with invalid token', function () {

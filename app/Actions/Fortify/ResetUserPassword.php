@@ -4,6 +4,7 @@ namespace App\Actions\Fortify;
 
 use App\Concerns\PasswordValidationRules;
 use App\Models\User;
+use App\Services\UserSessionService;
 use Illuminate\Support\Facades\Validator;
 use Laravel\Fortify\Contracts\ResetsUserPasswords;
 
@@ -11,8 +12,12 @@ class ResetUserPassword implements ResetsUserPasswords
 {
     use PasswordValidationRules;
 
+    public function __construct(private UserSessionService $userSessions) {}
+
     /**
-     * Validate and reset the user's forgotten password.
+     * Validate and reset the user's forgotten password, then revoke every
+     * session and remember token since a reset implies the old credentials
+     * may be compromised.
      *
      * @param  array<string, string>  $input
      */
@@ -27,5 +32,7 @@ class ResetUserPassword implements ResetsUserPasswords
                 'password' => $input['password'],
             ])
             ->save();
+
+        $this->userSessions->revokeAll($user);
     }
 }

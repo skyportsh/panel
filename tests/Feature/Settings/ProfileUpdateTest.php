@@ -7,6 +7,7 @@ use App\Models\NodeCredential;
 use App\Models\Server;
 use App\Models\User;
 use App\Models\UserActivity;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 
 test('profile page is displayed', function () {
@@ -315,4 +316,47 @@ test('deleting an account still succeeds and frees allocations when skyportd is 
     expect(Server::find($server->id))->toBeNull();
     expect($allocation->fresh()->server_id)->toBeNull();
     Http::assertSentCount(1);
+});
+
+test('changing the email revokes other sessions and remember tokens but keeps the current session', function () {
+    $user = User::factory()->create(['remember_token' => 'old-remember-token']);
+
+    config(['session.driver' => 'database']);
+
+    $this->actingAs($user)->get(route('profile.edit'))->assertOk();
+
+    $currentSessionId = session()->getId();
+
+    DB::table('sessions')->insert([
+        ['id' => 'stolen-session', 'user_id' => $user->id, 'ip_address' => '198.51.100.9', 'user_agent' => 'Attacker', 'payload' => 'payload', 'last_activity' => now()->timestamp],
+    ]);
+
+    $this->withCookie(config('session.cookie'), $currentSessionId)
+        ->patch(route('profile.update'), [
+            'name' => $user->name,
+            'email' => 'changed@example.com',
+            'current_password' => 'password',
+        ])
+        ->assertSessionHasNoErrors();
+
+    expect(DB::table('sessions')->where('id', $currentSessionId)->exists())->toBeTrue()
+        ->and(DB::table('sessions')->where('id', 'stolen-session')->exists())->toBeFalse()
+        ->and($user->refresh()->getRememberToken())->not->toBe('old-remember-token');
+});
+
+test('updating only the name does not revoke other sessions', function () {
+    $user = User::factory()->create(['remember_token' => 'old-remember-token']);
+
+    config(['session.driver' => 'database']);
+
+    DB::table('sessions')->insert([
+        'id' => 'other-device', 'user_id' => $user->id, 'ip_address' => '203.0.113.1', 'user_agent' => 'Other', 'payload' => 'payload', 'last_activity' => now()->timestamp,
+    ]);
+
+    $this->actingAs($user)
+        ->patch(route('profile.update'), ['name' => 'Renamed', 'email' => $user->email])
+        ->assertSessionHasNoErrors();
+
+    expect(DB::table('sessions')->where('id', 'other-device')->exists())->toBeTrue()
+        ->and($user->refresh()->getRememberToken())->toBe('old-remember-token');
 });

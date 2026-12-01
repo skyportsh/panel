@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Settings\ProfileDeleteRequest;
 use App\Http\Requests\Settings\ProfileUpdateRequest;
 use App\Services\UserDeletionService;
+use App\Services\UserSessionService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -16,6 +17,7 @@ class ProfileController extends Controller
 {
     public function __construct(
         private UserDeletionService $userDeletionService,
+        private UserSessionService $userSessions,
     ) {}
 
     /**
@@ -45,6 +47,14 @@ class ProfileController extends Controller
         }
 
         $user->save();
+
+        if ($emailChanged) {
+            $this->userSessions->revokeAll(
+                $user,
+                exceptSessionId: $request->session()->getId(),
+                forgetRecallerCookie: true,
+            );
+        }
 
         return to_route('profile.edit');
     }

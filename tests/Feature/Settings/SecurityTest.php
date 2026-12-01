@@ -2,6 +2,9 @@
 
 use App\Models\User;
 use App\Models\UserActivity;
+use Illuminate\Auth\SessionGuard;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Fortify\Features;
@@ -137,4 +140,38 @@ test('method not allowed on security view route renders inertia 405 error page',
             ->component('errors/error')
             ->where('status', 405)
             ->where('method', 'PUT'));
+});
+
+test('changing the password revokes other sessions and remember tokens but keeps the current session', function () {
+    $user = User::factory()->create(['remember_token' => 'old-remember-token']);
+    $otherUser = User::factory()->create();
+
+    config(['session.driver' => 'database']);
+
+    $this->actingAs($user)->get(route('security.edit'))->assertOk();
+
+    $currentSessionId = session()->getId();
+
+    DB::table('sessions')->insert([
+        ['id' => 'stolen-session', 'user_id' => $user->id, 'ip_address' => '198.51.100.9', 'user_agent' => 'Attacker', 'payload' => 'payload', 'last_activity' => now()->timestamp],
+        ['id' => 'foreign-session', 'user_id' => $otherUser->id, 'ip_address' => '203.0.113.2', 'user_agent' => 'Other', 'payload' => 'payload', 'last_activity' => now()->timestamp],
+    ]);
+
+    /** @var SessionGuard $guard */
+    $guard = Auth::guard('web');
+
+    $this->withCookie(config('session.cookie'), $currentSessionId)
+        ->from(route('security.edit'))
+        ->put(route('user-password.update'), [
+            'current_password' => 'password',
+            'password' => 'StrongPass123!',
+            'password_confirmation' => 'StrongPass123!',
+        ])
+        ->assertSessionHasNoErrors()
+        ->assertCookieExpired($guard->getRecallerName());
+
+    expect(DB::table('sessions')->where('id', $currentSessionId)->exists())->toBeTrue()
+        ->and(DB::table('sessions')->where('id', 'stolen-session')->exists())->toBeFalse()
+        ->and(DB::table('sessions')->where('id', 'foreign-session')->exists())->toBeTrue()
+        ->and($user->refresh()->getRememberToken())->not->toBe('old-remember-token');
 });
