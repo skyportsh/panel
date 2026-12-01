@@ -670,12 +670,14 @@ mkdir -p /mnt/server/steamcmd
 cd /mnt/server/steamcmd
 curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz
 
-# SteamCMD often fails its first run while it updates itself, so retry.
+# SteamCMD often fails on its first run while self-updating or before appinfo is cached, so prime and retry.
+./steamcmd.sh +quit || true
 for attempt in 1 2 3; do
-    if ./steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update 258550 validate +quit; then
+    if ./steamcmd.sh +@sSteamCmdForcePlatformType linux +force_install_dir /mnt/server +login anonymous +app_info_update 1 +app_update 258550 validate +quit; then
         exit 0
     fi
     echo "SteamCMD attempt ${attempt} failed."
+    sleep 3
 done
 exit 1
 BASH,
@@ -790,7 +792,7 @@ BASH,
             'name' => "Garry's Mod",
             'author' => 'skyport',
             'description' => 'Source-engine sandbox. Installs the Garry\'s Mod dedicated server (app 4020) via SteamCMD.',
-            'startup' => './srcds_run -game garrysmod -console -port {{SERVER_PORT}} +map {{SRCDS_MAP}} +maxplayers {{MAX_PLAYERS}} +gamemode {{GAMEMODE}}',
+            'startup' => './srcds_run -game garrysmod -console -port {{SERVER_PORT}} +map {{SRCDS_MAP}} +maxplayers {{MAX_PLAYERS}} +gamemode {{GAMEMODE}} $( [ -z "{{WORKSHOP_ID}}" ] || printf %s "+host_workshop_collection {{WORKSHOP_ID}}" ) $( [ "{{LUA_REFRESH}}" == "1" ] || printf %s "-disableluarefresh" )',
             'docker_images' => [
                 'Source' => 'ghcr.io/skyportsh/games:source',
             ],
@@ -812,12 +814,14 @@ mkdir -p /mnt/server/steamcmd
 cd /mnt/server/steamcmd
 curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz
 
-# SteamCMD often fails its first run while it updates itself, so retry.
+# SteamCMD often fails on its first run while self-updating or before appinfo is cached, so prime and retry.
+./steamcmd.sh +quit || true
 for attempt in 1 2 3; do
-    if ./steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update 4020 validate +quit; then
+    if ./steamcmd.sh +@sSteamCmdForcePlatformType linux +force_install_dir /mnt/server +login anonymous +app_info_update 1 +app_update 4020 validate +quit; then
         exit 0
     fi
     echo "SteamCMD attempt ${attempt} failed."
+    sleep 3
 done
 exit 1
 BASH,
@@ -852,6 +856,26 @@ BASH,
                     'rules' => 'required|string|max:32',
                     'field_type' => 'text',
                 ],
+                [
+                    'name' => 'Workshop Collection ID',
+                    'description' => 'Optional Steam Workshop collection ID to download and mount on startup.',
+                    'env_variable' => 'WORKSHOP_ID',
+                    'default_value' => '',
+                    'user_viewable' => true,
+                    'user_editable' => true,
+                    'rules' => 'nullable|regex:/^\d+$/|max:32',
+                    'field_type' => 'text',
+                ],
+                [
+                    'name' => 'Lua Auto-Refresh',
+                    'description' => 'Automatically reload modified Lua files on disk (1 = enabled, 0 = disabled).',
+                    'env_variable' => 'LUA_REFRESH',
+                    'default_value' => '1',
+                    'user_viewable' => true,
+                    'user_editable' => true,
+                    'rules' => 'required|in:0,1',
+                    'field_type' => 'text',
+                ],
             ],
         ],
 
@@ -884,12 +908,14 @@ mkdir -p /mnt/server/steamcmd
 cd /mnt/server/steamcmd
 curl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz
 
-# SteamCMD often fails its first run while it updates itself, so retry.
+# SteamCMD often fails on its first run while self-updating or before appinfo is cached, so prime and retry.
+./steamcmd.sh +quit || true
 for attempt in 1 2 3; do
-    if ./steamcmd.sh +force_install_dir /mnt/server +login anonymous +app_update 232250 validate +quit; then
+    if ./steamcmd.sh +@sSteamCmdForcePlatformType linux +force_install_dir /mnt/server +login anonymous +app_info_update 1 +app_update 232250 validate +quit; then
         exit 0
     fi
     echo "SteamCMD attempt ${attempt} failed."
+    sleep 3
 done
 exit 1
 BASH,
@@ -959,7 +985,7 @@ BASH,
             'name' => 'Node.js Generic',
             'author' => 'skyport',
             'description' => 'Generic Node.js runtime. Provide an entrypoint file and any deps your app needs.',
-            'startup' => '/usr/local/bin/node /mnt/server/{{NODE_ENTRY}}',
+            'startup' => '/usr/local/bin/node /home/container/{{NODE_ENTRY}}',
             'docker_images' => [
                 'Node 20' => 'ghcr.io/skyportsh/images:nodejs_20',
                 'Node 18' => 'ghcr.io/skyportsh/images:nodejs_18',
@@ -1006,7 +1032,7 @@ BASH,
             'name' => 'Python Generic',
             'author' => 'skyport',
             'description' => 'Generic Python runtime. Provide a script and optional requirements.txt.',
-            'startup' => 'python3 /mnt/server/{{PY_ENTRY}}',
+            'startup' => 'python3 /home/container/{{PY_ENTRY}}',
             'docker_images' => [
                 'Python 3.11' => 'ghcr.io/skyportsh/images:python_3.11',
                 'Python 3.10' => 'ghcr.io/skyportsh/images:python_3.10',
