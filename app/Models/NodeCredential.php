@@ -21,6 +21,17 @@ class NodeCredential extends Model
         'daemon_callback_token',
     ];
 
+    /**
+     * Secret material that must never be serialized (Inertia props, JSON, logs, queues).
+     *
+     * @var list<string>
+     */
+    protected $hidden = [
+        'daemon_callback_token',
+        'daemon_secret_hash',
+        'enrollment_token_hash',
+    ];
+
     protected function casts(): array
     {
         return [
