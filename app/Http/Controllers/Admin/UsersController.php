@@ -8,6 +8,7 @@ use App\Http\Requests\Admin\UpdateUserRequest;
 use App\Models\User;
 use App\Services\Api\ApiKeyService;
 use App\Services\UserDeletionService;
+use App\Services\UserSessionService;
 use Illuminate\Auth\Events\Verified;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -24,6 +25,7 @@ class UsersController extends Controller
     public function __construct(
         private UserDeletionService $userDeletionService,
         private ApiKeyService $apiKeyService,
+        private UserSessionService $userSessions,
     ) {}
 
     public function index(Request $request): Response
@@ -77,7 +79,21 @@ class UsersController extends Controller
         UpdateUserRequest $request,
         User $user,
     ): RedirectResponse {
-        $user->update($request->validated());
+        $emailChanged = $request->isChangingEmail();
+
+        $user->fill($request->validated());
+
+        if ($emailChanged) {
+            $user->email_verified_at = null;
+        }
+
+        $user->save();
+
+        if ($emailChanged) {
+            $this->userSessions->revokeAll($user);
+            $user->sendEmailVerificationNotification();
+        }
+
         $this->apiKeyService->flushCacheForUser($user);
 
         return Redirect::back()->with('success', 'User updated.');

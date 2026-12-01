@@ -7,7 +7,10 @@ use App\Models\NodeCredential;
 use App\Models\Server;
 use App\Models\User;
 use App\Services\UserDeletionService;
+use Illuminate\Auth\Notifications\VerifyEmail;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification;
 use Inertia\Testing\AssertableInertia as Assert;
 
 test('non-admin cannot access admin users page', function () {
@@ -99,6 +102,77 @@ test('admin can update a user name and email', function () {
     $user->refresh();
     expect($user->name)->toBe('New Name');
     expect($user->email)->toBe('new@example.com');
+});
+
+test('admin email change clears verification and revokes the target user sessions and remember token', function () {
+    Notification::fake();
+    config(['session.driver' => 'database']);
+
+    $admin = User::factory()->create(['is_admin' => true]);
+    $user = User::factory()->create(['email' => 'old@example.com', 'remember_token' => 'old-remember-token']);
+
+    DB::table('sessions')->insert([
+        'id' => 'target-session', 'user_id' => $user->id, 'ip_address' => '203.0.113.5', 'user_agent' => 'Browser', 'payload' => 'payload', 'last_activity' => now()->timestamp,
+    ]);
+
+    $this->actingAs($admin)
+        ->patch("/admin/users/{$user->id}", ['name' => $user->name, 'email' => 'New@Example.com'])
+        ->assertSessionHasNoErrors();
+
+    $user->refresh();
+
+    expect($user->email)->toBe('new@example.com')
+        ->and($user->email_verified_at)->toBeNull()
+        ->and($user->getRememberToken())->not->toBe('old-remember-token')
+        ->and(DB::table('sessions')->where('user_id', $user->id)->exists())->toBeFalse();
+
+    Notification::assertSentTo($user, VerifyEmail::class);
+});
+
+test('admin name-only update keeps the target verification and sessions', function () {
+    config(['session.driver' => 'database']);
+
+    $admin = User::factory()->create(['is_admin' => true]);
+    $user = User::factory()->create(['remember_token' => 'old-remember-token']);
+
+    DB::table('sessions')->insert([
+        'id' => 'target-session', 'user_id' => $user->id, 'ip_address' => '203.0.113.5', 'user_agent' => 'Browser', 'payload' => 'payload', 'last_activity' => now()->timestamp,
+    ]);
+
+    $this->actingAs($admin)
+        ->patch("/admin/users/{$user->id}", ['name' => 'Renamed', 'email' => $user->email])
+        ->assertSessionHasNoErrors();
+
+    expect($user->fresh()->email_verified_at)->not->toBeNull()
+        ->and($user->fresh()->getRememberToken())->toBe('old-remember-token')
+        ->and(DB::table('sessions')->where('user_id', $user->id)->exists())->toBeTrue();
+});
+
+test('admin cannot change another administrator email address', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $otherAdmin = User::factory()->create(['is_admin' => true, 'email' => 'root@example.com']);
+
+    $this->actingAs($admin)
+        ->patch("/admin/users/{$otherAdmin->id}", ['name' => 'Renamed', 'email' => 'attacker@example.com'])
+        ->assertSessionHasErrors('email');
+
+    expect($otherAdmin->fresh()->email)->toBe('root@example.com');
+
+    $this->actingAs($admin)
+        ->patch("/admin/users/{$otherAdmin->id}", ['name' => 'Renamed', 'email' => 'root@example.com'])
+        ->assertSessionHasNoErrors();
+
+    expect($otherAdmin->fresh()->name)->toBe('Renamed');
+});
+
+test('admin must change their own email from profile settings', function () {
+    $admin = User::factory()->create(['is_admin' => true, 'email' => 'me@example.com']);
+
+    $this->actingAs($admin)
+        ->patch("/admin/users/{$admin->id}", ['name' => $admin->name, 'email' => 'elsewhere@example.com'])
+        ->assertSessionHasErrors('email');
+
+    expect($admin->fresh()->email)->toBe('me@example.com');
 });
 
 test('admin cannot update user with duplicate email', function () {

@@ -424,6 +424,33 @@ test('application api isolates client keys and blocks admin user privilege escal
     expect($refreshedVictim->email_verified_at)->toBeNull()
         ->and($refreshedVictim->remember_token)->not->toBe('victim-remember-before')
         ->and(DB::table(config('session.table', 'sessions'))->where('user_id', $victim->id)->count())->toBe(0);
+
+    // 5. Even root keys cannot change an administrator's email or password (account takeover via reset).
+    $fullRootKey = $service->create($admin, ApiKey::TYPE_APPLICATION, [
+        'name' => 'Full Root Key',
+        'permissions' => ['admin.users.update', 'root.manage_admins', 'root.manage_passwords'],
+    ]);
+    $targetAdmin = User::factory()->create(['is_admin' => true, 'email' => 'second-admin@example.com']);
+
+    $this->withToken($fullRootKey['plainTextToken'])
+        ->patchJson("/api/v1/application/users/{$targetAdmin->id}", ['email' => 'attacker-admin@example.com'])
+        ->assertForbidden()
+        ->assertJsonPath('errors.0.code', 'PrivilegeEscalationDenied');
+
+    $this->withToken($fullRootKey['plainTextToken'])
+        ->patchJson("/api/v1/application/users/{$targetAdmin->id}", ['password' => 'AttackerPass123!'])
+        ->assertForbidden();
+
+    $this->withToken($fullRootKey['plainTextToken'])
+        ->patchJson("/api/v1/application/users/{$admin->id}", ['email' => 'self-change@example.com'])
+        ->assertForbidden();
+
+    expect($targetAdmin->fresh()->email)->toBe('second-admin@example.com')
+        ->and($admin->fresh()->email)->not->toBe('self-change@example.com');
+
+    $this->withToken($fullRootKey['plainTextToken'])
+        ->patchJson("/api/v1/application/users/{$targetAdmin->id}", ['name' => 'Renamed Admin'])
+        ->assertOk();
 });
 
 test('application api manages server extra allocations and includes them on server endpoints', function () {

@@ -10,12 +10,10 @@ use App\Http\Resources\Api\V1\UserResource;
 use App\Models\User;
 use App\Services\Api\ApiKeyService;
 use App\Services\UserDeletionService;
+use App\Services\UserSessionService;
 use Illuminate\Auth\Events\Verified;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 use Symfony\Component\HttpFoundation\Response;
@@ -28,6 +26,7 @@ class UserController extends Controller
     public function __construct(
         private UserDeletionService $userDeletionService,
         private ApiKeyService $apiKeyService,
+        private UserSessionService $userSessions,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -156,6 +155,15 @@ class UserController extends Controller
             );
         }
 
+        if ($user->is_admin && ($emailChanged || array_key_exists('password', $validated))) {
+            return $this->errorResponse(
+                'PrivilegeEscalationDenied',
+                Response::HTTP_FORBIDDEN,
+                'Administrator email addresses and passwords can only be changed by that administrator from their account settings.',
+                $emailChanged ? 'email' : 'password',
+            );
+        }
+
         if (
             array_key_exists('is_admin', $validated)
             && ! (bool) $validated['is_admin']
@@ -178,15 +186,8 @@ class UserController extends Controller
         }
 
         if ($passwordUpdated || $emailChanged) {
-            $user->setRememberToken(Str::random(60));
             $user->save();
-
-            $connection = config('session.connection');
-            $table = (string) config('session.table', 'sessions');
-
-            if (config('session.driver') === 'database' && Schema::connection($connection)->hasTable($table)) {
-                DB::connection($connection)->table($table)->where('user_id', $user->id)->delete();
-            }
+            $this->userSessions->revokeAll($user);
         }
 
         $this->apiKeyService->flushCacheForUser($user);
