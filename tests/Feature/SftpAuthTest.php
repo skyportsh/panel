@@ -504,7 +504,7 @@ test('subuser with file.sftp permission can authenticate while file.read alone i
 
 test('legacy daemon_callback_token fallback authenticates SFTP requests', function () {
     $deps = sftpAuthDependencies();
-    $deps['node']->credential()->update([
+    $deps['node']->credential->update([
         'daemon_callback_token' => 'legacy-callback-token',
     ]);
 
