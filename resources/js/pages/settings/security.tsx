@@ -7,6 +7,7 @@ import {
     store as storePasskey,
 } from '@/routes/passkeys';
 import { toast } from '@/components/ui/sonner';
+import ConfirmPasswordDialog from '@/components/confirm-password-dialog';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
 import PasswordInput from '@/components/password-input';
@@ -28,7 +29,12 @@ import { Spinner } from '@/components/ui/spinner';
 import { useTwoFactorAuth } from '@/hooks/use-two-factor-auth';
 import AppLayout from '@/layouts/app-layout';
 import SettingsLayout from '@/layouts/settings/layout';
-import { passkeysAreSupported, registerPasskey } from '@/lib/passkeys';
+import {
+    deletePasskey,
+    isPasswordConfirmationRequired,
+    passkeysAreSupported,
+    registerPasskey,
+} from '@/lib/passkeys';
 import { edit } from '@/routes/security';
 import { disable, enable } from '@/routes/two-factor';
 import { update as updateUserPassword } from '@/routes/user-password';
@@ -48,13 +54,6 @@ const breadcrumbs: BreadcrumbItem[] = [
     },
 ];
 
-function csrfToken(): string {
-    return (
-        document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')
-            ?.content ?? ''
-    );
-}
-
 export default function Security({
     canManageTwoFactor = false,
     passkeys,
@@ -71,6 +70,9 @@ export default function Security({
     );
     const [passkeyPendingRemoval, setPasskeyPendingRemoval] =
         useState<Passkey | null>(null);
+    const [actionAwaitingPassword, setActionAwaitingPassword] = useState<
+        (() => Promise<void>) | null
+    >(null);
     const submitStart = useRef(0);
     const MIN_MS = 600;
 
@@ -105,6 +107,12 @@ export default function Security({
             toast.success('Passkey added');
             window.location.reload();
         } catch (error) {
+            if (isPasswordConfirmationRequired(error)) {
+                setActionAwaitingPassword(() => handleAddPasskey);
+
+                return;
+            }
+
             const message =
                 error instanceof Error
                     ? error.message
@@ -119,24 +127,21 @@ export default function Security({
         setRemovingPasskeyId(passkey.id);
 
         try {
-            const response = await fetch(destroyPasskey.url(passkey.id), {
-                credentials: 'same-origin',
-                headers: {
-                    Accept: 'application/json',
-                    'X-CSRF-TOKEN': csrfToken(),
-                },
-                method: 'DELETE',
-            });
-
-            if (!response.ok) {
-                throw new Error('Unable to remove passkey.');
-            }
+            await deletePasskey(destroyPasskey.url(passkey.id));
 
             setPasskeysList((current) =>
                 current.filter(({ id }) => id !== passkey.id),
             );
             toast.success('Passkey removed');
         } catch (error) {
+            if (isPasswordConfirmationRequired(error)) {
+                setActionAwaitingPassword(
+                    () => () => handleDeletePasskey(passkey),
+                );
+
+                return;
+            }
+
             const message =
                 error instanceof Error
                     ? error.message
@@ -275,6 +280,22 @@ export default function Security({
                                 </AlertDialogFooter>
                             </AlertDialogContent>
                         </AlertDialog>
+
+                        <ConfirmPasswordDialog
+                            open={actionAwaitingPassword !== null}
+                            description="Adding or removing a passkey changes how you sign in. Confirm your password to continue."
+                            onOpenChange={(open) => {
+                                if (!open) {
+                                    setActionAwaitingPassword(null);
+                                }
+                            }}
+                            onConfirmed={() => {
+                                const action = actionAwaitingPassword;
+
+                                setActionAwaitingPassword(null);
+                                void action?.();
+                            }}
+                        />
                     </div>
 
                     <Heading

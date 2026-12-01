@@ -6,6 +6,10 @@ use App\Support\WebAuthn\Base64Url;
 use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Fortify\Features;
 
+beforeEach(function () {
+    $this->withSession(['auth.password_confirmed_at' => time()]);
+});
+
 test('security page includes registered passkeys', function () {
     Features::twoFactorAuthentication([
         'confirm' => true,
@@ -113,13 +117,31 @@ test('passkey registration rejects attestations without user verification', func
     expect($user->fresh()->passkeys()->count())->toBe(0);
 });
 
-test('passkey registration options succeed without password confirmation even when confirmPassword is enabled', function () {
-    Features::twoFactorAuthentication([
-        'confirm' => true,
-        'confirmPassword' => true,
-    ]);
+test('passkey registration options require a recent password confirmation', function () {
+    session()->forget('auth.password_confirmed_at');
 
     $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->getJson(route('passkeys.create'))
+        ->assertStatus(423)
+        ->assertJson(['message' => 'Password confirmation required.']);
+
+    expect(session('passkeys.registration.challenge'))->toBeNull();
+});
+
+test('passkey management works after confirming the password via json', function () {
+    session()->forget('auth.password_confirmed_at');
+
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->getJson(route('passkeys.create'))
+        ->assertStatus(423);
+
+    $this->actingAs($user)
+        ->postJson(route('password.confirm.store'), ['password' => 'password'])
+        ->assertCreated();
 
     $this->actingAs($user)
         ->getJson(route('passkeys.create'))
@@ -155,12 +177,7 @@ test('authenticated users can register a passkey', function () {
         ->toBe($payload['credential']['rawId']);
 });
 
-test('passkey registration succeeds without password confirmation even when confirmPassword is enabled', function () {
-    Features::twoFactorAuthentication([
-        'confirm' => true,
-        'confirmPassword' => true,
-    ]);
-
+test('passkey registration requires a recent password confirmation', function () {
     $user = User::factory()->create();
     $origin = rtrim((string) config('app.url'), '/');
     $rpId = parse_url((string) config('app.url'), PHP_URL_HOST) ?: 'localhost';
@@ -172,12 +189,13 @@ test('passkey registration succeeds without password confirmation even when conf
     $challenge = session('passkeys.registration.challenge');
     $payload = makeRegistrationPayload($challenge, $origin, $rpId);
 
+    session()->forget('auth.password_confirmed_at');
+
     $this->actingAs($user)
         ->postJson(route('passkeys.store'), $payload)
-        ->assertCreated()
-        ->assertJsonPath('passkey.name', 'Passkey');
+        ->assertStatus(423);
 
-    expect($user->fresh()->passkeys()->count())->toBe(1);
+    expect($user->fresh()->passkeys()->count())->toBe(0);
 });
 
 test('authenticated users can delete their own passkeys', function () {
@@ -198,22 +216,45 @@ test('authenticated users can delete their own passkeys', function () {
     ]);
 });
 
-test('passkey deletion succeeds without password confirmation even when confirmPassword is enabled', function () {
-    Features::twoFactorAuthentication([
-        'confirm' => true,
-        'confirmPassword' => true,
-    ]);
+test('passkey deletion requires a recent password confirmation', function () {
+    session()->forget('auth.password_confirmed_at');
 
     $user = User::factory()->create();
     $passkey = Passkey::factory()->for($user)->create();
 
     $this->actingAs($user)
         ->deleteJson(route('passkeys.destroy', $passkey))
-        ->assertNoContent();
+        ->assertStatus(423);
 
-    $this->assertDatabaseMissing('passkeys', [
+    $this->assertDatabaseHas('passkeys', [
         'id' => $passkey->id,
     ]);
+});
+
+test('passkeys cannot be managed while impersonating another user', function () {
+    $admin = User::factory()->create(['is_admin' => true]);
+    $user = User::factory()->create();
+    $passkey = Passkey::factory()->for($user)->create();
+
+    $this->actingAs($user)
+        ->withSession(['impersonator_id' => $admin->id])
+        ->getJson(route('passkeys.create'))
+        ->assertForbidden();
+
+    expect(session('passkeys.registration.challenge'))->toBeNull();
+
+    $this->actingAs($user)
+        ->postJson(route('passkeys.store'), [
+            'name' => 'Planted',
+            'credential' => [],
+        ])
+        ->assertForbidden();
+
+    $this->actingAs($user)
+        ->deleteJson(route('passkeys.destroy', $passkey))
+        ->assertForbidden();
+
+    $this->assertDatabaseHas('passkeys', ['id' => $passkey->id]);
 });
 
 test('malicious CBOR attestation payloads are rejected cleanly with validation errors', function (string $attestationBytes) {

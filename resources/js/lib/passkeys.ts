@@ -179,6 +179,24 @@ function csrfToken(): string {
     return value;
 }
 
+export class PasskeyRequestError extends Error {
+    constructor(
+        message: string,
+        public readonly status: number,
+    ) {
+        super(message);
+        this.name = 'PasskeyRequestError';
+    }
+}
+
+/**
+ * Passkey management endpoints answer with HTTP 423 when the session has
+ * not recently confirmed the account password.
+ */
+export function isPasswordConfirmationRequired(error: unknown): boolean {
+    return error instanceof PasskeyRequestError && error.status === 423;
+}
+
 async function fetchJson<T>(
     input: RequestInfo,
     init?: RequestInit,
@@ -204,14 +222,26 @@ async function fetchJson<T>(
             ? Object.values(payload.errors).flat().join(' ')
             : payload.message;
 
-        throw new Error(
+        throw new PasskeyRequestError(
             typeof message === 'string' && message.length > 0
                 ? message
                 : 'Passkey request failed.',
+            response.status,
         );
     }
 
+    if (response.status === 204) {
+        return undefined as T;
+    }
+
     return response.json() as Promise<T>;
+}
+
+export async function deletePasskey(destroyUrl: string): Promise<void> {
+    await fetchJson<void>(destroyUrl, {
+        headers: { 'X-CSRF-TOKEN': csrfToken() },
+        method: 'DELETE',
+    });
 }
 
 export function passkeysAreSupported(): boolean {
