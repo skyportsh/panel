@@ -1,6 +1,7 @@
 //! Route registration, plus the PHP panel's route names (see [`manifest`]).
 
 pub mod api;
+pub mod api_docs;
 pub mod channels;
 pub mod manifest;
 pub mod web;

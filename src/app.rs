@@ -32,6 +32,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_routing(|routing, _| {
             routing
                 .web(routes::web::routes)
+                .web(routes::api_docs::routes)
                 .api(routes::api::routes)
                 .channels(routes::channels::routes)
                 .health("/up");
