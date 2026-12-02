@@ -3,6 +3,7 @@
 //! user's `ServerUser` permissions through `services::server_access` first.
 
 pub mod console;
+pub mod files;
 
 use laravel::http::{Next, Request, Response, middleware};
 use laravel::prelude::*;

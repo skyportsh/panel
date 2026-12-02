@@ -20,6 +20,7 @@
 //!
 //! [`Encrypted`]: laravel::crypt::Encrypted
 
+pub mod files;
 pub mod server;
 
 use std::net::Ipv4Addr;

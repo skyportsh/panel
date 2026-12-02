@@ -2,19 +2,44 @@
 //! `/api/client/servers/{server}`, registered inside the `auth` + `client-mutations` group of
 //! `web.rs`, with the extra limiters PHP puts on single routes.
 
+use laravel::http::middleware::{LimitBody, LimitUploads};
 use laravel::routing::Router;
 
-use crate::http::handlers::client::{self, console};
+use crate::http::handlers::client::{self, console, files};
 use crate::http::middleware::{ClientLimiter, throttle_client};
 
 pub fn routes(route: &mut Router) {
     route.middleware(client::redirect_missing_server).group(|route| {
         route.get("/server/{server}/console", console::show);
+        route.get("/server/{server}/files", files::show);
 
         route
             .post("/api/client/servers/{server}/power", console::power)
             .middleware(throttle_client(ClientLimiter::Power));
         route.get("/api/client/servers/{server}/websocket", console::websocket);
         route.get("/api/client/servers/{server}/transfer", console::transfer);
+
+        let api = "/api/client/servers/{server}/files";
+        route.get(&format!("{api}/contents"), files::contents);
+        route
+            .put(&format!("{api}/contents"), files::update_contents)
+            .middleware(LimitBody::megabytes(16));
+        route.post(api, files::store_file);
+        route.post(&format!("{api}/directories"), files::store_directory);
+        route.delete(api, files::destroy);
+        route.patch(&format!("{api}/rename"), files::rename);
+        route.post(&format!("{api}/move"), files::r#move);
+        route.post(&format!("{api}/copy"), files::copy);
+        route.patch(&format!("{api}/permissions"), files::update_permissions);
+        route
+            .post(&format!("{api}/archive"), files::archive)
+            .middleware(throttle_client(ClientLimiter::Archives));
+        route
+            .post(&format!("{api}/extract"), files::extract)
+            .middleware(throttle_client(ClientLimiter::Archives));
+        route
+            .post(&format!("{api}/upload"), files::upload)
+            .middleware(throttle_client(ClientLimiter::Uploads))
+            .middleware(LimitUploads::megabytes(101));
     });
 }
