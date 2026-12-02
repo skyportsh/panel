@@ -3,6 +3,7 @@
 //! `admin`, `client` and `api`.
 
 pub mod auth;
+pub mod client;
 pub mod home;
 pub mod settings;
 

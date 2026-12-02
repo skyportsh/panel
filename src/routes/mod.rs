@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod channels;
+pub mod client;
 pub mod manifest;
 pub mod web;
 
