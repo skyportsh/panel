@@ -37,3 +37,36 @@ pub fn configure() -> ApplicationBuilder {
         ])
         .refresh_database()
 }
+
+/// A verified user with the password `password`.
+pub async fn user() -> laravel::Result<crate::models::User> {
+    crate::models::User::factory().create().await
+}
+
+/// A verified admin with the password `password`.
+pub async fn admin() -> laravel::Result<crate::models::User> {
+    crate::models::User::factory().admin().create().await
+}
+
+/// Stores a password hash as-is, such as one PHP made, bypassing the model's hashing.
+pub async fn set_password_hash(user: &crate::models::User, hash: &str) -> laravel::Result<()> {
+    let id = user.id;
+    laravel::db::query!("update users set password = {hash} where id = {id}")
+        .update()
+        .await?;
+    Ok(())
+}
+
+/// Fakes every skyportd daemon: requests that no `.with(..)` pattern matches fail, so a test
+/// names each daemon call it expects, for example
+/// `fake_daemon().with(&daemon_url(&node, "/api/servers/*"), json!({}))`. Keep the handle alive
+/// for the test, and assert on it with `assert_sent`.
+pub fn fake_daemon() -> laravel::http::client::HttpFake {
+    laravel::http::client::fake().prevent_stray_requests()
+}
+
+/// The URL pattern of a node's daemon API, as `Node` builds its URLs (`scheme://fqdn:port/path`),
+/// without the scheme so either matches.
+pub fn daemon_url(node: &crate::models::Node, path: &str) -> String {
+    format!("{}:{}{path}", node.fqdn, node.daemon_port)
+}

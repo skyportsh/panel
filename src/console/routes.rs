@@ -26,11 +26,19 @@ pub async fn routes_parity(app: &Application, console: &mut Console) -> laravel:
 
 /// Whether the router registers a route at the spec's URI for each of its methods.
 pub fn is_ported(app: &Application, spec: &crate::routes::RouteSpec) -> bool {
+    // The framework answers health checks itself (`.health("/up")` in `src/app.rs`), outside the
+    // route table.
+    if spec.uri == "/up" {
+        return true;
+    }
     let routes = app.routes();
     spec.methods.iter().all(|method| {
         routes.iter().any(|route| {
             route.uri == spec.uri
-                && route.methods.iter().any(|candidate| candidate == "ANY" || candidate.eq_ignore_ascii_case(method))
+                && route
+                    .methods
+                    .iter()
+                    .any(|candidate| candidate == "ANY" || candidate.eq_ignore_ascii_case(method))
         })
     })
 }
@@ -42,11 +50,16 @@ pub fn parity_markdown(app: &Application) -> String {
         let specs: Vec<_> = ROUTES.iter().filter(|spec| spec.area == area).collect();
         let done = specs.iter().filter(|spec| is_ported(app, spec)).count();
         out.push_str(&format!("### {} ({done}/{} done)\n\n", area.title(), specs.len()));
-        out.push_str("| Status | Method | URI | Name |\n|---|---|---|---|\n");
+        out.push_str("| Status | Method | URI | Name | PHP action |\n|---|---|---|---|---|\n");
         for spec in specs {
             let status = if is_ported(app, spec) { "done" } else { "todo" };
             let name = if spec.name.is_empty() { "-" } else { spec.name };
-            out.push_str(&format!("| {status} | {} | `{}` | {name} |\n", spec.methods.join("\\|"), spec.uri));
+            let action = spec.action.rsplit('\\').next().unwrap_or(spec.action);
+            out.push_str(&format!(
+                "| {status} | {} | `{}` | {name} | `{action}` |\n",
+                spec.methods.join("\\|"),
+                spec.uri
+            ));
         }
         out.push('\n');
     }

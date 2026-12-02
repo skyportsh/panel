@@ -1,0 +1,597 @@
+# The Rust port of the Skyport panel
+
+The panel is being rewritten on [Laravel for Rust](https://crates.io/crates/laravel-rust) (`laravel-rust`
+0.1.4, `inertia-laravel-rust` 0.1.1). The Rust app lives at the repository root next to the PHP
+app, which stays as the reference implementation until every route is ported. Both share
+`resources/js` (the React front end), the database and the `APP_KEY`.
+
+This document is for whoever ports the next area. Read it top to bottom once, then use the
+[route checklist](#route-checklist) to pick work.
+
+- [Goals and compatibility promises](#goals-and-compatibility-promises)
+- [Switching an install from PHP to Rust](#switching-an-install-from-php-to-rust)
+- [Working on the port](#working-on-the-port)
+- [Module layout](#module-layout)
+- [Conventions](#conventions)
+- [Routes and Wayfinder](#routes-and-wayfinder)
+- [Authentication](#authentication)
+- [Known gaps and differences](#known-gaps-and-differences)
+- [Porting the remaining areas](#porting-the-remaining-areas)
+- [Route checklist](#route-checklist)
+
+## Goals and compatibility promises
+
+- **Drop-in database.** The Rust migrations (`database/migrations/*.rs`) build exactly the
+  schema the PHP migrations build, on SQLite, PostgreSQL and MySQL/MariaDB, and are recorded
+  under the PHP file names, so an existing panel database counts as migrated. SQL Server, which
+  Laravel supports, is not supported: the framework has no `sqlsrv` driver.
+- **PHP-written values stay readable both ways.** `support::php_crypt` reads and writes Laravel's
+  encrypter payloads (`encrypt`, `encryptString`, the `encrypted` casts, Fortify's two-factor
+  columns), so either panel can read what the other wrote. `APP_PREVIOUS_KEYS` works as in PHP.
+- **Password hashes.** PHP writes argon2id by default and also accepts bcrypt (`$2y$`) and
+  argon2i. The Rust panel verifies all three (`support::hashing::verify_password`) and writes
+  bcrypt, which PHP verifies too, so rolling back to PHP keeps every password working.
+- **Same URLs, methods and props.** Every route keeps the PHP URI and methods, and every page
+  receives the props the PHP controller sent, so `resources/js` works unchanged.
+
+## Switching an install from PHP to Rust
+
+1. Keep `.env` as it is: `APP_KEY`, `APP_PREVIOUS_KEYS`, `APP_URL` and the `DB_*` variables are read
+   the same way (`DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`,
+   `DB_PASSWORD`, or `DB_URL`).
+2. Build the front end (`npm run build`) and the panel (`cargo build --release`), then run
+   `./target/release/skyport-panel migrate` (it finds nothing to run on an up-to-date database).
+3. **Everyone signs in again.** PHP sessions and remember-me cookies are PHP serializations the
+   Rust panel can't read. The session store marks its own rows (`rs1:`) and treats PHP rows as
+   missing sessions, so old cookies simply lead to the login page. Password reset links mailed
+   by PHP keep working; email verification links mailed by PHP don't (see
+   [gaps](#known-gaps-and-differences)).
+4. In production the panel only answers requests for the host in `APP_URL`, and trusts proxy
+   headers only from `TRUSTED_PROXIES`.
+
+## Working on the port
+
+```sh
+export PATH=~/.cargo/bin:$PATH                       # rust-toolchain.toml pins 1.100.1
+CARGO_BUILD_JOBS=4 nice -n 10 cargo test             # every test; RUST_TEST_THREADS=4 is set in .cargo/config.toml
+CARGO_BUILD_JOBS=4 nice -n 10 cargo run -q -- routes:parity      # the checklist below
+CARGO_BUILD_JOBS=4 nice -n 10 cargo run -q -- wayfinder:generate # after adding a route to the manifest
+~/.laravel/bin/laravel dev                           # the panel with Vite
+```
+
+Run one heavy command (cargo, `laravel dev`, Vite, npm) at a time; the machine is shared.
+
+The framework's own documentation is in
+`~/.cargo/registry/src/index.crates.io-*/laravel-rust-0.1.4/docs/*.md`, and the agent skills in
+`.agents/skills` (written by `laravel new --rust`, kept on purpose) summarise it. Read the docs
+before using an API; the source of the `laravel-rust-*-0.1.4` crates answers the rest.
+
+## Module layout
+
+```
+src/
+  app.rs                 Application builder: services, auth guard, routing, middleware stack
+  config/                Config sections: database (PHP's DB_* variables), cors, skyport (panel settings)
+  console/               Console commands (`routes:parity`, `wayfinder:generate`)
+  drivers/               Session and cache stores over the PHP panel's tables
+  http/
+    handlers/            One module per PHP controller area: auth/*, settings/*, home
+    middleware/          Ports of app/Http/Middleware, plus throttling and access guards
+  models/                One model + factory per table, with PHP's casts, constants and helpers
+  routes/
+    web.rs, api.rs       Route registration, grouped like routes/*.php
+    manifest.rs          Every PHP route (generated once from `php artisan route:list --json`)
+    mod.rs               Route lookups by PHP name, `path(..)`, the area of each route
+  services/              Ports of app/Services and the Fortify actions; no HTTP types in here
+  support/               PHP compatibility (crypt, hashing, random), time formatting, Wayfinder generator
+  testing.rs             Test application and shared test helpers
+database/migrations/     Rust migrations named after the PHP ones
+tests/*_test.rs          Feature tests (`#[laravel::test]`), ported from tests/Feature
+```
+
+PHP's `database/factories` and `database/seeders` and the rest of the PHP tree stay untouched.
+
+## Conventions
+
+**Handlers** live in `src/http/handlers/<area>/<controller>.rs`, one `pub async fn` per PHP
+controller method with the same verb name (`index`, `show`, `store`, `update`, `destroy`).
+Register them in `src/routes/web.rs` or `api.rs` with the PHP URI, inside the group whose
+middleware matches the PHP route. A handler renders `inertia::render("<component>", props!{..})`
+with the PHP component name and prop names (camelCase where PHP used camelCase). Put shared logic
+in `services`, not in handlers.
+
+Extractors: `Authenticated<User>` for the signed-in user, `Valid<T>` / `ValidRequest<T>` for
+input, `Params<T>` for route parameters, `Query<T>` (`#[laravel::query]`) for query strings,
+`Session`, `Auth<User>`. Put `Request` last, or use `ValidRequest<T>::request()` when a handler
+needs both input and the request.
+
+**Validation**: a `#[laravel::input]` struct per form with `#[validate(..)]` rules. Rules that
+need the database (`unique(User::email, ignore = user)`) work as in PHP. For an error that isn't
+a rule, return `Err(handlers::invalid("field", "message"))`: it redirects back with the error (or
+answers 422 to JSON requests), like PHP's `ValidationException`. Name the error bag with
+`InvalidInput::for_form("bag")` where PHP used `validateWithBag`.
+
+**Authorization**: write a `#[policy]` per model in `src/policies/` (none exist yet) and call
+`user.authorize(ServerPolicy::update, &server).await?`. Where PHP authorizes a form request,
+use `#[validate(authorize(Policy::ability, route("server")))]` on the input type: it runs
+**before** validation, which is the fix from a82aaa2 (client/API keys must authorize before
+validating). Admin-only routes go in a group with `ensure_admin`; routes that need a recent
+password confirmation use `require_password_confirmation`.
+
+**Errors**: `laravel::abort!(404, "..")` or `return Err(laravel::abort(403))`. Inertia requests get
+the `errors/error` page with `error: {status, message}` (see
+`HandleInertiaRequests::error_page`).
+
+**Mutation audit**: `record_user_activity` records every non-GET named route into
+`user_activities` using `action_for(route_name)`, the PHP table of action names. A handler adds
+details or overrides the action with `AuditContext::put(..)`. Add an entry to `action_for` when you
+port a mutating route whose PHP action name isn't there.
+
+**Rate limits**: use `throttle_client(ClientLimiter::..)` for the PHP panel's named limiters and
+`Throttle::per_minute(n).bucket("name")` for inline `throttle:n,1`.
+
+**The daemon (skyportd) HTTP client** goes in `src/daemon/`: a `DaemonClient` built from a `Node`
+(base URL `scheme://fqdn:daemon_port`, `use_ssl` picking https/wss, the node credential as bearer
+token) with one method per daemon endpoint, mirroring the PHP services that call `Http::`
+(`ServerPowerService`, `ServerFilesystemService`, ...). Use `laravel::http::client` so tests can
+fake it. Services call the client; handlers never call it directly.
+
+**Models**: `src/models/<model>.rs` mirrors `app/Models`: columns as fields, PHP constants as
+associated consts, PHP helper methods as methods. Encrypted columns stay `String` and go through
+`support::php_crypt`.
+
+**Tests** go in `tests/<area>_test.rs`, one `#[laravel::test]` per PHP test, named after it.
+Each test gets a migrated SQLite database that's rolled back afterwards. Helpers in
+`app::testing`:
+
+- `user()` / `admin()`: a verified user or admin with the password `password`; factories for every
+  model (`Server::factory().state(..).create()`), including `User::factory().unverified()`,
+  `.suspended()`, `.with_two_factor()` (TOTP secret `JBSWY3DPEHPK3PXP`, recovery code
+  `recovery-code-1`).
+- `set_password_hash(&user, hash)`: store a PHP-made hash as-is.
+- `fake_daemon()` + `daemon_url(&node, "/api/servers/*")`: fake skyportd; requests no pattern
+  matches fail.
+- Requests: `app.get(..).acting_as(&user)`, `.with_session(json!({..}))`, `.from("/page")`,
+  `.form([..])`, `.json(..)`; assertions such as `assert_inertia().component(..).equals(..)`,
+  `assert_redirect_back_with_errors(&[..])`, `assert_invalid_in("bag", &[..])`.
+- `mail::fake()` for mail; `laravel::http::client::fake()` for other outgoing HTTP.
+- To use a different driver for one test, write a factory like
+  `fn with_database_sessions() -> Application` in the test file and name it in
+  `#[laravel::test(app = with_database_sessions)]`.
+
+The targets are 90% line coverage and a 75% mutation score, so port the PHP tests along with each
+route, and add tests for branches PHP left untested.
+
+## Routes and Wayfinder
+
+Wayfinder generated TypeScript route helpers from PHP's route list at build time. The Rust panel
+replaces it with a committed route manifest and a generator, and keeps `resources/js` unchanged:
+
+- `src/routes/manifest.rs` lists all 302 PHP routes (`RouteSpec { area, name, methods, uri, action,
+  bound }`). It's the source of truth for URIs and names while PHP and Rust coexist.
+- `wayfinder:generate` (`src/support/wayfinder.rs`) writes `resources/js/routes/**` and
+  `resources/js/actions/**` from the manifest with the same module paths and export names
+  Wayfinder used. Each export is a `defineRoute(..)` call into a small runtime appended to
+  `resources/js/wayfinder/index.ts`, which provides `.url()`, `.get()`, `.form()`, and the rest
+  with the same argument handling as Wayfinder. The generated files are committed and the Vite
+  plugin is removed; a test fails when they're stale.
+- `routes:parity` compares the manifest with the routes the Rust app registers, and prints the
+  checklist below. `tests/home_test.rs` fails when the checklist in this file is stale and when the
+  app registers a route that isn't in the manifest.
+- In Rust, link to ported routes with `route!(handler, ..)` / `redirect!(handler)`; for a route
+  that may not be ported yet, `routes::path("client.servers.files", &[&id])`.
+
+A new route (one PHP doesn't have yet) is added to `manifest.rs` by hand, then
+`wayfinder:generate` is run.
+
+## Authentication
+
+The Rust panel reimplements Fortify plus the panel's customisations:
+
+| Feature | Where |
+| --- | --- |
+| Login (5/min per email+IP), logout, `/` redirect | `handlers/auth/login.rs`, `routes/web.rs` |
+| Registration (sends a verification link) | `handlers/auth/register.rs` |
+| Password reset links in `password_reset_tokens`, compatible with PHP's | `services/password_resets.rs` |
+| Reset revokes passkeys, sessions, remember tokens and cached API keys (5b47bbb) | `password_resets::complete_reset` |
+| Email verification (signed links, then linking pending server invitations) | `handlers/auth/verification.rs` |
+| Password confirmation (`AUTH_PASSWORD_TIMEOUT`, 423 for JSON) | `handlers/auth/confirm_password.rs`, `middleware/access.rs` |
+| TOTP 2FA + recovery codes in Fortify's encrypted columns, replay protection | `services/two_factor.rs`, `handlers/auth/two_factor.rs` |
+| Suspended users are signed out | `middleware/suspended.rs` |
+| Password/email change revokes other sessions and remember tokens | `services/user_sessions.rs` |
+| Account deletion revokes reset tokens (24bd395) | `services/user_deletion.rs` |
+| CSP with a per-request nonce (22fcd65) and the other security headers | `middleware/headers.rs` |
+| Passkeys (WebAuthn) | **todo**, see below |
+
+## Known gaps and differences
+
+Framework limitations and deliberate differences, with the workaround in place:
+
+- **SQL Server** isn't supported (no framework driver).
+- **MySQL/MariaDB `timestamp` vs `datetime`**: the framework's timestamp columns are `datetime`
+  on MySQL where Laravel's are `timestamp`. Values read and write the same; only the column type
+  differs. PostgreSQL and SQLite match exactly. To compare a database, run
+  `tests/fixtures/schema/<driver>_schema.sql` against it and diff the output with
+  `tests/fixtures/schema/<driver>.txt` (snapshots of a PHP-migrated database).
+- **Argon2 hashes**: the framework's `attempt` and `current_password` rule only know bcrypt, so
+  login, password confirmation, password change, email change and account deletion check
+  passwords with `support::hashing::verify_password`. Don't use `current_password` or
+  `auth.attempt` in new code.
+- **Uncompromised passwords**: PHP's `Password::defaults()` also checks Have I Been Pwned in
+  production; the framework's `PasswordRule` has no such check.
+- **Email verification links** are signed by the framework differently from PHP, so links PHP
+  mailed before the switch are rejected (403); the user can request a new one.
+- **Throttle buckets**: PHP's `throttle:6,1` shares one bucket per user between the profile,
+  password and verification routes; Rust uses one bucket per group (`profile`, `verification`,
+  `sessions`).
+- **405 responses** come from the router before any middleware, so they're the framework's plain
+  405 page instead of the Inertia error page PHP renders.
+- **Hosts**: in production Rust only answers for the `APP_URL` host.
+- **Impersonation**: signing out the current device while impersonating only invalidates the
+  session (the impersonation routes themselves are area A).
+- **Unconfirmed 2FA**: Fortify's `ensureStateIsValid` (dropping an unconfirmed secret when the
+  security page is left) isn't ported; an unconfirmed secret simply stays until confirmed,
+  disabled or replaced.
+- **Account deletion** is refused with 409 for users who own servers, until the daemon client
+  exists to delete their servers on skyportd (PHP's `UserDeletionService`).
+- **Framework routes**: `/broadcasting/auth` and `/_workflow/resume` are registered by the
+  framework and aren't PHP routes.
+- **Passkeys** (`app/Support/WebAuthn`, `PasskeyController`, `PasskeyAuthenticationController`,
+  about 1,100 lines of PHP) and the **API keys settings page** are not ported. The login page
+  hides the passkey button (`canUsePasskeys` is false) until `/login/passkeys/*` exist. The PHP
+  implementation verifies ES256 and RS256 attestations with CBOR decoding, so expect to add
+  `ciborium`, `p256` and `rsa`.
+
+## Porting the remaining areas
+
+The checklist groups the remaining routes into three areas that can be ported in parallel:
+
+- **(A) Admin**: users (incl. impersonation), nodes and allocations, locations, cargo, database
+  hosts, servers, API keys, settings and themes. Needs `ensure_admin` and the daemon client for
+  node and server operations.
+- **(B) Client server pages**: console, files, databases, backups, allocations, firewall,
+  interconnect, users (subusers), workflows, settings and transfers. Every page checks
+  `ServerUser` permissions (`ServerUser::has_permission`, `expanded_permissions`); the shared props
+  `serverAccess`, `serverSwitcher` and `serverTransfer` are already provided by
+  `HandleInertiaRequests`. Transfers follow ce91af7: protocol version 3
+  (`config::skyport::PROTOCOL_VERSION`) and the transfer lock (`Server::transfer_lock_state`).
+  PHP's `ServerNotFound` redirect for deleted servers belongs here too.
+- **(C) Daemon API, public/client API and API docs**: the routes skyportd calls (heartbeats,
+  configuration, SFTP auth, transfer callbacks), the client and application API authenticated by
+  API keys (`services::api_keys` holds the cache helpers so far), and the API docs pages.
+
+Start each area by adding its daemon client calls, policies and services, then the handlers with
+their tests, then regenerate this checklist.
+
+## Route checklist
+
+Generated by `cargo run -q -- routes:parity`; `tests/home_test.rs` checks it's current.
+
+### Foundation: auth, settings and shell (36/45 done)
+
+| Status | Method | URI | Name | PHP action |
+|---|---|---|---|---|
+| done | GET | `/` | - | `Closure` |
+| done | POST | `/email/verification-notification` | verification.send | `EmailVerificationNotificationController@store` |
+| done | GET | `/email/verify` | verification.notice | `EmailVerificationPromptController@__invoke` |
+| done | GET | `/email/verify/{id}/{hash}` | verification.verify | `VerifyEmailController@__invoke` |
+| done | GET | `/forgot-password` | password.request | `PasswordResetLinkController@create` |
+| done | POST | `/forgot-password` | password.email | `PasswordResetLinkController@store` |
+| done | GET | `/login` | login | `AuthenticatedSessionController@create` |
+| done | POST | `/login` | login.store | `AuthenticatedSessionController@store` |
+| todo | POST | `/login/passkeys` | passkeys.authentication.store | `PasskeyAuthenticationController@store` |
+| todo | GET | `/login/passkeys/options` | passkeys.authentication.create | `PasskeyAuthenticationController@create` |
+| done | POST | `/logout` | logout | `AuthenticatedSessionController@destroy` |
+| done | GET | `/register` | register | `RegisteredUserController@create` |
+| done | POST | `/register` | register.store | `RegisteredUserController@store` |
+| done | POST | `/reset-password` | password.update | `NewPasswordController@store` |
+| done | GET | `/reset-password/{token}` | password.reset | `NewPasswordController@create` |
+| done | GET\|POST\|PUT\|PATCH\|DELETE\|OPTIONS | `/settings` | - | `RedirectController` |
+| done | GET | `/settings/activity` | activity.edit | `ActivityController@edit` |
+| todo | GET | `/settings/api-keys` | api-keys.index | `ApiKeysController@index` |
+| todo | POST | `/settings/api-keys` | api-keys.store | `ApiKeysController@store` |
+| todo | DELETE | `/settings/api-keys/{apiKey}` | api-keys.destroy | `ApiKeysController@destroy` |
+| todo | PATCH | `/settings/api-keys/{apiKey}` | api-keys.update | `ApiKeysController@update` |
+| todo | POST | `/settings/passkeys` | passkeys.store | `PasskeyController@store` |
+| todo | GET | `/settings/passkeys/options` | passkeys.create | `PasskeyController@create` |
+| todo | DELETE | `/settings/passkeys/{passkey}` | passkeys.destroy | `PasskeyController@destroy` |
+| done | PUT | `/settings/password` | user-password.update | `SecurityController@update` |
+| done | GET | `/settings/preferences` | preferences.edit | `Controller` |
+| done | DELETE | `/settings/profile` | profile.destroy | `ProfileController@destroy` |
+| done | GET | `/settings/profile` | profile.edit | `ProfileController@edit` |
+| done | PATCH | `/settings/profile` | profile.update | `ProfileController@update` |
+| done | GET | `/settings/security` | security.edit | `SecurityController@edit` |
+| done | DELETE | `/settings/sessions` | sessions.destroy-others | `SessionsController@destroyOthers` |
+| done | GET | `/settings/sessions` | sessions.edit | `SessionsController@edit` |
+| done | DELETE | `/settings/sessions/{session}` | sessions.destroy | `SessionsController@destroy` |
+| done | GET | `/two-factor-challenge` | two-factor.login | `TwoFactorAuthenticatedSessionController@create` |
+| done | POST | `/two-factor-challenge` | two-factor.login.store | `TwoFactorAuthenticatedSessionController@store` |
+| done | GET | `/user/confirm-password` | password.confirm | `ConfirmablePasswordController@show` |
+| done | POST | `/user/confirm-password` | password.confirm.store | `ConfirmablePasswordController@store` |
+| done | GET | `/user/confirmed-password-status` | password.confirmation | `ConfirmedPasswordStatusController@show` |
+| done | POST | `/user/confirmed-two-factor-authentication` | two-factor.confirm | `ConfirmedTwoFactorAuthenticationController@store` |
+| done | DELETE | `/user/two-factor-authentication` | two-factor.disable | `TwoFactorAuthenticationController@destroy` |
+| done | POST | `/user/two-factor-authentication` | two-factor.enable | `TwoFactorAuthenticationController@store` |
+| done | GET | `/user/two-factor-qr-code` | two-factor.qr-code | `TwoFactorQrCodeController@show` |
+| done | GET | `/user/two-factor-recovery-codes` | two-factor.recovery-codes | `RecoveryCodeController@index` |
+| done | POST | `/user/two-factor-recovery-codes` | two-factor.regenerate-recovery-codes | `RecoveryCodeController@store` |
+| done | GET | `/user/two-factor-secret-key` | two-factor.secret-key | `TwoFactorSecretKeyController@show` |
+
+### (A) Admin (0/60 done)
+
+| Status | Method | URI | Name | PHP action |
+|---|---|---|---|---|
+| todo | GET | `/admin` | admin.dashboard | `DashboardController@index` |
+| todo | GET | `/admin/activity` | admin.activity.index | `AuditLogController@index` |
+| todo | GET | `/admin/api-keys` | admin.api-keys.index | `ApiKeysController@index` |
+| todo | POST | `/admin/api-keys` | admin.api-keys.store | `ApiKeysController@store` |
+| todo | DELETE | `/admin/api-keys/bulk-destroy` | admin.api-keys.bulk-destroy | `ApiKeysController@bulkDestroy` |
+| todo | DELETE | `/admin/api-keys/{apiKey}` | admin.api-keys.destroy | `ApiKeysController@destroy` |
+| todo | PATCH | `/admin/api-keys/{apiKey}` | admin.api-keys.update | `ApiKeysController@update` |
+| todo | GET | `/admin/cargo` | admin.cargo.index | `CargoController@index` |
+| todo | POST | `/admin/cargo` | admin.cargo.store | `CargoController@store` |
+| todo | DELETE | `/admin/cargo/bulk-destroy` | admin.cargo.bulk-destroy | `CargoController@bulkDestroy` |
+| todo | POST | `/admin/cargo/import` | admin.cargo.import | `CargoController@importCargo` |
+| todo | DELETE | `/admin/cargo/{cargo}` | admin.cargo.destroy | `CargoController@destroy` |
+| todo | PATCH | `/admin/cargo/{cargo}` | admin.cargo.update | `CargoController@update` |
+| todo | GET | `/admin/databases` | admin.databases.index | `DatabaseHostsController@index` |
+| todo | POST | `/admin/databases` | admin.databases.store | `DatabaseHostsController@store` |
+| todo | DELETE | `/admin/databases/bulk-destroy` | admin.databases.bulk-destroy | `DatabaseHostsController@bulkDestroy` |
+| todo | DELETE | `/admin/databases/{databaseHost}` | admin.databases.destroy | `DatabaseHostsController@destroy` |
+| todo | PATCH | `/admin/databases/{databaseHost}` | admin.databases.update | `DatabaseHostsController@update` |
+| todo | POST | `/admin/databases/{databaseHost}/test` | admin.databases.test | `DatabaseHostsController@testConnection` |
+| todo | DELETE | `/admin/depot/{key}` | admin.depot.destroy | `DepotController@destroy` |
+| todo | POST | `/admin/depot/{key}/install` | admin.depot.install | `DepotController@install` |
+| todo | GET | `/admin/locations` | admin.locations.index | `LocationsController@index` |
+| todo | POST | `/admin/locations` | admin.locations.store | `LocationsController@store` |
+| todo | DELETE | `/admin/locations/bulk-destroy` | admin.locations.bulk-destroy | `LocationsController@bulkDestroy` |
+| todo | DELETE | `/admin/locations/{location}` | admin.locations.destroy | `LocationsController@destroy` |
+| todo | PATCH | `/admin/locations/{location}` | admin.locations.update | `LocationsController@update` |
+| todo | GET | `/admin/nodes` | admin.nodes.index | `NodesController@index` |
+| todo | POST | `/admin/nodes` | admin.nodes.store | `NodesController@store` |
+| todo | DELETE | `/admin/nodes/bulk-destroy` | admin.nodes.bulk-destroy | `NodesController@bulkDestroy` |
+| todo | DELETE | `/admin/nodes/{node}` | admin.nodes.destroy | `NodesController@destroy` |
+| todo | PATCH | `/admin/nodes/{node}` | admin.nodes.update | `NodesController@update` |
+| todo | POST | `/admin/nodes/{node}/allocations` | admin.nodes.allocations.store | `NodesController@storeAllocation` |
+| todo | DELETE | `/admin/nodes/{node}/allocations/bulk-destroy` | admin.nodes.allocations.bulk-destroy | `NodesController@bulkDestroyAllocations` |
+| todo | DELETE | `/admin/nodes/{node}/allocations/{allocation}` | admin.nodes.allocations.destroy | `NodesController@destroyAllocation` |
+| todo | POST | `/admin/nodes/{node}/configure-token` | admin.nodes.configure-token | `NodesController@generateConfigurationToken` |
+| todo | GET | `/admin/servers` | admin.servers.index | `ServersController@index` |
+| todo | POST | `/admin/servers` | admin.servers.store | `ServersController@store` |
+| todo | DELETE | `/admin/servers/bulk-destroy` | admin.servers.bulk-destroy | `ServersController@bulkDestroy` |
+| todo | DELETE | `/admin/servers/{server}` | admin.servers.destroy | `ServersController@destroy` |
+| todo | PATCH | `/admin/servers/{server}` | admin.servers.update | `ServersController@update` |
+| todo | POST | `/admin/servers/{server}/allocations` | admin.servers.allocations.store | `ServersController@storeAllocation` |
+| todo | PATCH | `/admin/servers/{server}/allocations/primary` | admin.servers.allocations.primary.update | `ServersController@updatePrimaryAllocation` |
+| todo | DELETE | `/admin/servers/{server}/allocations/{allocation}` | admin.servers.allocations.destroy | `ServersController@destroyAllocation` |
+| todo | GET | `/admin/servers/{server}/install-log` | admin.servers.install-log | `ServersController@downloadInstallLog` |
+| todo | POST | `/admin/servers/{server}/reinstall` | admin.servers.reinstall | `ServersController@reinstall` |
+| todo | PATCH | `/admin/servers/{server}/startup` | admin.servers.update-startup | `ServersController@updateStartup` |
+| todo | GET | `/admin/servers/{server}/transfer` | admin.servers.transfer.show | `ServersController@showTransfer` |
+| todo | POST | `/admin/servers/{server}/transfer` | admin.servers.transfer | `ServersController@transfer` |
+| todo | POST | `/admin/servers/{server}/transfer/cancel` | admin.servers.transfer.cancel | `ServersController@cancelTransfer` |
+| todo | GET | `/admin/settings` | admin.settings.index | `SettingsController@index` |
+| todo | PATCH | `/admin/settings` | admin.settings.update | `SettingsController@update` |
+| todo | POST | `/admin/stop-impersonating` | admin.stop-impersonating | `UsersController@stopImpersonating` |
+| todo | GET | `/admin/users` | admin.users.index | `UsersController@index` |
+| todo | POST | `/admin/users` | admin.users.store | `UsersController@store` |
+| todo | DELETE | `/admin/users/bulk-destroy` | admin.users.bulk-destroy | `UsersController@bulkDestroy` |
+| todo | DELETE | `/admin/users/{user}` | admin.users.destroy | `UsersController@destroy` |
+| todo | PATCH | `/admin/users/{user}` | admin.users.update | `UsersController@update` |
+| todo | POST | `/admin/users/{user}/impersonate` | admin.users.impersonate | `UsersController@impersonate` |
+| todo | POST | `/admin/users/{user}/suspend` | admin.users.suspend | `UsersController@suspend` |
+| todo | POST | `/admin/users/{user}/unsuspend` | admin.users.unsuspend | `UsersController@unsuspend` |
+
+### (B) Client server pages (1/52 done)
+
+| Status | Method | URI | Name | PHP action |
+|---|---|---|---|---|
+| todo | DELETE | `/api/client/servers/{server}/files` | client.servers.files.destroy | `ServerFilesController@destroy` |
+| todo | POST | `/api/client/servers/{server}/files` | client.servers.files.store | `ServerFilesController@storeFile` |
+| todo | POST | `/api/client/servers/{server}/files/archive` | client.servers.files.archive | `ServerFilesController@archive` |
+| todo | GET | `/api/client/servers/{server}/files/contents` | client.servers.files.contents | `ServerFilesController@contents` |
+| todo | PUT | `/api/client/servers/{server}/files/contents` | client.servers.files.contents.update | `ServerFilesController@updateContents` |
+| todo | POST | `/api/client/servers/{server}/files/copy` | client.servers.files.copy | `ServerFilesController@copy` |
+| todo | POST | `/api/client/servers/{server}/files/directories` | client.servers.files.directories.store | `ServerFilesController@storeDirectory` |
+| todo | POST | `/api/client/servers/{server}/files/extract` | client.servers.files.extract | `ServerFilesController@extract` |
+| todo | POST | `/api/client/servers/{server}/files/move` | client.servers.files.move | `ServerFilesController@move` |
+| todo | PATCH | `/api/client/servers/{server}/files/permissions` | client.servers.files.permissions.update | `ServerFilesController@updatePermissions` |
+| todo | PATCH | `/api/client/servers/{server}/files/rename` | client.servers.files.rename | `ServerFilesController@rename` |
+| todo | POST | `/api/client/servers/{server}/files/upload` | client.servers.files.upload | `ServerFilesController@upload` |
+| todo | POST | `/api/client/servers/{server}/power` | client.servers.power | `ServerPowerController@store` |
+| todo | GET | `/api/client/servers/{server}/transfer` | client.servers.transfer | `ServerTransferStatusController` |
+| todo | GET | `/api/client/servers/{server}/websocket` | client.servers.websocket | `ServerWebsocketController@show` |
+| done | GET | `/home` | home | `HomeController@index` |
+| todo | GET | `/server/{server}/backups` | client.servers.backups | `ServerBackupsController@index` |
+| todo | POST | `/server/{server}/backups` | client.servers.backups.store | `ServerBackupsController@store` |
+| todo | DELETE | `/server/{server}/backups/{backup}` | client.servers.backups.destroy | `ServerBackupsController@destroy` |
+| todo | GET | `/server/{server}/backups/{backup}/download` | client.servers.backups.download | `ServerBackupsController@download` |
+| todo | POST | `/server/{server}/backups/{backup}/restore` | client.servers.backups.restore | `ServerBackupsController@restore` |
+| todo | GET | `/server/{server}/console` | client.servers.console | `ServerConsoleController@show` |
+| todo | GET | `/server/{server}/databases` | client.servers.databases | `ServerDatabasesController@index` |
+| todo | POST | `/server/{server}/databases` | client.servers.databases.store | `ServerDatabasesController@store` |
+| todo | DELETE | `/server/{server}/databases/{database}` | client.servers.databases.destroy | `ServerDatabasesController@destroy` |
+| todo | POST | `/server/{server}/databases/{database}/rotate-password` | client.servers.databases.rotate-password | `ServerDatabasesController@rotatePassword` |
+| todo | GET | `/server/{server}/files` | client.servers.files | `ServerFilesController@show` |
+| todo | GET | `/server/{server}/networking/allocations` | client.servers.allocations | `ServerAllocationsController@index` |
+| todo | POST | `/server/{server}/networking/allocations` | client.servers.allocations.store | `ServerAllocationsController@store` |
+| todo | PATCH | `/server/{server}/networking/allocations/primary` | client.servers.allocations.primary.update | `ServerAllocationsController@updatePrimary` |
+| todo | DELETE | `/server/{server}/networking/allocations/{allocation}` | client.servers.allocations.destroy | `ServerAllocationsController@destroy` |
+| todo | GET | `/server/{server}/networking/firewall` | client.servers.firewall | `ServerFirewallController@index` |
+| todo | POST | `/server/{server}/networking/firewall` | client.servers.firewall.store | `ServerFirewallController@store` |
+| todo | DELETE | `/server/{server}/networking/firewall/{rule}` | client.servers.firewall.destroy | `ServerFirewallController@destroy` |
+| todo | GET | `/server/{server}/networking/interconnect` | client.servers.interconnect | `ServerInterconnectController@index` |
+| todo | POST | `/server/{server}/networking/interconnect` | client.servers.interconnect.store | `ServerInterconnectController@store` |
+| todo | DELETE | `/server/{server}/networking/interconnect/{interconnect}` | client.servers.interconnect.destroy | `ServerInterconnectController@destroy` |
+| todo | POST | `/server/{server}/networking/interconnect/{interconnect}/add-server` | client.servers.interconnect.add-server | `ServerInterconnectController@addServer` |
+| todo | POST | `/server/{server}/networking/interconnect/{interconnect}/join` | client.servers.interconnect.join | `ServerInterconnectController@join` |
+| todo | POST | `/server/{server}/networking/interconnect/{interconnect}/leave` | client.servers.interconnect.leave | `ServerInterconnectController@leave` |
+| todo | POST | `/server/{server}/networking/interconnect/{interconnect}/remove-server` | client.servers.interconnect.remove-server | `ServerInterconnectController@removeServer` |
+| todo | GET | `/server/{server}/settings` | client.servers.settings | `ServerSettingsController@show` |
+| todo | PATCH | `/server/{server}/settings/general` | client.servers.settings.general.update | `ServerSettingsController@updateGeneral` |
+| todo | PATCH | `/server/{server}/settings/startup` | client.servers.settings.startup.update | `ServerSettingsController@updateStartup` |
+| todo | GET | `/server/{server}/users` | client.servers.users | `ServerUsersController@index` |
+| todo | POST | `/server/{server}/users` | client.servers.users.store | `ServerUsersController@store` |
+| todo | DELETE | `/server/{server}/users/{serverUser}` | client.servers.users.destroy | `ServerUsersController@destroy` |
+| todo | PATCH | `/server/{server}/users/{serverUser}` | client.servers.users.update | `ServerUsersController@update` |
+| todo | GET | `/server/{server}/workflows` | client.servers.workflows | `ServerWorkflowsController@index` |
+| todo | POST | `/server/{server}/workflows` | client.servers.workflows.store | `ServerWorkflowsController@store` |
+| todo | DELETE | `/server/{server}/workflows/{workflow}` | client.servers.workflows.destroy | `ServerWorkflowsController@destroy` |
+| todo | PATCH | `/server/{server}/workflows/{workflow}` | client.servers.workflows.update | `ServerWorkflowsController@update` |
+
+### (C) Daemon API, public/client API and API docs (0/144 done)
+
+| Status | Method | URI | Name | PHP action |
+|---|---|---|---|---|
+| todo | POST | `/api/daemon/enroll` | daemon.enroll | `ConfigurationController@store` |
+| todo | POST | `/api/daemon/heartbeat` | daemon.heartbeat | `HeartbeatController@store` |
+| todo | POST | `/api/daemon/servers/{server}/runtime` | daemon.servers.runtime | `ServerRuntimeController@store` |
+| todo | GET | `/api/daemon/servers/{server}/sync` | daemon.servers.sync | `ServerSyncController@show` |
+| todo | POST | `/api/daemon/sftp/auth` | daemon.sftp.auth | `SftpAuthController@store` |
+| todo | GET | `/api/v1/application/activity` | api.v1.application.activity.index | `ActivityController@index` |
+| todo | GET | `/api/v1/application/api-keys` | api.v1.application.api-keys.index | `ApiKeyController@index` |
+| todo | POST | `/api/v1/application/api-keys` | api.v1.application.api-keys.store | `ApiKeyController@store` |
+| todo | DELETE | `/api/v1/application/api-keys/bulk` | api.v1.application.api-keys.bulk-destroy | `ApiKeyController@bulkDestroy` |
+| todo | DELETE | `/api/v1/application/api-keys/{apiKey}` | api.v1.application.api-keys.destroy | `ApiKeyController@destroy` |
+| todo | GET | `/api/v1/application/api-keys/{apiKey}` | api.v1.application.api-keys.show | `ApiKeyController@show` |
+| todo | PATCH | `/api/v1/application/api-keys/{apiKey}` | api.v1.application.api-keys.update | `ApiKeyController@update` |
+| todo | GET | `/api/v1/application/cargo` | api.v1.application.cargo.index | `CargoController@index` |
+| todo | POST | `/api/v1/application/cargo` | api.v1.application.cargo.store | `CargoController@store` |
+| todo | DELETE | `/api/v1/application/cargo/bulk` | api.v1.application.cargo.bulk-destroy | `CargoController@bulkDestroy` |
+| todo | POST | `/api/v1/application/cargo/import` | api.v1.application.cargo.import | `CargoController@import` |
+| todo | DELETE | `/api/v1/application/cargo/{cargo}` | api.v1.application.cargo.destroy | `CargoController@destroy` |
+| todo | GET | `/api/v1/application/cargo/{cargo}` | api.v1.application.cargo.show | `CargoController@show` |
+| todo | PATCH | `/api/v1/application/cargo/{cargo}` | api.v1.application.cargo.update | `CargoController@update` |
+| todo | GET | `/api/v1/application/database-hosts` | api.v1.application.database-hosts.index | `DatabaseHostController@index` |
+| todo | POST | `/api/v1/application/database-hosts` | api.v1.application.database-hosts.store | `DatabaseHostController@store` |
+| todo | DELETE | `/api/v1/application/database-hosts/bulk` | api.v1.application.database-hosts.bulk-destroy | `DatabaseHostController@bulkDestroy` |
+| todo | DELETE | `/api/v1/application/database-hosts/{databaseHost}` | api.v1.application.database-hosts.destroy | `DatabaseHostController@destroy` |
+| todo | GET | `/api/v1/application/database-hosts/{databaseHost}` | api.v1.application.database-hosts.show | `DatabaseHostController@show` |
+| todo | PATCH | `/api/v1/application/database-hosts/{databaseHost}` | api.v1.application.database-hosts.update | `DatabaseHostController@update` |
+| todo | POST | `/api/v1/application/database-hosts/{databaseHost}/test` | api.v1.application.database-hosts.test | `DatabaseHostController@testConnection` |
+| todo | GET | `/api/v1/application/depot` | api.v1.application.depot.index | `DepotController@index` |
+| todo | DELETE | `/api/v1/application/depot/{key}` | api.v1.application.depot.destroy | `DepotController@destroy` |
+| todo | POST | `/api/v1/application/depot/{key}/install` | api.v1.application.depot.install | `DepotController@install` |
+| todo | GET | `/api/v1/application/locations` | api.v1.application.locations.index | `LocationController@index` |
+| todo | POST | `/api/v1/application/locations` | api.v1.application.locations.store | `LocationController@store` |
+| todo | DELETE | `/api/v1/application/locations/bulk` | api.v1.application.locations.bulk-destroy | `LocationController@bulkDestroy` |
+| todo | DELETE | `/api/v1/application/locations/{location}` | api.v1.application.locations.destroy | `LocationController@destroy` |
+| todo | GET | `/api/v1/application/locations/{location}` | api.v1.application.locations.show | `LocationController@show` |
+| todo | PATCH | `/api/v1/application/locations/{location}` | api.v1.application.locations.update | `LocationController@update` |
+| todo | GET | `/api/v1/application/nodes` | api.v1.application.nodes.index | `NodeController@index` |
+| todo | POST | `/api/v1/application/nodes` | api.v1.application.nodes.store | `NodeController@store` |
+| todo | DELETE | `/api/v1/application/nodes/bulk` | api.v1.application.nodes.bulk-destroy | `NodeController@bulkDestroy` |
+| todo | DELETE | `/api/v1/application/nodes/{node}` | api.v1.application.nodes.destroy | `NodeController@destroy` |
+| todo | GET | `/api/v1/application/nodes/{node}` | api.v1.application.nodes.show | `NodeController@show` |
+| todo | PATCH | `/api/v1/application/nodes/{node}` | api.v1.application.nodes.update | `NodeController@update` |
+| todo | GET | `/api/v1/application/nodes/{node}/allocations` | api.v1.application.nodes.allocations.index | `NodeAllocationController@index` |
+| todo | POST | `/api/v1/application/nodes/{node}/allocations` | api.v1.application.nodes.allocations.store | `NodeAllocationController@store` |
+| todo | DELETE | `/api/v1/application/nodes/{node}/allocations/bulk` | api.v1.application.nodes.allocations.bulk-destroy | `NodeAllocationController@bulkDestroy` |
+| todo | DELETE | `/api/v1/application/nodes/{node}/allocations/{allocation}` | api.v1.application.nodes.allocations.destroy | `NodeAllocationController@destroy` |
+| todo | POST | `/api/v1/application/nodes/{node}/configuration-token` | api.v1.application.nodes.configure-token | `NodeController@configurationToken` |
+| todo | GET | `/api/v1/application/overview` | api.v1.application.overview | `OverviewController@show` |
+| todo | GET | `/api/v1/application/permissions` | api.v1.application.permissions.index | `OverviewController@permissions` |
+| todo | GET | `/api/v1/application/servers` | api.v1.application.servers.index | `ServerController@index` |
+| todo | POST | `/api/v1/application/servers` | api.v1.application.servers.store | `ServerController@store` |
+| todo | DELETE | `/api/v1/application/servers/bulk` | api.v1.application.servers.bulk-destroy | `ServerController@bulkDestroy` |
+| todo | DELETE | `/api/v1/application/servers/{server}` | api.v1.application.servers.destroy | `ServerController@destroy` |
+| todo | GET | `/api/v1/application/servers/{server}` | api.v1.application.servers.show | `ServerController@show` |
+| todo | PATCH | `/api/v1/application/servers/{server}` | api.v1.application.servers.update | `ServerController@update` |
+| todo | GET | `/api/v1/application/servers/{server}/allocations` | api.v1.application.servers.allocations.index | `ServerAllocationController@index` |
+| todo | POST | `/api/v1/application/servers/{server}/allocations` | api.v1.application.servers.allocations.store | `ServerAllocationController@store` |
+| todo | PATCH | `/api/v1/application/servers/{server}/allocations/primary` | api.v1.application.servers.allocations.primary.update | `ServerAllocationController@updatePrimary` |
+| todo | DELETE | `/api/v1/application/servers/{server}/allocations/{allocation}` | api.v1.application.servers.allocations.destroy | `ServerAllocationController@destroy` |
+| todo | GET | `/api/v1/application/servers/{server}/install-log` | api.v1.application.servers.install-log | `ServerController@installLog` |
+| todo | POST | `/api/v1/application/servers/{server}/reinstall` | api.v1.application.servers.reinstall | `ServerController@reinstall` |
+| todo | PATCH | `/api/v1/application/servers/{server}/startup` | api.v1.application.servers.update-startup | `ServerController@updateStartup` |
+| todo | POST | `/api/v1/application/servers/{server}/transfer` | api.v1.application.servers.transfer | `ServerController@transfer` |
+| todo | POST | `/api/v1/application/servers/{server}/transfer/cancel` | api.v1.application.servers.transfer.cancel | `ServerController@cancelTransfer` |
+| todo | GET | `/api/v1/application/settings` | api.v1.application.settings.show | `SettingController@show` |
+| todo | PATCH | `/api/v1/application/settings` | api.v1.application.settings.update | `SettingController@update` |
+| todo | GET | `/api/v1/application/users` | api.v1.application.users.index | `UserController@index` |
+| todo | POST | `/api/v1/application/users` | api.v1.application.users.store | `UserController@store` |
+| todo | DELETE | `/api/v1/application/users/bulk` | api.v1.application.users.bulk-destroy | `UserController@bulkDestroy` |
+| todo | DELETE | `/api/v1/application/users/{user}` | api.v1.application.users.destroy | `UserController@destroy` |
+| todo | GET | `/api/v1/application/users/{user}` | api.v1.application.users.show | `UserController@show` |
+| todo | PATCH | `/api/v1/application/users/{user}` | api.v1.application.users.update | `UserController@update` |
+| todo | POST | `/api/v1/application/users/{user}/suspend` | api.v1.application.users.suspend | `UserController@suspend` |
+| todo | POST | `/api/v1/application/users/{user}/unsuspend` | api.v1.application.users.unsuspend | `UserController@unsuspend` |
+| todo | GET | `/api/v1/client/account` | api.v1.client.account.show | `AccountController@show` |
+| todo | PATCH | `/api/v1/client/account` | api.v1.client.account.update | `AccountController@update` |
+| todo | GET | `/api/v1/client/account/activity` | api.v1.client.account.activity.index | `AccountController@activity` |
+| todo | GET | `/api/v1/client/account/api-keys` | api.v1.client.account.api-keys.index | `AccountApiKeyController@index` |
+| todo | POST | `/api/v1/client/account/api-keys` | api.v1.client.account.api-keys.store | `AccountApiKeyController@store` |
+| todo | DELETE | `/api/v1/client/account/api-keys/{apiKey}` | api.v1.client.account.api-keys.destroy | `AccountApiKeyController@destroy` |
+| todo | GET | `/api/v1/client/account/api-keys/{apiKey}` | api.v1.client.account.api-keys.show | `AccountApiKeyController@show` |
+| todo | PATCH | `/api/v1/client/account/api-keys/{apiKey}` | api.v1.client.account.api-keys.update | `AccountApiKeyController@update` |
+| todo | PUT | `/api/v1/client/account/password` | api.v1.client.account.password.update | `AccountController@updatePassword` |
+| todo | GET | `/api/v1/client/account/sessions` | api.v1.client.account.sessions.index | `AccountController@sessions` |
+| todo | DELETE | `/api/v1/client/account/sessions/{session}` | api.v1.client.account.sessions.destroy | `AccountController@destroySession` |
+| todo | GET | `/api/v1/client/permissions` | api.v1.client.permissions.index | `PermissionController@index` |
+| todo | GET | `/api/v1/client/servers` | api.v1.client.servers.index | `ServerController@index` |
+| todo | GET | `/api/v1/client/servers/{server}` | api.v1.client.servers.show | `ServerController@show` |
+| todo | GET | `/api/v1/client/servers/{server}/backups` | api.v1.client.servers.backups.index | `ServerBackupController@index` |
+| todo | POST | `/api/v1/client/servers/{server}/backups` | api.v1.client.servers.backups.store | `ServerBackupController@store` |
+| todo | DELETE | `/api/v1/client/servers/{server}/backups/{backup}` | api.v1.client.servers.backups.destroy | `ServerBackupController@destroy` |
+| todo | GET | `/api/v1/client/servers/{server}/backups/{backup}` | api.v1.client.servers.backups.show | `ServerBackupController@show` |
+| todo | GET | `/api/v1/client/servers/{server}/backups/{backup}/download` | api.v1.client.servers.backups.download | `ServerBackupController@download` |
+| todo | POST | `/api/v1/client/servers/{server}/backups/{backup}/restore` | api.v1.client.servers.backups.restore | `ServerBackupController@restore` |
+| todo | GET | `/api/v1/client/servers/{server}/databases` | api.v1.client.servers.databases.index | `ServerDatabaseController@index` |
+| todo | POST | `/api/v1/client/servers/{server}/databases` | api.v1.client.servers.databases.store | `ServerDatabaseController@store` |
+| todo | GET | `/api/v1/client/servers/{server}/databases/hosts` | api.v1.client.servers.databases.hosts | `ServerDatabaseController@hosts` |
+| todo | DELETE | `/api/v1/client/servers/{server}/databases/{database}` | api.v1.client.servers.databases.destroy | `ServerDatabaseController@destroy` |
+| todo | POST | `/api/v1/client/servers/{server}/databases/{database}/rotate-password` | api.v1.client.servers.databases.rotate-password | `ServerDatabaseController@rotatePassword` |
+| todo | POST | `/api/v1/client/servers/{server}/files/archive` | api.v1.client.servers.files.archive | `ServerFileController@archive` |
+| todo | GET | `/api/v1/client/servers/{server}/files/contents` | api.v1.client.servers.files.contents | `ServerFileController@contents` |
+| todo | PUT | `/api/v1/client/servers/{server}/files/contents` | api.v1.client.servers.files.contents.update | `ServerFileController@updateContents` |
+| todo | POST | `/api/v1/client/servers/{server}/files/copy` | api.v1.client.servers.files.copy | `ServerFileController@copy` |
+| todo | POST | `/api/v1/client/servers/{server}/files/create-file` | api.v1.client.servers.files.store | `ServerFileController@storeFile` |
+| todo | POST | `/api/v1/client/servers/{server}/files/create-folder` | api.v1.client.servers.files.directories.store | `ServerFileController@storeDirectory` |
+| todo | DELETE | `/api/v1/client/servers/{server}/files/delete` | api.v1.client.servers.files.destroy | `ServerFileController@destroy` |
+| todo | POST | `/api/v1/client/servers/{server}/files/extract` | api.v1.client.servers.files.extract | `ServerFileController@extract` |
+| todo | GET | `/api/v1/client/servers/{server}/files/list` | api.v1.client.servers.files.list | `ServerFileController@index` |
+| todo | POST | `/api/v1/client/servers/{server}/files/move` | api.v1.client.servers.files.move | `ServerFileController@move` |
+| todo | PATCH | `/api/v1/client/servers/{server}/files/permissions` | api.v1.client.servers.files.permissions.update | `ServerFileController@updatePermissions` |
+| todo | PATCH | `/api/v1/client/servers/{server}/files/rename` | api.v1.client.servers.files.rename | `ServerFileController@rename` |
+| todo | POST | `/api/v1/client/servers/{server}/files/upload` | api.v1.client.servers.files.upload | `ServerFileController@upload` |
+| todo | GET | `/api/v1/client/servers/{server}/networking/allocations` | api.v1.client.servers.allocations.index | `ServerAllocationController@index` |
+| todo | POST | `/api/v1/client/servers/{server}/networking/allocations` | api.v1.client.servers.allocations.store | `ServerAllocationController@store` |
+| todo | PATCH | `/api/v1/client/servers/{server}/networking/allocations/primary` | api.v1.client.servers.allocations.primary.update | `ServerAllocationController@updatePrimary` |
+| todo | DELETE | `/api/v1/client/servers/{server}/networking/allocations/{allocation}` | api.v1.client.servers.allocations.destroy | `ServerAllocationController@destroy` |
+| todo | GET | `/api/v1/client/servers/{server}/networking/firewall` | api.v1.client.servers.firewall.index | `ServerFirewallController@index` |
+| todo | POST | `/api/v1/client/servers/{server}/networking/firewall` | api.v1.client.servers.firewall.store | `ServerFirewallController@store` |
+| todo | DELETE | `/api/v1/client/servers/{server}/networking/firewall/{rule}` | api.v1.client.servers.firewall.destroy | `ServerFirewallController@destroy` |
+| todo | GET | `/api/v1/client/servers/{server}/networking/interconnect` | api.v1.client.servers.interconnect.index | `ServerInterconnectController@index` |
+| todo | POST | `/api/v1/client/servers/{server}/networking/interconnect` | api.v1.client.servers.interconnect.store | `ServerInterconnectController@store` |
+| todo | DELETE | `/api/v1/client/servers/{server}/networking/interconnect/{interconnect}` | api.v1.client.servers.interconnect.destroy | `ServerInterconnectController@destroy` |
+| todo | POST | `/api/v1/client/servers/{server}/networking/interconnect/{interconnect}/add-server` | api.v1.client.servers.interconnect.add-server | `ServerInterconnectController@addServer` |
+| todo | POST | `/api/v1/client/servers/{server}/networking/interconnect/{interconnect}/join` | api.v1.client.servers.interconnect.join | `ServerInterconnectController@join` |
+| todo | POST | `/api/v1/client/servers/{server}/networking/interconnect/{interconnect}/leave` | api.v1.client.servers.interconnect.leave | `ServerInterconnectController@leave` |
+| todo | POST | `/api/v1/client/servers/{server}/networking/interconnect/{interconnect}/remove-server` | api.v1.client.servers.interconnect.remove-server | `ServerInterconnectController@removeServer` |
+| todo | POST | `/api/v1/client/servers/{server}/power` | api.v1.client.servers.power | `ServerController@power` |
+| todo | GET | `/api/v1/client/servers/{server}/settings` | api.v1.client.servers.settings.show | `ServerSettingController@show` |
+| todo | PATCH | `/api/v1/client/servers/{server}/settings/general` | api.v1.client.servers.settings.general.update | `ServerSettingController@updateGeneral` |
+| todo | PATCH | `/api/v1/client/servers/{server}/settings/startup` | api.v1.client.servers.settings.startup.update | `ServerSettingController@updateStartup` |
+| todo | GET | `/api/v1/client/servers/{server}/users` | api.v1.client.servers.users.index | `ServerUserController@index` |
+| todo | POST | `/api/v1/client/servers/{server}/users` | api.v1.client.servers.users.store | `ServerUserController@store` |
+| todo | DELETE | `/api/v1/client/servers/{server}/users/{serverUser}` | api.v1.client.servers.users.destroy | `ServerUserController@destroy` |
+| todo | PATCH | `/api/v1/client/servers/{server}/users/{serverUser}` | api.v1.client.servers.users.update | `ServerUserController@update` |
+| todo | GET | `/api/v1/client/servers/{server}/websocket` | api.v1.client.servers.websocket | `ServerController@websocket` |
+| todo | GET | `/api/v1/client/servers/{server}/workflows` | api.v1.client.servers.workflows.index | `ServerWorkflowController@index` |
+| todo | POST | `/api/v1/client/servers/{server}/workflows` | api.v1.client.servers.workflows.store | `ServerWorkflowController@store` |
+| todo | DELETE | `/api/v1/client/servers/{server}/workflows/{workflow}` | api.v1.client.servers.workflows.destroy | `ServerWorkflowController@destroy` |
+| todo | GET | `/api/v1/client/servers/{server}/workflows/{workflow}` | api.v1.client.servers.workflows.show | `ServerWorkflowController@show` |
+| todo | PATCH | `/api/v1/client/servers/{server}/workflows/{workflow}` | api.v1.client.servers.workflows.update | `ServerWorkflowController@update` |
+| todo | GET | `/api/v1/health` | api.v1.health | `ApiDocsController@health` |
+| todo | GET | `/api/v1/openapi.json` | api.v1.openapi | `ApiDocsController@schema` |
+| todo | GET | `/docs/api` | docs.api | `ApiDocsController@show` |
+| todo | GET | `/storage/{path}` | storage.local | `Closure` |
+| todo | PUT | `/storage/{path}` | storage.local.upload | `Closure` |
+
+### Framework (1/1 done)
+
+| Status | Method | URI | Name | PHP action |
+|---|---|---|---|---|
+| done | GET | `/up` | - | `Closure` |
+
+

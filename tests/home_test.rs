@@ -1,0 +1,256 @@
+//! Ports of `HomeServersTest` and `DashboardTest`, the props every page shares, and the route
+//! parity checklist in `docs/rust-port.md`.
+
+use app::models::{Server, ServerTransfer, ServerUser, User};
+use app::testing::{admin, user};
+use laravel::model::update;
+use laravel::testing::prelude::*;
+use serde_json::json;
+
+async fn server_for(owner: &User, name: &str) -> laravel::Result<Server> {
+    let (owner_id, name) = (owner.id, name.to_owned());
+    Server::factory()
+        .state(move |server, _| server.user_id(owner_id).name(name.clone()))
+        .create()
+        .await
+}
+
+async fn share(server: &Server, user: &User, permissions: &[&str]) -> laravel::Result<ServerUser> {
+    let (server_id, user_id, email, permissions) = (server.id, user.id, user.email.clone(), json!(permissions));
+    ServerUser::factory()
+        .state(move |subuser, _| {
+            subuser
+                .server_id(server_id)
+                .user_id(user_id)
+                .email(email.clone())
+                .permissions(permissions.clone())
+        })
+        .create()
+        .await
+}
+
+#[laravel::test]
+async fn guests_are_redirected_to_the_login_page(app: Application) {
+    app.get("/home").await.assert_redirect_to("/login");
+}
+
+#[laravel::test]
+async fn users_only_see_their_own_servers(app: Application) -> laravel::Result<()> {
+    let user = user().await?;
+    let own = server_for(&user, "Owned Server").await?;
+    server_for(&app::testing::user().await?, "Other Server").await?;
+
+    app.get("/home")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("dashboard")
+        .equals("filters.scope", "mine")
+        .has_count("servers.data", 1)
+        .equals("servers.data.0.id", own.id)
+        .equals("servers.data.0.name", "Owned Server")
+        .equals("servers.data.0.entry_url", format!("/server/{}/console", own.id));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_can_toggle_to_all_servers_and_the_scope_is_remembered(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    server_for(&admin, "Mine").await?;
+    server_for(&app::testing::user().await?, "Theirs").await?;
+
+    app.get("/home")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .has_count("servers.data", 1);
+    app.get("/home?scope=all")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("filters.scope", "all")
+        .has_count("servers.data", 2);
+    app.get("/home")
+        .acting_as(&admin)
+        .cookie("home_server_scope", "all")
+        .await
+        .assert_inertia()
+        .equals("filters.scope", "all");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn non_admins_can_not_use_the_all_scope(app: Application) -> laravel::Result<()> {
+    let user = user().await?;
+    server_for(&app::testing::user().await?, "Theirs").await?;
+
+    app.get("/home?scope=all")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("filters.scope", "mine")
+        .has_count("servers.data", 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_home_page_paginates(app: Application) -> laravel::Result<()> {
+    let user = user().await?;
+    for index in 0..13 {
+        server_for(&user, &format!("Server {index}")).await?;
+    }
+
+    app.get("/home?page=2")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("servers.current_page", 2)
+        .equals("servers.total", 13);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn subusers_see_shared_servers_with_a_permission_appropriate_entry_url(app: Application) -> laravel::Result<()> {
+    let owner = user().await?;
+    let subuser = app::testing::user().await?;
+    let files = server_for(&owner, "Files").await?;
+    share(&files, &subuser, &["file.read"]).await?;
+
+    app.get("/home")
+        .acting_as(&subuser)
+        .await
+        .assert_inertia()
+        .has_count("servers.data", 1)
+        .equals("servers.data.0.is_owner", false)
+        .equals("servers.data.0.can_console", false)
+        .equals("servers.data.0.entry_url", format!("/server/{}/files", files.id))
+        .has_count("serverSwitcher", 1)
+        .equals("serverSwitcher.0.id", files.id);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn subusers_with_only_database_read_land_on_databases(app: Application) -> laravel::Result<()> {
+    let owner = user().await?;
+    let subuser = app::testing::user().await?;
+    let server = server_for(&owner, "Databases").await?;
+    share(&server, &subuser, &["database.read"]).await?;
+
+    app.get("/home")
+        .acting_as(&subuser)
+        .await
+        .assert_inertia()
+        .equals("servers.data.0.entry_url", format!("/server/{}/databases", server.id));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn pages_share_the_php_panels_props(app: Application) -> laravel::Result<()> {
+    let user = user().await?;
+
+    app.get("/home")
+        .acting_as(&user)
+        .cookie("sidebar_state", "false")
+        .await
+        .assert_inertia()
+        .equals("auth.user.id", user.id)
+        .equals("auth.user.two_factor_enabled", false)
+        .missing("auth.user.password")
+        .equals("sidebarOpen", false)
+        .equals("impersonating", false)
+        .has("themeCSS")
+        .equals("serverTransfer", serde_json::Value::Null)
+        .equals("serverAccess", serde_json::Value::Null)
+        .has("flash");
+
+    app.get("/login")
+        .await
+        .assert_inertia()
+        .equals("auth.user", serde_json::Value::Null)
+        .equals("sidebarOpen", true);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_access_and_transfer_props_follow_the_server_in_the_path(_app: Application) -> laravel::Result<()> {
+    let owner = user().await?;
+    let subuser = app::testing::user().await?;
+    let mut server = server_for(&owner, "Moving").await?;
+    share(&server, &subuser, &["file.read"]).await?;
+    let server_id = server.id;
+    assert!(server.transfer_lock_state().await?.is_none());
+    update!(server { status: "transferring" }).await?;
+    let mut transfer = ServerTransfer::factory()
+        .state(move |transfer, _| transfer.server_id(server_id))
+        .create()
+        .await?;
+    update!(transfer {
+        status: "transferring",
+        progress: 40
+    })
+    .await?;
+
+    let reloaded = Server::find_or_fail(server.id).await?;
+    let lock = reloaded
+        .transfer_lock_state()
+        .await?
+        .expect("an active transfer locks the server");
+    assert_eq!(json!(lock), json!({ "status": "transferring", "progress": 40 }));
+
+    let access = app::http::middleware::handle_inertia_requests::server_access(&subuser, server.id)
+        .await?
+        .expect("shared");
+    assert_eq!(access["isOwner"], false);
+    assert_eq!(access["permissions"], json!(["file.read"]));
+    assert!(
+        app::http::middleware::handle_inertia_requests::server_access(&admin().await?, server.id)
+            .await?
+            .is_some()
+    );
+    assert!(
+        app::http::middleware::handle_inertia_requests::server_access(&app::testing::user().await?, server.id)
+            .await?
+            .is_none()
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_port_checklist_in_the_docs_is_up_to_date(app: Application) {
+    let docs =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/rust-port.md")).expect("docs/rust-port.md");
+    let checklist = app::console::routes::parity_markdown(&app);
+    assert!(
+        docs.contains(checklist.trim()),
+        "docs/rust-port.md's route checklist is stale: run `cargo run -q -- routes:parity` and paste it in"
+    );
+}
+
+const FRAMEWORK_ROUTES: [&str; 2] = ["/broadcasting/auth", "/_workflow/resume"];
+
+#[laravel::test]
+async fn every_registered_route_is_a_php_route(app: Application) {
+    let unknown: Vec<String> = app
+        .routes()
+        .iter()
+        .flat_map(|route| route.methods.iter().map(move |method| (method, &route.uri)))
+        .filter(|(method, _)| *method != "ANY" && *method != "HEAD")
+        // Registered by the framework itself.
+        .filter(|(_, uri)| !FRAMEWORK_ROUTES.contains(&uri.as_str()))
+        .filter(|(method, uri)| app::routes::spec_for(method, uri).is_none())
+        .map(|(method, uri)| format!("{method} {uri}"))
+        .collect();
+    assert!(
+        unknown.is_empty(),
+        "routes missing from the PHP panel's route manifest: {unknown:?}"
+    );
+}
