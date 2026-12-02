@@ -1,0 +1,6 @@
+//! Small helpers shared by every area of the panel, kept free of HTTP concerns so they are easy
+//! to unit test.
+
+pub mod hashing;
+pub mod php_crypt;
+pub mod random;

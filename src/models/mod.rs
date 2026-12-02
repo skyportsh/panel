@@ -1,3 +1,45 @@
-mod user;
+//! One model per table of the PHP panel's schema, each with its factory below it.
+//!
+//! Field names and types follow the columns exactly (see `tests/schema_test.rs`). Secrets are
+//! `#[serde(skip)]` (PHP `$hidden`), and PHP's `encrypted` casts are `Encrypted<String>`, which
+//! reads and writes the same payload as Laravel's `Crypt::encryptString`.
 
+mod allocation;
+mod api_key;
+mod app_setting;
+mod backup;
+mod cargo;
+mod database_host;
+mod firewall_rule;
+mod interconnect;
+mod location;
+mod node;
+mod node_credential;
+mod passkey;
+mod server;
+mod server_database;
+mod server_transfer;
+mod server_user;
+mod user;
+mod user_activity;
+mod workflow;
+
+pub use allocation::{Allocation, AllocationFactory};
+pub use api_key::{ApiKey, ApiKeyFactory};
+pub use app_setting::{AppSetting, AppSettingFactory};
+pub use backup::{Backup, BackupFactory};
+pub use cargo::{Cargo, CargoFactory};
+pub use database_host::{DatabaseHost, DatabaseHostFactory};
+pub use firewall_rule::{FirewallRule, FirewallRuleFactory};
+pub use interconnect::{Interconnect, InterconnectFactory};
+pub use location::{Location, LocationFactory};
+pub use node::{Node, NodeFactory};
+pub use node_credential::{NodeCredential, NodeCredentialFactory};
+pub use passkey::{Passkey, PasskeyFactory};
+pub use server::{Server, ServerFactory};
+pub use server_database::{ServerDatabase, ServerDatabaseFactory};
+pub use server_transfer::{ServerTransfer, ServerTransferFactory};
+pub use server_user::{ServerUser, ServerUserFactory};
 pub use user::{User, UserFactory};
+pub use user_activity::{UserActivity, UserActivityFactory};
+pub use workflow::{Workflow, WorkflowFactory};
