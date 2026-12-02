@@ -20,6 +20,7 @@
 //!
 //! [`Encrypted`]: laravel::crypt::Encrypted
 
+pub mod admin;
 pub mod backups;
 pub mod files;
 pub mod server;

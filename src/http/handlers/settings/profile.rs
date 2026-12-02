@@ -90,7 +90,6 @@ pub async fn destroy(
     if !verify_password(input.password.as_str(), user.password.as_str()).await {
         return Err(invalid("password", super::security::CURRENT_PASSWORD_INCORRECT));
     }
-    user_deletion::ensure_deletable(&user).await?;
     auth.logout().await?;
     user_deletion::delete(&user).await?;
 

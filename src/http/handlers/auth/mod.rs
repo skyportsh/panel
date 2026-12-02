@@ -3,6 +3,7 @@
 
 pub mod confirm_password;
 pub mod login;
+pub mod passkeys;
 pub mod password_reset;
 pub mod register;
 pub mod two_factor;
