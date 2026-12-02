@@ -82,12 +82,12 @@ async fn non_admins_can_not_reach_the_users_page(app: Application) -> laravel::R
         .await
         .assert_forbidden();
     let target = User::factory().create().await?;
-    app.patch(&format!("/admin/users/{}", target.id))
+    app.patch(format!("/admin/users/{}", target.id))
         .acting_as(&user)
         .form([("name", "Hack"), ("email", "hack@x.com")])
         .await
         .assert_forbidden();
-    app.delete(&format!("/admin/users/{}", target.id))
+    app.delete(format!("/admin/users/{}", target.id))
         .acting_as(&user)
         .await
         .assert_forbidden();
@@ -255,7 +255,7 @@ async fn admins_can_update_a_name_and_email(app: Application) -> laravel::Result
         .create()
         .await?;
 
-    app.patch(&format!("/admin/users/{}", target.id))
+    app.patch(format!("/admin/users/{}", target.id))
         .acting_as(&admin)
         .form([("name", "New Name"), ("email", "new@example.com")])
         .await
@@ -279,7 +279,7 @@ async fn an_email_change_unverifies_and_revokes_the_target_sessions(app: Applica
         .await?;
     insert_session("target-session", target.id).await?;
 
-    app.patch(&format!("/admin/users/{}", target.id))
+    app.patch(format!("/admin/users/{}", target.id))
         .acting_as(&admin)
         .from("/admin/users")
         .form([("name", target.name.as_str()), ("email", "New@Example.com")])
@@ -302,7 +302,7 @@ async fn a_name_only_update_keeps_verification_and_sessions(app: Application) ->
     let target = user().await?;
     insert_session("target-session", target.id).await?;
 
-    app.patch(&format!("/admin/users/{}", target.id))
+    app.patch(format!("/admin/users/{}", target.id))
         .acting_as(&admin)
         .from("/admin/users")
         .form([("name", "Renamed"), ("email", target.email.as_str())])
@@ -327,7 +327,7 @@ async fn admin_emails_can_not_be_changed_here(app: Application) -> laravel::Resu
         .create()
         .await?;
 
-    app.patch(&format!("/admin/users/{}", other.id))
+    app.patch(format!("/admin/users/{}", other.id))
         .acting_as(&admin)
         .from("/admin/users")
         .form([("name", "Renamed"), ("email", "attacker@example.com")])
@@ -336,7 +336,7 @@ async fn admin_emails_can_not_be_changed_here(app: Application) -> laravel::Resu
         .assert_session_has("errors.default.email.0", "You cannot change another administrator's email address.");
     assert_eq!(fresh(&other).await?.email, "root@example.com");
 
-    app.patch(&format!("/admin/users/{}", other.id))
+    app.patch(format!("/admin/users/{}", other.id))
         .acting_as(&admin)
         .from("/admin/users")
         .form([("name", "Renamed"), ("email", "root@example.com")])
@@ -344,7 +344,7 @@ async fn admin_emails_can_not_be_changed_here(app: Application) -> laravel::Resu
         .assert_redirect_back_without_errors();
     assert_eq!(fresh(&other).await?.name, "Renamed");
 
-    app.patch(&format!("/admin/users/{}", admin.id))
+    app.patch(format!("/admin/users/{}", admin.id))
         .acting_as(&admin)
         .from("/admin/users")
         .form([("name", admin.name.as_str()), ("email", "elsewhere@example.com")])
@@ -365,7 +365,7 @@ async fn an_update_can_not_take_another_users_email(app: Application) -> laravel
         .await?;
     let target = user().await?;
 
-    app.patch(&format!("/admin/users/{}", target.id))
+    app.patch(format!("/admin/users/{}", target.id))
         .acting_as(&admin)
         .from("/admin/users")
         .form([("name", target.name.as_str()), ("email", "taken@example.com")])
@@ -383,14 +383,14 @@ async fn admins_can_suspend_and_unsuspend_users(app: Application) -> laravel::Re
     let admin = admin().await?;
     let target = user().await?;
 
-    app.post(&format!("/admin/users/{}/suspend", target.id))
+    app.post(format!("/admin/users/{}/suspend", target.id))
         .acting_as(&admin)
         .await
         .assert_redirect()
         .assert_session_has("success", format!("{} has been suspended.", target.name));
     assert!(fresh(&target).await?.suspended_at.is_some());
 
-    app.post(&format!("/admin/users/{}/unsuspend", target.id))
+    app.post(format!("/admin/users/{}/unsuspend", target.id))
         .acting_as(&admin)
         .await
         .assert_redirect()
@@ -404,7 +404,7 @@ async fn admins_can_suspend_and_unsuspend_users(app: Application) -> laravel::Re
 async fn admins_can_not_suspend_themselves(app: Application) -> laravel::Result<()> {
     let admin = admin().await?;
 
-    app.post(&format!("/admin/users/{}/suspend", admin.id))
+    app.post(format!("/admin/users/{}/suspend", admin.id))
         .acting_as(&admin)
         .from("/admin/users")
         .await
@@ -421,7 +421,7 @@ async fn admins_can_impersonate_a_user(app: Application) -> laravel::Result<()> 
     let admin = admin().await?;
     let target = user().await?;
 
-    app.post(&format!("/admin/users/{}/impersonate", target.id))
+    app.post(format!("/admin/users/{}/impersonate", target.id))
         .acting_as(&admin)
         .with_session(json!({
             "auth": { "password_confirmed_at": laravel::now().timestamp().as_second() },
@@ -445,7 +445,7 @@ async fn impersonation_answers_inertia_with_a_full_reload(app: Application) -> l
     let admin = admin().await?;
     let target = user().await?;
 
-    app.post(&format!("/admin/users/{}/impersonate", target.id))
+    app.post(format!("/admin/users/{}/impersonate", target.id))
         .acting_as(&admin)
         .header("X-Inertia", "true")
         .await
@@ -467,7 +467,7 @@ async fn impersonation_is_refused_for_admins_self_suspended_and_nested(app: Appl
         (other_admin.id, "You cannot impersonate another administrator."),
         (suspended.id, "You cannot impersonate a suspended user."),
     ] {
-        app.post(&format!("/admin/users/{id}/impersonate"))
+        app.post(format!("/admin/users/{id}/impersonate"))
             .acting_as(&admin)
             .from("/admin/users")
             .await
@@ -476,7 +476,7 @@ async fn impersonation_is_refused_for_admins_self_suspended_and_nested(app: Appl
             .assert_session_missing("impersonator_id");
     }
 
-    app.post(&format!("/admin/users/{}/impersonate", target.id))
+    app.post(format!("/admin/users/{}/impersonate", target.id))
         .acting_as(&other_admin)
         .with_session(json!({ "impersonator_id": admin.id }))
         .from("/admin/users")
@@ -486,7 +486,7 @@ async fn impersonation_is_refused_for_admins_self_suspended_and_nested(app: Appl
         .assert_session_has("impersonator_id", admin.id);
 
     let regular = user().await?;
-    app.post(&format!("/admin/users/{}/impersonate", target.id))
+    app.post(format!("/admin/users/{}/impersonate", target.id))
         .acting_as(&regular)
         .await
         .assert_forbidden();
@@ -572,7 +572,7 @@ async fn admins_can_delete_users_but_not_themselves(app: Application) -> laravel
     let admin = admin().await?;
     let target = user().await?;
 
-    app.delete(&format!("/admin/users/{}", target.id))
+    app.delete(format!("/admin/users/{}", target.id))
         .acting_as(&admin)
         .await
         .assert_redirect()
@@ -580,7 +580,7 @@ async fn admins_can_delete_users_but_not_themselves(app: Application) -> laravel
         .assert_session_missing("warning");
     assert!(User::find(target.id).await?.is_none());
 
-    app.delete(&format!("/admin/users/{}", admin.id))
+    app.delete(format!("/admin/users/{}", admin.id))
         .acting_as(&admin)
         .from("/admin/users")
         .await
@@ -629,7 +629,7 @@ async fn deleting_a_user_removes_their_servers_from_skyportd(app: Application) -
     let (server_two, allocation_two) = owned_server(&node, &target).await?;
     let (other_server, other_allocation) = owned_server(&node, &other).await?;
 
-    app.delete(&format!("/admin/users/{}", target.id))
+    app.delete(format!("/admin/users/{}", target.id))
         .acting_as(&admin)
         .await
         .assert_redirect()
@@ -673,7 +673,7 @@ async fn a_failed_skyportd_removal_flashes_a_warning(app: Application) -> larave
     );
     let (server, allocation) = owned_server(&node, &target).await?;
 
-    app.delete(&format!("/admin/users/{}", target.id))
+    app.delete(format!("/admin/users/{}", target.id))
         .acting_as(&admin)
         .await
         .assert_session_has("success", format!("{} has been deleted.", target.name))

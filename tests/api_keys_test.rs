@@ -105,7 +105,7 @@ async fn admins_list_create_revoke_and_delete_application_keys(app: Application)
     assert_eq!(key.allowed_ips, Some(json!(["10.0.0.0/8"])));
     assert_eq!(key.allowed_servers, None);
     assert_eq!(key.rate_limit, Some(500));
-    assert_eq!(key.token_hash, app::support::hashing::sha256_hex(token[23..].as_bytes()));
+    assert_eq!(key.token_hash, app::support::hashing::sha256_hex(&token.as_bytes()[23..]));
 
     app.get("/admin/api-keys?type=application&search=Billing")
         .acting_as(&admin)
@@ -114,7 +114,7 @@ async fn admins_list_create_revoke_and_delete_application_keys(app: Application)
         .has_count("apiKeys.data", 1)
         .equals("apiKeys.data.0.masked_token", format!("skp_a_{}_••••••••", key.identifier).as_str());
 
-    app.patch(&format!("/admin/api-keys/{}", key.id))
+    app.patch(format!("/admin/api-keys/{}", key.id))
         .acting_as(&admin)
         .json(json!({ "revoked": true }))
         .await
@@ -122,7 +122,7 @@ async fn admins_list_create_revoke_and_delete_application_keys(app: Application)
         .assert_session_has("success", "API key updated.");
     assert!(ApiKey::find_or_fail(key.id).await?.revoked_at.is_some());
 
-    app.delete(&format!("/admin/api-keys/{}", key.id))
+    app.delete(format!("/admin/api-keys/{}", key.id))
         .acting_as(&admin)
         .await
         .assert_redirect()
@@ -336,7 +336,7 @@ async fn users_manage_their_own_client_keys(app: Application) -> laravel::Result
         .equals("apiKeys.0.is_active", true)
         .equals("newToken", token.as_str());
 
-    app.patch(&format!("/settings/api-keys/{}", key.id))
+    app.patch(format!("/settings/api-keys/{}", key.id))
         .acting_as(&user)
         .with_session(confirmed())
         .from("/settings/api-keys")
@@ -349,18 +349,18 @@ async fn users_manage_their_own_client_keys(app: Application) -> laravel::Result
     assert!(key.expires_at.is_some());
 
     let other = app::testing::user().await?;
-    app.delete(&format!("/settings/api-keys/{}", key.id))
+    app.delete(format!("/settings/api-keys/{}", key.id))
         .acting_as(&other)
         .await
         .assert_not_found();
-    app.patch(&format!("/settings/api-keys/{}", key.id))
+    app.patch(format!("/settings/api-keys/{}", key.id))
         .acting_as(&other)
         .with_session(confirmed())
         .json(json!({ "name": "" }))
         .await
         .assert_not_found();
 
-    app.delete(&format!("/settings/api-keys/{}", key.id))
+    app.delete(format!("/settings/api-keys/{}", key.id))
         .acting_as(&user)
         .await
         .assert_redirect()
@@ -429,7 +429,7 @@ async fn client_keys_need_a_recent_password_confirmation(app: Application) -> la
         .form([("name", "Hijacker Key")])
         .await
         .assert_redirect_to("/user/confirm-password");
-    app.patch(&format!("/settings/api-keys/{}", key.id))
+    app.patch(format!("/settings/api-keys/{}", key.id))
         .acting_as(&user)
         .json(json!({ "name": "Renamed" }))
         .await
@@ -457,7 +457,7 @@ async fn client_keys_can_not_change_while_impersonating(app: Application) -> lar
         .await
         .assert_redirect_to("/settings/api-keys")
         .assert_session_has("errors.default.api_key.0", "API keys cannot be created or changed while impersonating another user.");
-    app.patch(&format!("/settings/api-keys/{}", key.id))
+    app.patch(format!("/settings/api-keys/{}", key.id))
         .acting_as(&user)
         .with_session(session)
         .from("/settings/api-keys")

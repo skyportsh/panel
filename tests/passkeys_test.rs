@@ -9,6 +9,9 @@ use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
+/// Changes a request body built from a challenge.
+type Tamper<'a> = Box<dyn Fn(&str) -> Value + 'a>;
+
 const ORIGIN: &str = "http://localhost";
 const RP_ID: &str = "localhost";
 
@@ -144,7 +147,7 @@ async fn registration_rejects_untrusted_responses(app: Application) -> laravel::
     let user = user().await?;
     let authenticator = Authenticator::new();
 
-    let cases: Vec<(Box<dyn Fn(&str) -> Value>, &str)> = vec![
+    let cases: Vec<(Tamper<'_>, &str)> = vec![
         (
             Box::new(|challenge| authenticator.registration(challenge, "https://evil.example.test", RP_ID)),
             "The passkey response came from an unexpected origin.",
@@ -272,7 +275,7 @@ async fn passkey_management_needs_a_password_confirmation(app: Application) -> l
         .json(json!({}))
         .await
         .assert_status(423);
-    app.delete(&format!("/settings/passkeys/{}", passkey.id))
+    app.delete(format!("/settings/passkeys/{}", passkey.id))
         .acting_as(&user)
         .header("Accept", "application/json")
         .await
@@ -296,7 +299,7 @@ async fn passkeys_can_not_be_managed_while_impersonating(app: Application) -> la
         .await
         .assert_forbidden()
         .assert_json_path("message", "Passkeys cannot be managed while impersonating another user.");
-    app.delete(&format!("/settings/passkeys/{}", passkey.id))
+    app.delete(format!("/settings/passkeys/{}", passkey.id))
         .acting_as(&user)
         .with_session(session)
         .await
@@ -312,14 +315,14 @@ async fn users_can_delete_only_their_own_passkeys(app: Application) -> laravel::
     let other = app::testing::user().await?;
     let passkey = registered(&user, &Authenticator::new()).await?;
 
-    app.delete(&format!("/settings/passkeys/{}", passkey.id))
+    app.delete(format!("/settings/passkeys/{}", passkey.id))
         .acting_as(&other)
         .with_session(confirmed())
         .await
         .assert_not_found();
     assert!(Passkey::find(passkey.id).await?.is_some());
 
-    app.delete(&format!("/settings/passkeys/{}", passkey.id))
+    app.delete(format!("/settings/passkeys/{}", passkey.id))
         .acting_as(&user)
         .with_session(confirmed())
         .await
@@ -423,7 +426,7 @@ async fn sign_in_rejects_untrusted_assertions(app: Application) -> laravel::Resu
     registered(&user, &authenticator).await?;
     let stranger = Authenticator::new();
 
-    let cases: Vec<(Box<dyn Fn(&str) -> Value>, &str)> = vec![
+    let cases: Vec<(Tamper<'_>, &str)> = vec![
         (
             Box::new(|challenge| authenticator.assertion(challenge, ORIGIN, RP_ID, PRESENT_ONLY)),
             "The passkey response did not prove user verification.",

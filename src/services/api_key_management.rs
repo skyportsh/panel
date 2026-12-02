@@ -76,20 +76,20 @@ pub fn parse_allowed_ips(value: Option<&Value>) -> Option<Vec<String>> {
 }
 
 /// `expires_at` as the panel sends it (`2026-12-31T12:00` from a `datetime-local` field), an
-/// RFC 3339 timestamp, or a date, read in UTC. `Err` when it isn't a date.
-pub fn parse_expires_at(value: &str) -> Result<Timestamp, ()> {
+/// RFC 3339 timestamp, or a date, read in UTC. `None` when it isn't a date.
+pub fn parse_expires_at(value: &str) -> Option<Timestamp> {
     let value = value.trim();
     if let Ok(timestamp) = value.parse::<Timestamp>() {
-        return Ok(timestamp);
+        return Some(timestamp);
     }
     let utc = laravel::time::tz::TimeZone::UTC;
     if let Ok(datetime) = value.replace(' ', "T").parse::<laravel::time::civil::DateTime>() {
-        return datetime.to_zoned_datetime(utc).map(|zoned| zoned.timestamp()).map_err(|_| ());
+        return datetime.to_zoned_datetime(utc).ok().map(|zoned| zoned.timestamp());
     }
     if let Ok(date) = value.parse::<laravel::time::civil::Date>() {
-        return date.to_zoned_datetime(utc).map(|zoned| zoned.timestamp()).map_err(|_| ());
+        return date.to_zoned_datetime(utc).ok().map(|zoned| zoned.timestamp());
     }
-    Err(())
+    None
 }
 
 /// PHP's `ValidIpOrCidr::isValid`: an IPv4/IPv6 address or a CIDR range of one, at most 49
@@ -155,7 +155,7 @@ pub async fn validate(kind: &str, owner: &User, changes: &KeyChanges, scope_mess
         for (index, permission) in permissions.iter().enumerate() {
             if !allowed.contains(permission) {
                 errors.add(
-                    &format!("permissions.{index}"),
+                    format!("permissions.{index}"),
                     format!("The selected permissions.{index} is invalid."),
                 );
             }
@@ -172,7 +172,7 @@ pub async fn validate(kind: &str, owner: &User, changes: &KeyChanges, scope_mess
         for (index, ip) in ips.iter().enumerate() {
             if !is_valid_ip_or_cidr(ip) {
                 errors.add(
-                    &format!("allowed_ips.{index}"),
+                    format!("allowed_ips.{index}"),
                     format!("The allowed_ips.{index} must be a valid IPv4, IPv6, or CIDR address."),
                 );
             }
@@ -199,7 +199,7 @@ pub async fn validate(kind: &str, owner: &User, changes: &KeyChanges, scope_mess
             if !existing.contains(id) {
                 all_exist = false;
                 errors.add(
-                    &format!("allowed_servers.{index}"),
+                    format!("allowed_servers.{index}"),
                     format!("The selected allowed_servers.{index} is invalid."),
                 );
             }
@@ -554,10 +554,10 @@ mod tests {
 
     #[test]
     fn expiry_dates_parse_like_php() {
-        assert!(parse_expires_at("2030-01-02T03:04").is_ok());
-        assert!(parse_expires_at("2030-01-02 03:04:05").is_ok());
-        assert!(parse_expires_at("2030-01-02").is_ok());
-        assert!(parse_expires_at("2030-01-02T03:04:05Z").is_ok());
-        assert!(parse_expires_at("soon").is_err());
+        assert!(parse_expires_at("2030-01-02T03:04").is_some());
+        assert!(parse_expires_at("2030-01-02 03:04:05").is_some());
+        assert!(parse_expires_at("2030-01-02").is_some());
+        assert!(parse_expires_at("2030-01-02T03:04:05Z").is_some());
+        assert!(parse_expires_at("soon").is_none());
     }
 }

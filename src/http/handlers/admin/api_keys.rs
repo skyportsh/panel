@@ -111,8 +111,8 @@ fn changes(
         match value.as_deref().map(str::trim) {
             None | Some("") => changes.expires_at = Some(None),
             Some(text) => match management::parse_expires_at(text) {
-                Ok(timestamp) => changes.expires_at = Some(Some(timestamp)),
-                Err(()) => {
+                Some(timestamp) => changes.expires_at = Some(Some(timestamp)),
+                None => {
             errors.add("expires_at", "The expires at field must be a valid date.");
         }
             },

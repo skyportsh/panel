@@ -68,17 +68,17 @@ async fn non_admins_can_not_reach_nodes(app: Application) -> laravel::Result<()>
         .form(node_form("Hack", &location, "hack.example.com"))
         .await
         .assert_forbidden();
-    app.post(&format!("{path}/configure-token")).acting_as(&user).await.assert_forbidden();
-    app.post(&format!("{path}/allocations"))
+    app.post(format!("{path}/configure-token")).acting_as(&user).await.assert_forbidden();
+    app.post(format!("{path}/allocations"))
         .acting_as(&user)
         .form([("mode", "single"), ("bind_ip", "0.0.0.0"), ("port", "25565")])
         .await
         .assert_forbidden();
-    app.delete(&format!("{path}/allocations/{}", allocation.id))
+    app.delete(format!("{path}/allocations/{}", allocation.id))
         .acting_as(&user)
         .await
         .assert_forbidden();
-    app.delete(&format!("{path}/allocations/bulk-destroy"))
+    app.delete(format!("{path}/allocations/bulk-destroy"))
         .acting_as(&user)
         .json(json!({ "ids": [allocation.id] }))
         .await
@@ -186,7 +186,7 @@ async fn admins_search_and_page_through_nodes(app: Application) -> laravel::Resu
         .await?;
 
     for search in ["Berlin", "germany", "berlin-01.example"] {
-        app.get(&format!("/admin/nodes?search={search}"))
+        app.get(format!("/admin/nodes?search={search}"))
             .acting_as(&admin)
             .await
             .assert_inertia()
@@ -283,7 +283,7 @@ async fn updating_a_node_pushes_its_configuration_to_skyportd(app: Application) 
         json!({ "ok": true }),
     );
 
-    app.patch(&format!("/admin/nodes/{}", node.id))
+    app.patch(format!("/admin/nodes/{}", node.id))
         .acting_as(&admin)
         .form([
             ("name", "Updated Node"),
@@ -317,7 +317,7 @@ async fn updating_a_node_pushes_its_configuration_to_skyportd(app: Application) 
 
     // Its own name and FQDN aren't clashes; another node's are.
     let other = Node::factory().create().await?;
-    app.patch(&format!("/admin/nodes/{}", node.id))
+    app.patch(format!("/admin/nodes/{}", node.id))
         .acting_as(&admin)
         .from("/admin/nodes")
         .form(node_form(&other.name, &other_location, &other.fqdn))
@@ -338,7 +338,7 @@ async fn a_failed_push_warns_that_the_node_needs_reconfiguring(app: Application)
         client::response().status(500).json(json!({})),
     );
 
-    app.patch(&format!("/admin/nodes/{}", node.id))
+    app.patch(format!("/admin/nodes/{}", node.id))
         .acting_as(&admin)
         .form(node_form("Updated Node", &location, &node.fqdn))
         .await
@@ -352,7 +352,7 @@ async fn a_failed_push_warns_that_the_node_needs_reconfiguring(app: Application)
 
     // A node that never enrolled isn't called at all.
     let draft = node_at(&location).await?;
-    app.patch(&format!("/admin/nodes/{}", draft.id))
+    app.patch(format!("/admin/nodes/{}", draft.id))
         .acting_as(&admin)
         .form(node_form("Draft Node", &location, &draft.fqdn))
         .await
@@ -373,7 +373,7 @@ async fn admins_issue_configuration_tokens(app: Application) -> laravel::Result<
     update!(node { status: "online", daemon_version: Some("1.0.0".to_owned()) }).await?;
 
     let response = app
-        .post(&format!("/admin/nodes/{}/configure-token", node.id))
+        .post(format!("/admin/nodes/{}/configure-token", node.id))
         .acting_as(&admin)
         .json(json!({}))
         .await;
@@ -400,7 +400,7 @@ async fn admins_issue_configuration_tokens(app: Application) -> laravel::Result<
 
     // A node without a credential gets one.
     let fresh = Node::factory().create().await?;
-    app.post(&format!("/admin/nodes/{}/configure-token", fresh.id))
+    app.post(format!("/admin/nodes/{}/configure-token", fresh.id))
         .acting_as(&admin)
         .json(json!({}))
         .await
@@ -446,7 +446,7 @@ async fn admins_delete_and_bulk_delete_nodes(app: Application) -> laravel::Resul
     let admin = admin().await?;
     let node = Node::factory().create().await?;
 
-    app.delete(&format!("/admin/nodes/{}", node.id))
+    app.delete(format!("/admin/nodes/{}", node.id))
         .acting_as(&admin)
         .await
         .assert_redirect()
@@ -519,7 +519,7 @@ async fn nodes_reject_malicious_fqdns(app: Application) -> laravel::Result<()> {
             .form(node_form("Malicious Node", &location, fqdn))
             .await
             .assert_redirect_back_with_errors(&["fqdn"]);
-        app.patch(&format!("/admin/nodes/{}", node.id))
+        app.patch(format!("/admin/nodes/{}", node.id))
             .acting_as(&admin)
             .from("/admin/nodes")
             .form(node_form(&node.name, &location, fqdn))
@@ -571,7 +571,7 @@ async fn a_poisoned_node_fqdn_is_never_called(app: Application) -> laravel::Resu
     update!(node { fqdn: "169.254.169.254:80/latest/meta-data/iam/security-credentials/#" }).await?;
     let location = Location::find_or_fail(node.location_id).await?;
 
-    app.patch(&format!("/admin/nodes/{}", node.id))
+    app.patch(format!("/admin/nodes/{}", node.id))
         .acting_as(&admin)
         .form(node_form("Fixed Node", &location, "fixed.example.com"))
         .await
@@ -647,7 +647,8 @@ async fn allocation_requests_report_invalid_ports(app: Application) -> laravel::
     let node = Node::factory().create().await?;
     let path = format!("/admin/nodes/{}/allocations", node.id);
 
-    let cases: [(&[(&str, &str)], &[(&str, &str)]); 4] = [
+    type Fields<'a> = &'a [(&'a str, &'a str)];
+    let cases: [(Fields, Fields); 4] = [
         (&[("mode", "single"), ("bind_ip", "0.0.0.0")], &[("port", "Please choose a port.")]),
         (
             &[("mode", "range"), ("bind_ip", "0.0.0.0")],
@@ -729,7 +730,7 @@ async fn admins_delete_unassigned_allocations_only(app: Application) -> laravel:
             "This allocation is reserved for an in-progress server transfer and cannot be deleted.",
         ),
     ] {
-        app.delete(&format!("/admin/nodes/{}/allocations/{}", node.id, allocation.id))
+        app.delete(format!("/admin/nodes/{}/allocations/{}", node.id, allocation.id))
             .acting_as(&admin)
             .from("/admin/nodes")
             .await
@@ -738,14 +739,14 @@ async fn admins_delete_unassigned_allocations_only(app: Application) -> laravel:
         assert!(Allocation::find(allocation.id).await?.is_some());
     }
 
-    app.delete(&format!("/admin/nodes/{}/allocations/{}", other_node.id, free.id))
+    app.delete(format!("/admin/nodes/{}/allocations/{}", other_node.id, free.id))
         .acting_as(&admin)
         .from("/admin/nodes")
         .await
         .assert_redirect_back_with_errors(&["allocation"])
         .assert_session_has("errors.default.allocation.0", "This allocation does not belong to this node.");
 
-    app.delete(&format!("/admin/nodes/{}/allocations/{}", node.id, free.id))
+    app.delete(format!("/admin/nodes/{}/allocations/{}", node.id, free.id))
         .acting_as(&admin)
         .await
         .assert_redirect()

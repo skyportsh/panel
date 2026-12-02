@@ -297,7 +297,7 @@ async fn admins_update_cargo_from_the_cargofile(app: Application) -> laravel::Re
         "field_type": "text",
     }]);
 
-    app.patch(&format!("/admin/cargo/{}", cargo.id))
+    app.patch(format!("/admin/cargo/{}", cargo.id))
         .acting_as(&admin)
         .form([("cargofile", cargo_definitions::serialize(&definition))])
         .await
@@ -319,7 +319,7 @@ async fn admins_update_cargo_from_the_cargofile(app: Application) -> laravel::Re
         ("{", "The cargofile must be valid JSON."),
         (r#"{"name":"x","author":"y"}"#, "Cargo startup command is required."),
     ] {
-        app.patch(&format!("/admin/cargo/{}", cargo.id))
+        app.patch(format!("/admin/cargo/{}", cargo.id))
             .acting_as(&admin)
             .from("/admin/cargo")
             .form([("cargofile", cargofile)])
@@ -331,7 +331,7 @@ async fn admins_update_cargo_from_the_cargofile(app: Application) -> laravel::Re
     // Another cargo's name is a clash; its own isn't.
     let other = Cargo::factory().create().await?;
     definition["name"] = json!(other.name);
-    app.patch(&format!("/admin/cargo/{}", cargo.id))
+    app.patch(format!("/admin/cargo/{}", cargo.id))
         .acting_as(&admin)
         .from("/admin/cargo")
         .form([("cargofile", cargo_definitions::serialize(&definition))])
@@ -405,7 +405,7 @@ async fn admins_delete_and_bulk_delete_cargo(app: Application) -> laravel::Resul
     let admin = admin().await?;
     let cargo = Cargo::factory().create().await?;
 
-    app.delete(&format!("/admin/cargo/{}", cargo.id))
+    app.delete(format!("/admin/cargo/{}", cargo.id))
         .acting_as(&admin)
         .await
         .assert_redirect()
@@ -505,7 +505,7 @@ async fn proxy_and_mod_loader_entries_install(app: Application) -> laravel::Resu
         ("minecraft-fabric", "stop", true),
         ("minecraft-neoforge", "stop", true),
     ] {
-        app.post(&format!("/admin/depot/{key}/install"))
+        app.post(format!("/admin/depot/{key}/install"))
             .acting_as(&admin)
             .await
             .assert_redirect();

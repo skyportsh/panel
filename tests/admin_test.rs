@@ -137,7 +137,7 @@ async fn admins_can_create_and_update_locations(app: Application) -> laravel::Re
         .assert_session_has("errors.default.name.0", "That location name is already in use.")
         .assert_session_has("errors.default.country.0", "Please choose a country.");
 
-    app.patch(&format!("/admin/locations/{}", location.id))
+    app.patch(format!("/admin/locations/{}", location.id))
         .acting_as(&admin)
         .form([("name", "Singapore Central"), ("country", "Singapore")])
         .await
@@ -147,13 +147,13 @@ async fn admins_can_create_and_update_locations(app: Application) -> laravel::Re
 
     // Its own name isn't a clash; another location's is.
     let other = Location::factory().create().await?;
-    app.patch(&format!("/admin/locations/{}", location.id))
+    app.patch(format!("/admin/locations/{}", location.id))
         .acting_as(&admin)
         .from("/admin/locations")
         .form([("name", "Singapore Central"), ("country", "SG")])
         .await
         .assert_redirect_back_without_errors();
-    app.patch(&format!("/admin/locations/{}", location.id))
+    app.patch(format!("/admin/locations/{}", location.id))
         .acting_as(&admin)
         .from("/admin/locations")
         .form([("name", other.name.as_str()), ("country", "SG")])
@@ -173,7 +173,7 @@ async fn deleting_a_location_deletes_its_nodes(app: Application) -> laravel::Res
         .create()
         .await?;
 
-    app.delete(&format!("/admin/locations/{}", location.id))
+    app.delete(format!("/admin/locations/{}", location.id))
         .acting_as(&admin)
         .await
         .assert_redirect()
@@ -321,7 +321,7 @@ async fn activity_filters_by_type_and_search(app: Application) -> laravel::Resul
         ("auth", "Signed in"),
         ("server", "Added server subuser"),
     ] {
-        app.get(&format!("/admin/activity?type={kind}"))
+        app.get(format!("/admin/activity?type={kind}"))
             .acting_as(&admin)
             .await
             .assert_inertia()
@@ -333,7 +333,7 @@ async fn activity_filters_by_type_and_search(app: Application) -> laravel::Resul
         .await
         .assert_inertia()
         .has_count("activities.data", 0);
-    app.get(&format!("/admin/activity?search={}", owner.email))
+    app.get(format!("/admin/activity?search={}", owner.email))
         .acting_as(&admin)
         .await
         .assert_inertia()

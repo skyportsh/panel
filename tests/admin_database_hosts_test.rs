@@ -29,7 +29,7 @@ async fn non_admins_can_not_reach_database_hosts(app: Application) -> laravel::R
     app.get("/admin/databases").acting_as(&user).await.assert_forbidden();
     app.post("/admin/databases").acting_as(&user).form(host_form("Hack", "db.example.com")).await.assert_forbidden();
     app.patch(&path).acting_as(&user).form(host_form("Hack", "db.example.com")).await.assert_forbidden();
-    app.post(&format!("{path}/test")).acting_as(&user).await.assert_forbidden();
+    app.post(format!("{path}/test")).acting_as(&user).await.assert_forbidden();
     app.delete(&path).acting_as(&user).await.assert_forbidden();
     app.delete("/admin/databases/bulk-destroy")
         .acting_as(&user)
@@ -87,7 +87,7 @@ async fn admins_see_search_and_page_through_hosts_without_passwords(app: Applica
         .has_count("nodes", 2);
 
     for search in ["MariaDB", "db1.example", "EU-1"] {
-        app.get(&format!("/admin/databases?search={search}"))
+        app.get(format!("/admin/databases?search={search}"))
             .acting_as(&admin)
             .await
             .assert_inertia()
@@ -136,7 +136,7 @@ async fn admins_create_and_update_hosts_keeping_a_blank_password(app: Applicatio
     assert_eq!(host.max_databases, Some(25));
     assert_eq!(host.node_id, Some(node.id));
 
-    app.patch(&format!("/admin/databases/{}", host.id))
+    app.patch(format!("/admin/databases/{}", host.id))
         .acting_as(&admin)
         .form([
             ("name", "Local MySQL Updated"),
@@ -160,7 +160,7 @@ async fn admins_create_and_update_hosts_keeping_a_blank_password(app: Applicatio
     assert_eq!(updated.node_id, None);
 
     // A new password replaces the stored one; its own name isn't a clash.
-    app.patch(&format!("/admin/databases/{}", host.id))
+    app.patch(format!("/admin/databases/{}", host.id))
         .acting_as(&admin)
         .from("/admin/databases")
         .form([
@@ -213,7 +213,7 @@ async fn host_forms_report_invalid_fields(app: Application) -> laravel::Result<(
         .assert_redirect_back_with_errors(&["name", "port"])
         .assert_session_has("errors.default.name.0", "Please enter a database host name.");
 
-    app.patch(&format!("/admin/databases/{}", other.id))
+    app.patch(format!("/admin/databases/{}", other.id))
         .acting_as(&admin)
         .from("/admin/databases")
         .form([("name", taken.name.as_str()), ("host", "db.example.com"), ("port", "3306"), ("username", "u")])
@@ -265,7 +265,7 @@ async fn a_failed_connection_test_is_an_error_on_host(app: Application) -> larav
     let host = DatabaseHost::factory().state(|host, _| host.port(1)).create().await?;
 
     let response = app
-        .post(&format!("/admin/databases/{}/test", host.id))
+        .post(format!("/admin/databases/{}/test", host.id))
         .acting_as(&admin)
         .from("/admin/databases")
         .await;
@@ -293,7 +293,7 @@ async fn hosts_with_server_databases_can_not_be_deleted(app: Application) -> lar
         .create()
         .await?;
 
-    app.delete(&format!("/admin/databases/{}", host.id))
+    app.delete(format!("/admin/databases/{}", host.id))
         .acting_as(&admin)
         .from("/admin/databases")
         .await
@@ -316,13 +316,13 @@ async fn hosts_with_server_databases_can_not_be_deleted(app: Application) -> lar
 
     database.delete().await?;
 
-    app.delete(&format!("/admin/databases/{}", host.id))
+    app.delete(format!("/admin/databases/{}", host.id))
         .acting_as(&admin)
         .await
         .assert_redirect()
         .assert_session_has("success", "Database host deleted.");
     assert!(DatabaseHost::find(host.id).await?.is_none());
-    app.delete(&format!("/admin/databases/{}", host.id)).acting_as(&admin).await.assert_not_found();
+    app.delete(format!("/admin/databases/{}", host.id)).acting_as(&admin).await.assert_not_found();
 
     Ok(())
 }

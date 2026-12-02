@@ -71,7 +71,7 @@ pub struct UpdateSettings {
 
 impl ValidatesRequest for UpdateSettings {
     async fn authorize(request: &Request) -> laravel::Result<bool> {
-        Ok(request.authenticated().await?)
+        request.authenticated().await
     }
 
     /// Only a theme the themes directory offers may be chosen, so a crafted ID can't reach the

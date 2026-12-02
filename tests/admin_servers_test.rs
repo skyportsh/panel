@@ -101,19 +101,19 @@ async fn non_admins_can_not_reach_servers(app: Application) -> laravel::Result<(
     let path = format!("/admin/servers/{}", server.id);
 
     app.get("/admin/servers").acting_as(&user).await.assert_forbidden();
-    app.get(&format!("{path}/install-log")).acting_as(&user).await.assert_forbidden();
-    app.get(&format!("{path}/transfer")).acting_as(&user).await.assert_forbidden();
-    app.post(&format!("{path}/reinstall")).acting_as(&user).await.assert_forbidden();
+    app.get(format!("{path}/install-log")).acting_as(&user).await.assert_forbidden();
+    app.get(format!("{path}/transfer")).acting_as(&user).await.assert_forbidden();
+    app.post(format!("{path}/reinstall")).acting_as(&user).await.assert_forbidden();
     app.post("/admin/servers").acting_as(&user).json(json!({})).await.assert_forbidden();
     app.patch(&path).acting_as(&user).json(json!({})).await.assert_forbidden();
-    app.patch(&format!("{path}/startup")).acting_as(&user).json(json!({})).await.assert_forbidden();
-    app.post(&format!("{path}/allocations")).acting_as(&user).json(json!({})).await.assert_forbidden();
-    app.patch(&format!("{path}/allocations/primary"))
+    app.patch(format!("{path}/startup")).acting_as(&user).json(json!({})).await.assert_forbidden();
+    app.post(format!("{path}/allocations")).acting_as(&user).json(json!({})).await.assert_forbidden();
+    app.patch(format!("{path}/allocations/primary"))
         .acting_as(&user)
         .json(json!({ "allocation_id": allocation.id }))
         .await
         .assert_forbidden();
-    app.delete(&format!("{path}/allocations/{}", allocation.id))
+    app.delete(format!("{path}/allocations/{}", allocation.id))
         .acting_as(&user)
         .await
         .assert_forbidden();
@@ -167,7 +167,7 @@ async fn admins_see_search_and_page_through_servers(app: Application) -> laravel
 
     let owner = User::find_or_fail(server.user_id).await?;
     for search in [server.name.as_str(), owner.email.as_str(), node.name.as_str()] {
-        app.get(&format!("/admin/servers?search={}", search.replace(' ', "%20")))
+        app.get(format!("/admin/servers?search={}", search.replace(' ', "%20")))
             .acting_as(&admin)
             .await
             .assert_inertia()
@@ -405,7 +405,7 @@ async fn admins_update_servers_and_sync_skyportd(app: Application) -> laravel::R
     let new_primary = allocation_on(&node).await?;
     let http = http.with(&daemon_url(&node, "/api/daemon/servers/sync"), json!({ "ok": true }));
 
-    app.patch(&format!("/admin/servers/{}", server.id))
+    app.patch(format!("/admin/servers/{}", server.id))
         .acting_as(&admin)
         .json(update_form(&server, new_primary.id))
         .await
@@ -431,13 +431,13 @@ async fn admins_update_servers_and_sync_skyportd(app: Application) -> laravel::R
     let mut moved = update_form(&server, new_primary.id);
     moved["node_id"] = json!(other_node.id);
     moved["cargo_id"] = json!(other_cargo.id);
-    app.patch(&format!("/admin/servers/{}", server.id))
+    app.patch(format!("/admin/servers/{}", server.id))
         .acting_as(&admin)
         .from("/admin/servers")
         .json(moved)
         .await
         .assert_invalid(&["node_id", "cargo_id"]);
-    app.patch(&format!("/admin/servers/{}", server.id))
+    app.patch(format!("/admin/servers/{}", server.id))
         .acting_as(&admin)
         .from("/admin/servers")
         .form([("node_id", other_node.id.to_string()), ("cargo_id", other_cargo.id.to_string())])
@@ -446,7 +446,7 @@ async fn admins_update_servers_and_sync_skyportd(app: Application) -> laravel::R
 
     // Another server's allocation can't become this one's primary.
     let (_, taken) = server_on(&node).await?;
-    app.patch(&format!("/admin/servers/{}", server.id))
+    app.patch(format!("/admin/servers/{}", server.id))
         .acting_as(&admin)
         .json(update_form(&server, taken.id))
         .await
@@ -483,7 +483,7 @@ async fn a_new_owner_drops_the_old_owners_interconnects_and_subusers(app: Applic
     let http = http.with(&daemon_url(&node, "/api/daemon/servers/sync"), json!({ "ok": true }));
 
     // Keeping the owner keeps both.
-    app.patch(&format!("/admin/servers/{}", server.id))
+    app.patch(format!("/admin/servers/{}", server.id))
         .acting_as(&admin)
         .json(update_form(&server, primary.id))
         .await
@@ -494,7 +494,7 @@ async fn a_new_owner_drops_the_old_owners_interconnects_and_subusers(app: Applic
     let new_owner = user().await?;
     let mut form = update_form(&server, primary.id);
     form["user_id"] = json!(new_owner.id);
-    app.patch(&format!("/admin/servers/{}", server.id))
+    app.patch(format!("/admin/servers/{}", server.id))
         .acting_as(&admin)
         .json(form)
         .await
@@ -553,24 +553,24 @@ async fn admins_add_promote_and_release_extra_allocations(app: Application) -> l
         .await
         .assert_invalid(&["allocation"]);
 
-    app.patch(&format!("{path}/primary"))
+    app.patch(format!("{path}/primary"))
         .acting_as(&admin)
         .json(json!({ "allocation_id": specific.id }))
         .await
         .assert_session_has("success", "Primary allocation updated. skyportd saved the new server state.");
     assert_eq!(Server::find_or_fail(server.id).await?.allocation_id, Some(specific.id));
     assert_eq!(Allocation::find_or_fail(primary.id).await?.server_id, Some(server.id));
-    app.patch(&format!("{path}/primary"))
+    app.patch(format!("{path}/primary"))
         .acting_as(&admin)
         .json(json!({ "allocation_id": specific.id }))
         .await
         .assert_session_has("success", "Primary allocation unchanged.");
 
-    app.delete(&format!("{path}/{}", specific.id))
+    app.delete(format!("{path}/{}", specific.id))
         .acting_as(&admin)
         .await
         .assert_status(422);
-    app.delete(&format!("{path}/{}", automatic.id))
+    app.delete(format!("{path}/{}", automatic.id))
         .acting_as(&admin)
         .await
         .assert_session_has("success", "Allocation released. skyportd saved the new server state.");
@@ -592,7 +592,7 @@ async fn admins_delete_servers_from_skyportd(app: Application) -> laravel::Resul
         json!({ "ok": true, "volume_purged": true }),
     );
 
-    app.delete(&format!("/admin/servers/{}", server.id))
+    app.delete(format!("/admin/servers/{}", server.id))
         .acting_as(&admin)
         .await
         .assert_redirect()
@@ -630,7 +630,7 @@ async fn failed_remote_deletes_still_delete_with_a_warning(app: Application) -> 
         client::response().status(500).json(json!({})),
     );
 
-    app.delete(&format!("/admin/servers/{}", server.id))
+    app.delete(format!("/admin/servers/{}", server.id))
         .acting_as(&admin)
         .await
         .assert_session_has("success", "Server deleted.")
@@ -667,7 +667,7 @@ async fn admins_download_install_logs_and_request_reinstalls(app: Application) -
             json!({ "ok": true }),
         );
 
-    let response = app.get(&format!("/admin/servers/{}/install-log", server.id)).acting_as(&admin).await;
+    let response = app.get(format!("/admin/servers/{}/install-log", server.id)).acting_as(&admin).await;
     response
         .assert_ok()
         .assert_header("content-type", "text/plain; charset=utf-8")
@@ -680,7 +680,7 @@ async fn admins_download_install_logs_and_request_reinstalls(app: Application) -
             && request.url().contains(&format!("uuid={DAEMON_UUID}"))
     });
 
-    app.post(&format!("/admin/servers/{}/reinstall", server.id))
+    app.post(format!("/admin/servers/{}/reinstall", server.id))
         .acting_as(&admin)
         .await
         .assert_redirect()
@@ -698,12 +698,12 @@ async fn admins_download_install_logs_and_request_reinstalls(app: Application) -
     // A node that never enrolled.
     let draft = Node::factory().create().await?;
     let (unreachable, _) = server_on(&draft).await?;
-    app.get(&format!("/admin/servers/{}/install-log", unreachable.id))
+    app.get(format!("/admin/servers/{}/install-log", unreachable.id))
         .acting_as(&admin)
         .await
         .assert_redirect()
         .assert_session_has("warning", "skyportd could not provide the install log for this server.");
-    app.post(&format!("/admin/servers/{}/reinstall", unreachable.id))
+    app.post(format!("/admin/servers/{}/reinstall", unreachable.id))
         .acting_as(&admin)
         .await
         .assert_session_has("warning", "Power controls are not available for this server yet.");
@@ -719,12 +719,12 @@ async fn a_poisoned_node_fqdn_fails_closed(app: Application) -> laravel::Result<
     update!(node { fqdn: "169.254.169.254:80/latest/meta-data/#" }).await?;
     let (server, _) = server_on(&node).await?;
 
-    app.post(&format!("/admin/servers/{}/reinstall", server.id))
+    app.post(format!("/admin/servers/{}/reinstall", server.id))
         .acting_as(&admin)
         .await
         .assert_redirect()
         .assert_session_has("warning", "The node has an invalid FQDN.");
-    app.get(&format!("/admin/servers/{}/install-log", server.id))
+    app.get(format!("/admin/servers/{}/install-log", server.id))
         .acting_as(&admin)
         .await
         .assert_redirect()
@@ -743,7 +743,7 @@ async fn the_transfer_endpoint_shows_the_latest_transfer(app: Application) -> la
     let target = Node::factory().state(|node, _| node.name("Target")).create().await?;
     let (server, _) = server_on(&node).await?;
 
-    app.get(&format!("/admin/servers/{}/transfer", server.id))
+    app.get(format!("/admin/servers/{}/transfer", server.id))
         .acting_as(&admin)
         .await
         .assert_ok()
@@ -764,7 +764,7 @@ async fn the_transfer_endpoint_shows_the_latest_transfer(app: Application) -> la
         .create()
         .await?;
 
-    app.get(&format!("/admin/servers/{}/transfer", server.id))
+    app.get(format!("/admin/servers/{}/transfer", server.id))
         .acting_as(&admin)
         .await
         .assert_json_path("transfer.id", transfer.id)

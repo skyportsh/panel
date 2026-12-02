@@ -50,7 +50,7 @@ pub fn transports(credential: &Value, errors: &mut InvalidInput) -> Option<Vec<S
                     Some(transport) => transports.push(transport.to_owned()),
                     None => {
                         errors.add(
-                            &format!("credential.response.transports.{index}"),
+                            format!("credential.response.transports.{index}"),
                             format!("The credential.response.transports.{index} field must be a string."),
                         );
                     }
