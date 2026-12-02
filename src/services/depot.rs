@@ -163,7 +163,10 @@ mod tests {
     #[test]
     fn install_scripts_verify_downloads_against_upstream_checksums() {
         let expectations: [(&str, &[&str]); 5] = [
-            ("minecraft-vanilla", &[".downloads.server.sha1 // empty'", "sha1sum -c -"]),
+            (
+                "minecraft-vanilla",
+                &[".downloads.server.sha1 // empty'", "sha1sum -c -"],
+            ),
             ("minecraft-forge", &["\"${INSTALLER_URL}.sha1\"", "sha1sum -c -"]),
             (
                 "minecraft-neoforge",
@@ -185,7 +188,13 @@ mod tests {
         }
 
         let documented = Regex::new("no (published checksum|upstream hash)").unwrap();
-        for key in ["minecraft-fabric", "minecraft-bungeecord", "game-rust", "game-garrysmod", "game-tf2"] {
+        for key in [
+            "minecraft-fabric",
+            "minecraft-bungeecord",
+            "game-rust",
+            "game-garrysmod",
+            "game-tf2",
+        ] {
             let script = script(key);
             assert!(documented.is_match(&script), "{key}");
             assert!(script.contains("curl -fsSL"), "{key}");

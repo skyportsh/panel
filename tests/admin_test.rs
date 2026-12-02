@@ -414,10 +414,22 @@ async fn admins_can_set_the_announcement(app: Application) -> laravel::Result<()
         setting(app_settings::ANNOUNCEMENT_KEY).await?.as_deref(),
         Some("Scheduled maintenance tonight.")
     );
-    assert_eq!(setting(app_settings::ANNOUNCEMENT_ENABLED_KEY).await?.as_deref(), Some("1"));
-    assert_eq!(setting(app_settings::ANNOUNCEMENT_TYPE_KEY).await?.as_deref(), Some("warning"));
-    assert_eq!(setting(app_settings::ANNOUNCEMENT_DISMISSABLE_KEY).await?.as_deref(), Some("1"));
-    assert_eq!(setting(app_settings::ANNOUNCEMENT_ICON_KEY).await?.as_deref(), Some("triangle-alert"));
+    assert_eq!(
+        setting(app_settings::ANNOUNCEMENT_ENABLED_KEY).await?.as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        setting(app_settings::ANNOUNCEMENT_TYPE_KEY).await?.as_deref(),
+        Some("warning")
+    );
+    assert_eq!(
+        setting(app_settings::ANNOUNCEMENT_DISMISSABLE_KEY).await?.as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        setting(app_settings::ANNOUNCEMENT_ICON_KEY).await?.as_deref(),
+        Some("triangle-alert")
+    );
 
     app.get("/admin/settings")
         .acting_as(&admin)
@@ -440,9 +452,18 @@ async fn admins_can_set_the_announcement(app: Application) -> laravel::Result<()
         .form([("app_name", "Skyport")])
         .await
         .assert_redirect_back_without_errors();
-    assert_eq!(setting(app_settings::ANNOUNCEMENT_ICON_KEY).await?.as_deref(), Some("triangle-alert"));
-    assert_eq!(setting(app_settings::ANNOUNCEMENT_ENABLED_KEY).await?.as_deref(), Some("0"));
-    assert_eq!(setting(app_settings::ANNOUNCEMENT_TYPE_KEY).await?.as_deref(), Some("information"));
+    assert_eq!(
+        setting(app_settings::ANNOUNCEMENT_ICON_KEY).await?.as_deref(),
+        Some("triangle-alert")
+    );
+    assert_eq!(
+        setting(app_settings::ANNOUNCEMENT_ENABLED_KEY).await?.as_deref(),
+        Some("0")
+    );
+    assert_eq!(
+        setting(app_settings::ANNOUNCEMENT_TYPE_KEY).await?.as_deref(),
+        Some("information")
+    );
 
     Ok(())
 }
@@ -453,10 +474,22 @@ async fn settings_are_validated(app: Application) -> laravel::Result<()> {
 
     for (fields, field) in [
         (vec![("app_name", "")], "app_name"),
-        (vec![("app_name", "Skyport"), ("announcement_icon", "invalid-icon")], "announcement_icon"),
-        (vec![("app_name", "Skyport"), ("sftp_ip_mode", "invalid_mode")], "sftp_ip_mode"),
-        (vec![("app_name", "Skyport"), ("allocations_limit", "101")], "allocations_limit"),
-        (vec![("app_name", "Skyport"), ("announcement_type", "loud")], "announcement_type"),
+        (
+            vec![("app_name", "Skyport"), ("announcement_icon", "invalid-icon")],
+            "announcement_icon",
+        ),
+        (
+            vec![("app_name", "Skyport"), ("sftp_ip_mode", "invalid_mode")],
+            "sftp_ip_mode",
+        ),
+        (
+            vec![("app_name", "Skyport"), ("allocations_limit", "101")],
+            "allocations_limit",
+        ),
+        (
+            vec![("app_name", "Skyport"), ("announcement_type", "loud")],
+            "announcement_type",
+        ),
     ] {
         app.patch("/admin/settings")
             .acting_as(&admin)
@@ -485,8 +518,14 @@ async fn admins_can_set_allocations_and_the_sftp_mode(app: Application) -> larav
         .await
         .assert_redirect_back_without_errors();
 
-    assert_eq!(setting(app_settings::ALLOCATIONS_ENABLED_KEY).await?.as_deref(), Some("1"));
-    assert_eq!(setting(app_settings::ALLOCATIONS_LIMIT_KEY).await?.as_deref(), Some("5"));
+    assert_eq!(
+        setting(app_settings::ALLOCATIONS_ENABLED_KEY).await?.as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        setting(app_settings::ALLOCATIONS_LIMIT_KEY).await?.as_deref(),
+        Some("5")
+    );
     assert_eq!(
         setting(app_settings::SFTP_IP_MODE_KEY).await?.as_deref(),
         Some(app_settings::SFTP_IP_MODE_ALLOCATION_IP)
@@ -502,7 +541,10 @@ async fn admins_can_set_allocations_and_the_sftp_mode(app: Application) -> larav
     app.patch("/admin/settings")
         .acting_as(&admin)
         .from("/admin/settings")
-        .form([("app_name", "Skyport"), ("sftp_ip_mode", app_settings::SFTP_IP_MODE_NODE_HOST)])
+        .form([
+            ("app_name", "Skyport"),
+            ("sftp_ip_mode", app_settings::SFTP_IP_MODE_NODE_HOST),
+        ])
         .await
         .assert_redirect_back_without_errors();
     assert_eq!(
@@ -562,7 +604,10 @@ async fn the_dashboard_shows_recent_signups_and_totals(app: Application) -> lara
     app.travel_to("2026-04-06T12:00:00Z".parse::<Timestamp>().unwrap());
     let now = laravel::now().timestamp();
     let mut admin = admin().await?;
-    update!(admin { created_at: Some(now - SignedDuration::from_hours(24 * 40)) }).await?;
+    update!(admin {
+        created_at: Some(now - SignedDuration::from_hours(24 * 40))
+    })
+    .await?;
     for days_ago in [1_i64, 0, 31] {
         let created_at = now - SignedDuration::from_hours(24 * days_ago);
         User::factory()

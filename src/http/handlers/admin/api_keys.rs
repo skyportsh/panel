@@ -103,8 +103,8 @@ fn changes(
         match parsed {
             Ok(limit) => changes.rate_limit = Some(limit),
             Err(()) => {
-            errors.add("rate_limit", "The rate limit field must be an integer.");
-        }
+                errors.add("rate_limit", "The rate limit field must be an integer.");
+            }
         }
     }
     if let Sometimes::Present(value) = expires_at {
@@ -113,8 +113,8 @@ fn changes(
             Some(text) => match management::parse_expires_at(text) {
                 Some(timestamp) => changes.expires_at = Some(Some(timestamp)),
                 None => {
-            errors.add("expires_at", "The expires at field must be a valid date.");
-        }
+                    errors.add("expires_at", "The expires at field must be a valid date.");
+                }
             },
         }
     }
@@ -188,11 +188,11 @@ pub async fn store(admin: Authenticated<User>, Valid(input): Valid<ApiKeyForm>) 
     management::validate(ApiKey::TYPE_APPLICATION, &admin, &changes, "").await?;
     let issued = management::create(&admin, ApiKey::TYPE_APPLICATION, changes).await?;
 
-    Ok(success(
-        "Application API key created. Copy your secret token now — it will not be shown again.",
+    Ok(
+        success("Application API key created. Copy your secret token now — it will not be shown again.")
+            .with(NEW_TOKEN_KEY, issued.plain_text_token)
+            .with(NEW_TOKEN_NAME_KEY, issued.key.name),
     )
-    .with(NEW_TOKEN_KEY, issued.plain_text_token)
-    .with(NEW_TOKEN_NAME_KEY, issued.key.name))
 }
 
 /// Updates any user's key, including revoking it.

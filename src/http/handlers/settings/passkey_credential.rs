@@ -18,7 +18,10 @@ pub fn required_string(credential: &Value, path: &[&str], max: usize, errors: &m
     match lookup(credential, path) {
         Value::String(text) if !text.is_empty() => {
             if text.chars().count() > max {
-                errors.add(&field, format!("The {field} field must not be greater than {max} characters."));
+                errors.add(
+                    &field,
+                    format!("The {field} field must not be greater than {max} characters."),
+                );
                 return None;
             }
             Some(text.clone())

@@ -4,7 +4,9 @@
 use laravel::auth::Authenticate;
 use laravel::routing::Router;
 
-use crate::http::handlers::admin::{activity, api_keys, cargo, dashboard, database_hosts, locations, nodes, servers, settings, users};
+use crate::http::handlers::admin::{
+    activity, api_keys, cargo, dashboard, database_hosts, locations, nodes, servers, settings, users,
+};
 use crate::http::middleware::ensure_admin;
 
 pub fn routes(route: &mut Router) {
@@ -46,8 +48,14 @@ pub fn routes(route: &mut Router) {
         route.post("/admin/nodes", nodes::store);
         route.post("/admin/nodes/{node}/configure-token", nodes::configure_token);
         route.post("/admin/nodes/{node}/allocations", nodes::store_allocations);
-        route.delete("/admin/nodes/{node}/allocations/bulk-destroy", nodes::bulk_destroy_allocations);
-        route.delete("/admin/nodes/{node}/allocations/{allocation}", nodes::destroy_allocation);
+        route.delete(
+            "/admin/nodes/{node}/allocations/bulk-destroy",
+            nodes::bulk_destroy_allocations,
+        );
+        route.delete(
+            "/admin/nodes/{node}/allocations/{allocation}",
+            nodes::destroy_allocation,
+        );
         route.patch("/admin/nodes/{node}", nodes::update);
         route.delete("/admin/nodes/bulk-destroy", nodes::bulk_destroy);
         route.delete("/admin/nodes/{node}", nodes::destroy);
@@ -59,8 +67,14 @@ pub fn routes(route: &mut Router) {
         route.patch("/admin/servers/{server}", servers::update);
         route.patch("/admin/servers/{server}/startup", servers::update_startup);
         route.post("/admin/servers/{server}/allocations", servers::store_allocation);
-        route.patch("/admin/servers/{server}/allocations/primary", servers::update_primary_allocation);
-        route.delete("/admin/servers/{server}/allocations/{allocation}", servers::destroy_allocation);
+        route.patch(
+            "/admin/servers/{server}/allocations/primary",
+            servers::update_primary_allocation,
+        );
+        route.delete(
+            "/admin/servers/{server}/allocations/{allocation}",
+            servers::destroy_allocation,
+        );
         route.get("/admin/servers/{server}/transfer", servers::show_transfer);
         route.delete("/admin/servers/bulk-destroy", servers::bulk_destroy);
         route.delete("/admin/servers/{server}", servers::destroy);

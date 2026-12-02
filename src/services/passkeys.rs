@@ -254,8 +254,8 @@ pub async fn register(user: &User, session: &Session, registration: Registration
         return Err(refuse("This passkey has already been registered."));
     }
 
-    let public_key = cose_key_to_pem(&credential.public_key)
-        .map_err(|_| refuse("The credential public key was invalid."))?;
+    let public_key =
+        cose_key_to_pem(&credential.public_key).map_err(|_| refuse("The credential public key was invalid."))?;
     let name = match registration.name.as_deref().map(str::trim) {
         Some(name) if !name.is_empty() => name.to_owned(),
         _ => {
@@ -433,8 +433,8 @@ fn parse_authenticator_data(payload: &[u8], require_credential: bool) -> laravel
     };
     offset += length;
 
-    let public_key: Cbor = ciborium::from_reader(&payload[offset..])
-        .map_err(|_| refuse("The credential public key was invalid."))?;
+    let public_key: Cbor =
+        ciborium::from_reader(&payload[offset..]).map_err(|_| refuse("The credential public key was invalid."))?;
     if !public_key.is_map() {
         return Err(refuse("The credential public key was invalid."));
     }
@@ -585,11 +585,7 @@ mod asn1 {
         if length < 128 {
             return vec![u8::try_from(length).unwrap_or(0)];
         }
-        let bytes: Vec<u8> = length
-            .to_be_bytes()
-            .into_iter()
-            .skip_while(|byte| *byte == 0)
-            .collect();
+        let bytes: Vec<u8> = length.to_be_bytes().into_iter().skip_while(|byte| *byte == 0).collect();
         let mut encoded = vec![0x80 | u8::try_from(bytes.len()).unwrap_or(0)];
         encoded.extend(bytes);
         encoded
@@ -685,8 +681,14 @@ pub mod testing {
                 (Cbor::Integer(1.into()), Cbor::Integer(2.into())),
                 (Cbor::Integer(3.into()), Cbor::Integer(ES256.into())),
                 (Cbor::Integer((-1).into()), Cbor::Integer(1.into())),
-                (Cbor::Integer((-2).into()), Cbor::Bytes(point.x().map(|x| x.to_vec()).unwrap_or_default())),
-                (Cbor::Integer((-3).into()), Cbor::Bytes(point.y().map(|y| y.to_vec()).unwrap_or_default())),
+                (
+                    Cbor::Integer((-2).into()),
+                    Cbor::Bytes(point.x().map(|x| x.to_vec()).unwrap_or_default()),
+                ),
+                (
+                    Cbor::Integer((-3).into()),
+                    Cbor::Bytes(point.y().map(|y| y.to_vec()).unwrap_or_default()),
+                ),
             ])
         }
 
@@ -699,7 +701,11 @@ pub mod testing {
         /// `attested`.
         pub fn authenticator_data(&self, rp_id: &str, flags: u8, attested: bool) -> Vec<u8> {
             let mut data = Sha256::digest(rp_id.as_bytes()).to_vec();
-            data.push(if attested { flags | FLAG_ATTESTED_CREDENTIAL_DATA } else { flags });
+            data.push(if attested {
+                flags | FLAG_ATTESTED_CREDENTIAL_DATA
+            } else {
+                flags
+            });
             data.extend_from_slice(&self.sign_count.to_be_bytes());
             if attested {
                 data.extend_from_slice(&[0x11; 16]);
@@ -783,8 +789,14 @@ mod tests {
 
     #[test]
     fn origins_normalize_like_php() {
-        assert_eq!(normalize_origin("HTTPS://Panel.Example.com:443", false).as_deref(), Some("https://panel.example.com"));
-        assert_eq!(normalize_origin("http://localhost:8000/", false).as_deref(), Some("http://localhost:8000"));
+        assert_eq!(
+            normalize_origin("HTTPS://Panel.Example.com:443", false).as_deref(),
+            Some("https://panel.example.com")
+        );
+        assert_eq!(
+            normalize_origin("http://localhost:8000/", false).as_deref(),
+            Some("http://localhost:8000")
+        );
         assert_eq!(normalize_origin("http://localhost:8000/", true), None);
         assert_eq!(normalize_origin(" https://a.example", true), None);
         assert_eq!(normalize_origin("https://user@a.example", false), None);

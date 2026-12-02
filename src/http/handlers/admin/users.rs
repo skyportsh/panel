@@ -148,7 +148,11 @@ pub async fn update(
         user_sessions::revoke_all(target.id, None).await?;
         verification.send_link(&target).await?;
     } else {
-        update!(target { name: input.name, email: email }).await?;
+        update!(target {
+            name: input.name,
+            email: email
+        })
+        .await?;
     }
     api_keys::flush_cache_for_user(target.id).await?;
 
@@ -160,14 +164,20 @@ pub async fn suspend(acting: Authenticated<User>, mut target: User) -> laravel::
         return Ok(back_with_error("suspend", "You cannot suspend yourself."));
     }
 
-    update!(target { suspended_at: laravel::now() }).await?;
+    update!(target {
+        suspended_at: laravel::now()
+    })
+    .await?;
     api_keys::flush_cache_for_user(target.id).await?;
 
     Ok(success(format!("{} has been suspended.", target.name)))
 }
 
 pub async fn unsuspend(mut target: User) -> laravel::Result<Redirect> {
-    update!(target { suspended_at: None::<laravel::time::Timestamp> }).await?;
+    update!(target {
+        suspended_at: None::<laravel::time::Timestamp>
+    })
+    .await?;
     api_keys::flush_cache_for_user(target.id).await?;
 
     Ok(success(format!("{} has been unsuspended.", target.name)))

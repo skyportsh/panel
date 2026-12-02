@@ -372,6 +372,39 @@ impl DatabaseProvisioner for FakeDatabaseProvisioner {
     }
 }
 
+/// `ServerDatabaseCleanupService::dropAllForServers`: drops every database of these servers on its
+/// host through the application's provisioner, best effort, returning how many couldn't be dropped.
+pub async fn drop_all_for_servers(server_ids: &[i64]) -> laravel::Result<usize> {
+    if server_ids.is_empty() {
+        return Ok(0);
+    }
+
+    let databases = ServerDatabase::query()
+        .filter(ServerDatabase::server_id.is_in(server_ids))
+        .order_by(ServerDatabase::id.asc())
+        .get()
+        .await?;
+    let provisioner = provisioner().await?;
+    let mut failures = 0;
+    for database in databases {
+        let Some(host) = DatabaseHost::find(database.database_host_id).await? else {
+            continue;
+        };
+        if let Err(error) = provisioner.drop_database(&host, &database).await {
+            failures += 1;
+            tracing::warn!(
+                server_id = database.server_id,
+                server_database_id = database.id,
+                database_host_id = database.database_host_id,
+                error = %error,
+                "Failed to drop remote server database during cleanup."
+            );
+        }
+    }
+
+    Ok(failures)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -413,37 +446,4 @@ mod tests {
         );
         assert_eq!(quote("it's"), "'it''s'");
     }
-}
-
-/// `ServerDatabaseCleanupService::dropAllForServers`: drops every database of these servers on its
-/// host through the application's provisioner, best effort, returning how many couldn't be dropped.
-pub async fn drop_all_for_servers(server_ids: &[i64]) -> laravel::Result<usize> {
-    if server_ids.is_empty() {
-        return Ok(0);
-    }
-
-    let databases = ServerDatabase::query()
-        .filter(ServerDatabase::server_id.is_in(server_ids))
-        .order_by(ServerDatabase::id.asc())
-        .get()
-        .await?;
-    let provisioner = provisioner().await?;
-    let mut failures = 0;
-    for database in databases {
-        let Some(host) = DatabaseHost::find(database.database_host_id).await? else {
-            continue;
-        };
-        if let Err(error) = provisioner.drop_database(&host, &database).await {
-            failures += 1;
-            tracing::warn!(
-                server_id = database.server_id,
-                server_database_id = database.id,
-                database_host_id = database.database_host_id,
-                error = %error,
-                "Failed to drop remote server database during cleanup."
-            );
-        }
-    }
-
-    Ok(failures)
 }

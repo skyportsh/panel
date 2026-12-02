@@ -68,7 +68,10 @@ async fn non_admins_can_not_reach_nodes(app: Application) -> laravel::Result<()>
         .form(node_form("Hack", &location, "hack.example.com"))
         .await
         .assert_forbidden();
-    app.post(format!("{path}/configure-token")).acting_as(&user).await.assert_forbidden();
+    app.post(format!("{path}/configure-token"))
+        .acting_as(&user)
+        .await
+        .assert_forbidden();
     app.post(format!("{path}/allocations"))
         .acting_as(&user)
         .form([("mode", "single"), ("bind_ip", "0.0.0.0"), ("port", "25565")])
@@ -158,12 +161,17 @@ async fn admins_see_nodes_with_their_status_and_allocations(app: Application) ->
 
     // Three minutes of silence is offline; draft and configured nodes say so.
     let mut node = Node::find_or_fail(node.id).await?;
-    update!(node { last_seen_at: Some(minutes_ago(3)) }).await?;
+    update!(node {
+        last_seen_at: Some(minutes_ago(3))
+    })
+    .await?;
     let page = app.get("/admin/nodes").acting_as(&admin).await;
-    page.assert_inertia().equals("nodes.data.0.connection_status", "offline");
+    page.assert_inertia()
+        .equals("nodes.data.0.connection_status", "offline");
     update!(node { status: "configured" }).await?;
     let page = app.get("/admin/nodes").acting_as(&admin).await;
-    page.assert_inertia().equals("nodes.data.0.connection_status", "configured");
+    page.assert_inertia()
+        .equals("nodes.data.0.connection_status", "configured");
 
     Ok(())
 }
@@ -177,7 +185,11 @@ async fn admins_search_and_page_through_nodes(app: Application) -> laravel::Resu
         .await?;
     let berlin_id = berlin.id;
     Node::factory()
-        .state(move |node, _| node.location_id(berlin_id).name("Berlin 01").fqdn("berlin-01.example.com"))
+        .state(move |node, _| {
+            node.location_id(berlin_id)
+                .name("Berlin 01")
+                .fqdn("berlin-01.example.com")
+        })
         .create()
         .await?;
     Node::factory()
@@ -197,7 +209,11 @@ async fn admins_search_and_page_through_nodes(app: Application) -> laravel::Resu
     for number in 1..=11_i64 {
         let updated_at = minutes_ago(20 - number);
         Node::factory()
-            .state(move |node, _| node.location_id(berlin_id).name(format!("Node {number}")).updated_at(Some(updated_at)))
+            .state(move |node, _| {
+                node.location_id(berlin_id)
+                    .name(format!("Node {number}"))
+                    .updated_at(Some(updated_at))
+            })
             .create()
             .await?;
     }
@@ -255,13 +271,25 @@ async fn admins_create_nodes(app: Application) -> laravel::Result<()> {
         .assert_redirect_back_with_errors(&["name", "location_id", "fqdn", "daemon_port", "sftp_port"])
         .assert_session_has("errors.default.location_id.0", "Please choose a valid location.")
         .assert_session_has("errors.default.fqdn.0", "That FQDN is already in use.")
-        .assert_session_has("errors.default.daemon_port.0", "The daemon port must be between 1 and 65535.")
-        .assert_session_has("errors.default.sftp_port.0", "The SFTP port must be between 1 and 65535.");
+        .assert_session_has(
+            "errors.default.daemon_port.0",
+            "The daemon port must be between 1 and 65535.",
+        )
+        .assert_session_has(
+            "errors.default.sftp_port.0",
+            "The SFTP port must be between 1 and 65535.",
+        );
 
     app.post("/admin/nodes")
         .acting_as(&admin)
         .from("/admin/nodes")
-        .form([("name", ""), ("location_id", ""), ("fqdn", ""), ("daemon_port", "2800"), ("sftp_port", "3128")])
+        .form([
+            ("name", ""),
+            ("location_id", ""),
+            ("fqdn", ""),
+            ("daemon_port", "2800"),
+            ("sftp_port", "3128"),
+        ])
         .await
         .assert_redirect_back_with_errors(&["name", "location_id", "fqdn"])
         .assert_session_has("errors.default.name.0", "Please enter a node name.")
@@ -276,7 +304,13 @@ async fn updating_a_node_pushes_its_configuration_to_skyportd(app: Application) 
     let http = fake_daemon();
     let admin = admin().await?;
     let mut node = enrolled_node().await?;
-    update!(node { fqdn: "node-01.example.com", daemon_port: 2800, use_ssl: false, status: "online" }).await?;
+    update!(node {
+        fqdn: "node-01.example.com",
+        daemon_port: 2800,
+        use_ssl: false,
+        status: "online"
+    })
+    .await?;
     let other_location = Location::factory().create().await?;
     let http = http.with(
         &daemon_url(&node, "/api/daemon/configuration/sync"),
@@ -370,7 +404,11 @@ async fn a_failed_push_warns_that_the_node_needs_reconfiguring(app: Application)
 async fn admins_issue_configuration_tokens(app: Application) -> laravel::Result<()> {
     let admin = admin().await?;
     let mut node = enrolled_node().await?;
-    update!(node { status: "online", daemon_version: Some("1.0.0".to_owned()) }).await?;
+    update!(node {
+        status: "online",
+        daemon_version: Some("1.0.0".to_owned())
+    })
+    .await?;
 
     let response = app
         .post(format!("/admin/nodes/{}/configure-token", node.id))
@@ -396,7 +434,11 @@ async fn admins_issue_configuration_tokens(app: Application) -> laravel::Result<
     assert_eq!(credential.enrollment_token_hash, Some(sha256_hex(token.as_bytes())));
     assert_eq!(credential.enrollment_used_at, None);
     assert!(credential.daemon_callback_token.is_none());
-    assert!(credential.enrollment_expires_at.is_some_and(|expires| expires > laravel::now().timestamp()));
+    assert!(
+        credential
+            .enrollment_expires_at
+            .is_some_and(|expires| expires > laravel::now().timestamp())
+    );
 
     // A node without a credential gets one.
     let fresh = Node::factory().create().await?;
@@ -527,7 +569,13 @@ async fn nodes_reject_malicious_fqdns(app: Application) -> laravel::Result<()> {
             .assert_redirect_back_with_errors(&["fqdn"]);
     }
 
-    assert!(Node::query().filter(Node::name.eq("Malicious Node")).first().await?.is_none());
+    assert!(
+        Node::query()
+            .filter(Node::name.eq("Malicious Node"))
+            .first()
+            .await?
+            .is_none()
+    );
     assert_eq!(Node::find_or_fail(node.id).await?.fqdn, "safe-node.example.com");
 
     Ok(())
@@ -556,7 +604,10 @@ async fn nodes_accept_hostnames_and_ipv4_addresses(app: Application) -> laravel:
             .form(node_form(&format!("Valid Node {index}"), &location, fqdn))
             .await
             .assert_redirect_back_without_errors();
-        assert!(Node::query().filter(Node::fqdn.eq(fqdn)).first().await?.is_some(), "{fqdn}");
+        assert!(
+            Node::query().filter(Node::fqdn.eq(fqdn)).first().await?.is_some(),
+            "{fqdn}"
+        );
     }
 
     Ok(())
@@ -568,7 +619,10 @@ async fn a_poisoned_node_fqdn_is_never_called(app: Application) -> laravel::Resu
     let admin = admin().await?;
     let mut node = enrolled_node().await?;
     // Written straight to the database, as an old or tampered row would be.
-    update!(node { fqdn: "169.254.169.254:80/latest/meta-data/iam/security-credentials/#" }).await?;
+    update!(node {
+        fqdn: "169.254.169.254:80/latest/meta-data/iam/security-credentials/#"
+    })
+    .await?;
     let location = Location::find_or_fail(node.location_id).await?;
 
     app.patch(format!("/admin/nodes/{}", node.id))
@@ -598,7 +652,12 @@ async fn admins_add_single_allocations_and_ranges(app: Application) -> laravel::
 
     app.post(&path)
         .acting_as(&admin)
-        .form([("mode", "single"), ("bind_ip", "0.0.0.0"), ("ip_alias", ""), ("port", "25565")])
+        .form([
+            ("mode", "single"),
+            ("bind_ip", "0.0.0.0"),
+            ("ip_alias", ""),
+            ("port", "25565"),
+        ])
         .await
         .assert_redirect()
         .assert_session_has("success", "1 allocation created.");
@@ -627,8 +686,15 @@ async fn admins_add_single_allocations_and_ranges(app: Application) -> laravel::
         .order_by(Allocation::port.asc())
         .get()
         .await?;
-    assert_eq!(ranged.iter().map(|allocation| allocation.port).collect::<Vec<_>>(), [25565, 25566, 25567]);
-    assert!(ranged.iter().all(|allocation| allocation.ip_alias.as_deref() == Some("play.example.com")));
+    assert_eq!(
+        ranged.iter().map(|allocation| allocation.port).collect::<Vec<_>>(),
+        [25565, 25566, 25567]
+    );
+    assert!(
+        ranged
+            .iter()
+            .all(|allocation| allocation.ip_alias.as_deref() == Some("play.example.com"))
+    );
 
     // Existing allocations are kept, not duplicated.
     app.post(&path)
@@ -636,7 +702,13 @@ async fn admins_add_single_allocations_and_ranges(app: Application) -> laravel::
         .form([("mode", "single"), ("bind_ip", "0.0.0.0"), ("port", "25565")])
         .await
         .assert_redirect();
-    assert_eq!(Allocation::query().filter(Allocation::node_id.eq(node.id)).count().await?, 4);
+    assert_eq!(
+        Allocation::query()
+            .filter(Allocation::node_id.eq(node.id))
+            .count()
+            .await?,
+        4
+    );
 
     Ok(())
 }
@@ -649,23 +721,50 @@ async fn allocation_requests_report_invalid_ports(app: Application) -> laravel::
 
     type Fields<'a> = &'a [(&'a str, &'a str)];
     let cases: [(Fields, Fields); 4] = [
-        (&[("mode", "single"), ("bind_ip", "0.0.0.0")], &[("port", "Please choose a port.")]),
+        (
+            &[("mode", "single"), ("bind_ip", "0.0.0.0")],
+            &[("port", "Please choose a port.")],
+        ),
         (
             &[("mode", "range"), ("bind_ip", "0.0.0.0")],
-            &[("start_port", "Please choose a starting port."), ("end_port", "Please choose an ending port.")],
+            &[
+                ("start_port", "Please choose a starting port."),
+                ("end_port", "Please choose an ending port."),
+            ],
         ),
         (
-            &[("mode", "range"), ("bind_ip", "0.0.0.0"), ("start_port", "2000"), ("end_port", "1999")],
-            &[("end_port", "The ending port must be greater than or equal to the starting port.")],
+            &[
+                ("mode", "range"),
+                ("bind_ip", "0.0.0.0"),
+                ("start_port", "2000"),
+                ("end_port", "1999"),
+            ],
+            &[(
+                "end_port",
+                "The ending port must be greater than or equal to the starting port.",
+            )],
         ),
         (
-            &[("mode", "range"), ("bind_ip", "0.0.0.0"), ("start_port", "2000"), ("end_port", "3000")],
-            &[("end_port", "Allocation port range cannot exceed 1000 ports per request.")],
+            &[
+                ("mode", "range"),
+                ("bind_ip", "0.0.0.0"),
+                ("start_port", "2000"),
+                ("end_port", "3000"),
+            ],
+            &[(
+                "end_port",
+                "Allocation port range cannot exceed 1000 ports per request.",
+            )],
         ),
     ];
     for (form, errors) in cases {
         let fields: Vec<&str> = errors.iter().map(|(field, _)| *field).collect();
-        let response = app.post(&path).acting_as(&admin).from("/admin/nodes").form(form.to_vec()).await;
+        let response = app
+            .post(&path)
+            .acting_as(&admin)
+            .from("/admin/nodes")
+            .form(form.to_vec())
+            .await;
         response.assert_redirect_back_with_errors(&fields);
         for (field, message) in errors {
             response.assert_session_has(&format!("errors.default.{field}.0"), *message);
@@ -682,10 +781,21 @@ async fn allocation_requests_report_invalid_ports(app: Application) -> laravel::
     // A full range of 1000 ports is fine.
     app.post(&path)
         .acting_as(&admin)
-        .form([("mode", "range"), ("bind_ip", "0.0.0.0"), ("start_port", "2000"), ("end_port", "2999")])
+        .form([
+            ("mode", "range"),
+            ("bind_ip", "0.0.0.0"),
+            ("start_port", "2000"),
+            ("end_port", "2999"),
+        ])
         .await
         .assert_session_has("success", "1000 allocations created.");
-    assert_eq!(Allocation::query().filter(Allocation::node_id.eq(node.id)).count().await?, 1000);
+    assert_eq!(
+        Allocation::query()
+            .filter(Allocation::node_id.eq(node.id))
+            .count()
+            .await?,
+        1000
+    );
 
     Ok(())
 }
@@ -723,7 +833,10 @@ async fn admins_delete_unassigned_allocations_only(app: Application) -> laravel:
         .await?;
 
     for (allocation, message) in [
-        (&primary, "This allocation is assigned to a server and cannot be deleted."),
+        (
+            &primary,
+            "This allocation is assigned to a server and cannot be deleted.",
+        ),
         (&extra, "This allocation is assigned to a server and cannot be deleted."),
         (
             &reserved,
@@ -744,7 +857,10 @@ async fn admins_delete_unassigned_allocations_only(app: Application) -> laravel:
         .from("/admin/nodes")
         .await
         .assert_redirect_back_with_errors(&["allocation"])
-        .assert_session_has("errors.default.allocation.0", "This allocation does not belong to this node.");
+        .assert_session_has(
+            "errors.default.allocation.0",
+            "This allocation does not belong to this node.",
+        );
 
     app.delete(format!("/admin/nodes/{}/allocations/{}", node.id, free.id))
         .acting_as(&admin)
@@ -785,7 +901,10 @@ async fn bulk_allocation_deletes_are_all_or_nothing_and_node_scoped(app: Applica
         .form([("ids[]", first.id.to_string()), ("ids[]", extra.id.to_string())])
         .await
         .assert_redirect_back_with_errors(&["allocation"])
-        .assert_session_has("errors.default.allocation.0", "1 allocation assigned to a server and cannot be deleted.");
+        .assert_session_has(
+            "errors.default.allocation.0",
+            "1 allocation assigned to a server and cannot be deleted.",
+        );
     assert!(Allocation::find(first.id).await?.is_some());
 
     let second = allocation_on(&node).await?;

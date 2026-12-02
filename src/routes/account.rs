@@ -41,11 +41,9 @@ pub fn routes(route: &mut Router) {
             .middleware(require_password_confirmation)
             .group(|route| {
                 route.post("/settings/api-keys", api_keys::store);
-                route
-                    .middleware(api_keys::ensure_own_client_key)
-                    .group(|route| {
-                        route.patch("/settings/api-keys/{apiKey}", api_keys::update);
-                    });
+                route.middleware(api_keys::ensure_own_client_key).group(|route| {
+                    route.patch("/settings/api-keys/{apiKey}", api_keys::update);
+                });
             });
         route
             .middleware(throttled())

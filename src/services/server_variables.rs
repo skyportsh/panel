@@ -120,7 +120,8 @@ fn regex_is_closed(rule: &str, complete: &Regex) -> bool {
         return false;
     };
     let body = &pattern[delimiter.len_utf8()..];
-    body.trim_end_matches(|c: char| c.is_ascii_alphabetic()).ends_with(delimiter)
+    body.trim_end_matches(|c: char| c.is_ascii_alphabetic())
+        .ends_with(delimiter)
 }
 
 /// A PCRE pattern with delimiters (`/^\d+$/i`) as a Rust regex.
@@ -141,7 +142,11 @@ fn php_regex(pattern: &str) -> Option<Regex> {
         .filter(|flag| *flag != 'u')
         .collect();
     let body = &body[..end];
-    let source = if flags.is_empty() { body.to_owned() } else { format!("(?{flags}){body}") };
+    let source = if flags.is_empty() {
+        body.to_owned()
+    } else {
+        format!("(?{flags}){body}")
+    };
 
     Regex::new(&source).ok()
 }
@@ -185,19 +190,20 @@ fn check(rules: &[String], value: &Value, attribute: &str) -> Vec<String> {
                 .parse::<i64>()
                 .is_err()
                 .then(|| format!("The {attribute} field must be an integer.")),
-            "numeric" => number.is_none().then(|| format!("The {attribute} field must be a number.")),
+            "numeric" => number
+                .is_none()
+                .then(|| format!("The {attribute} field must be a number.")),
             "boolean" => (!matches!(text.as_str(), "1" | "0" | "true" | "false"))
                 .then(|| format!("The {attribute} field must be true or false.")),
             "alpha" => (!text.chars().all(char::is_alphabetic))
                 .then(|| format!("The {attribute} field must only contain letters.")),
             "alpha_num" => (!text.chars().all(char::is_alphanumeric))
                 .then(|| format!("The {attribute} field must only contain letters and numbers.")),
-            "alpha_dash" => (!text.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_')).then(|| {
-                format!("The {attribute} field must only contain letters, numbers, dashes, and underscores.")
-            }),
-            "max" => limit(0).filter(|max| size > *max).map(|_| {
-                format!("The {attribute} field must not be greater than {}{unit}.", parameter)
-            }),
+            "alpha_dash" => (!text.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_'))
+                .then(|| format!("The {attribute} field must only contain letters, numbers, dashes, and underscores.")),
+            "max" => limit(0)
+                .filter(|max| size > *max)
+                .map(|_| format!("The {attribute} field must not be greater than {}{unit}.", parameter)),
             "min" => limit(0)
                 .filter(|min| size < *min)
                 .map(|_| format!("The {attribute} field must be at least {}{unit}.", parameter)),
@@ -266,14 +272,26 @@ mod tests {
             messages("string|max:3", json!("abcd")),
             ["The Jar field must not be greater than 3 characters."]
         );
-        assert_eq!(messages("integer|max:3", json!("4")), ["The Jar field must not be greater than 3."]);
+        assert_eq!(
+            messages("integer|max:3", json!("4")),
+            ["The Jar field must not be greater than 3."]
+        );
         assert_eq!(messages("integer", json!("4.5")), ["The Jar field must be an integer."]);
-        assert_eq!(messages("numeric|between:1,5", json!("9")), ["The Jar field must be between 1 and 5."]);
+        assert_eq!(
+            messages("numeric|between:1,5", json!("9")),
+            ["The Jar field must be between 1 and 5."]
+        );
         assert_eq!(messages("in:a,b", json!("c")), ["The selected Jar is invalid."]);
-        assert_eq!(messages("boolean", json!("yes")), ["The Jar field must be true or false."]);
+        assert_eq!(
+            messages("boolean", json!("yes")),
+            ["The Jar field must be true or false."]
+        );
         assert_eq!(messages("string", json!(5)), ["The Jar field must be a string."]);
         assert!(messages("alpha_dash|min:2", json!("a-b_c")).is_empty());
         assert!(messages("unknown_rule|regex:/(?<=a)b/", json!("x")).is_empty());
-        assert_eq!(messages(r"not_regex:/^x$/i", json!("X")), ["The Jar field format is invalid."]);
+        assert_eq!(
+            messages(r"not_regex:/^x$/i", json!("X")),
+            ["The Jar field format is invalid."]
+        );
     }
 }

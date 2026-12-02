@@ -60,7 +60,10 @@ async fn owned_server(node: &Node, owner: &User) -> laravel::Result<(Server, All
         })
         .create()
         .await?;
-    update!(allocation { server_id: Some(server.id) }).await?;
+    update!(allocation {
+        server_id: Some(server.id)
+    })
+    .await?;
 
     Ok((server, allocation))
 }
@@ -78,7 +81,11 @@ async fn non_admins_can_not_reach_the_users_page(app: Application) -> laravel::R
     app.get("/admin/users").acting_as(&user).await.assert_forbidden();
     app.post("/admin/users")
         .acting_as(&user)
-        .form([("name", "Hack"), ("email", "hack@x.com"), ("password", "StrongPass123!")])
+        .form([
+            ("name", "Hack"),
+            ("email", "hack@x.com"),
+            ("password", "StrongPass123!"),
+        ])
         .await
         .assert_forbidden();
     let target = User::factory().create().await?;
@@ -187,7 +194,11 @@ async fn admins_can_create_users_and_admins(app: Application) -> laravel::Result
     app.post("/admin/users")
         .acting_as(&admin)
         .from("/admin/users")
-        .form([("name", "New User"), ("email", "NewUser@Example.com"), ("password", "StrongPass123!")])
+        .form([
+            ("name", "New User"),
+            ("email", "NewUser@Example.com"),
+            ("password", "StrongPass123!"),
+        ])
         .await
         .assert_redirect_to("/admin/users")
         .assert_session_has("success", "User created.");
@@ -333,7 +344,10 @@ async fn admin_emails_can_not_be_changed_here(app: Application) -> laravel::Resu
         .form([("name", "Renamed"), ("email", "attacker@example.com")])
         .await
         .assert_redirect_back_with_errors(&["email"])
-        .assert_session_has("errors.default.email.0", "You cannot change another administrator's email address.");
+        .assert_session_has(
+            "errors.default.email.0",
+            "You cannot change another administrator's email address.",
+        );
     assert_eq!(fresh(&other).await?.email, "root@example.com");
 
     app.patch(format!("/admin/users/{}", other.id))
@@ -350,7 +364,10 @@ async fn admin_emails_can_not_be_changed_here(app: Application) -> laravel::Resu
         .form([("name", admin.name.as_str()), ("email", "elsewhere@example.com")])
         .await
         .assert_redirect_back_with_errors(&["email"])
-        .assert_session_has("errors.default.email.0", "Change your own email address from your profile settings.");
+        .assert_session_has(
+            "errors.default.email.0",
+            "Change your own email address from your profile settings.",
+        );
     assert_eq!(fresh(&admin).await?.email, admin.email);
 
     Ok(())
@@ -780,7 +797,10 @@ async fn deleting_unknown_ids_does_nothing(_app: Application) -> laravel::Result
     let result = user_deletion::delete_by_ids(&[999_999]).await?;
 
     assert_eq!(result, user_deletion::DeletionResult::default());
-    assert_eq!(user_deletion::delete_by_ids(&[]).await?, user_deletion::DeletionResult::default());
+    assert_eq!(
+        user_deletion::delete_by_ids(&[]).await?,
+        user_deletion::DeletionResult::default()
+    );
 
     Ok(())
 }

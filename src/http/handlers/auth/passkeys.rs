@@ -26,7 +26,11 @@ pub struct PasskeyLogin {
 }
 
 /// `POST /login/passkeys`: signs in the passkey's owner and answers where to go next.
-pub async fn store(auth: Auth<User>, session: Session, Valid(input): Valid<PasskeyLogin>) -> laravel::Result<Json<Value>> {
+pub async fn store(
+    auth: Auth<User>,
+    session: Session,
+    Valid(input): Valid<PasskeyLogin>,
+) -> laravel::Result<Json<Value>> {
     let credential = &input.credential;
     let mut errors = laravel::validation::InvalidInput::new();
     let assertion = (|| {
@@ -38,7 +42,8 @@ pub async fn store(auth: Auth<User>, session: Session, Valid(input): Valid<Passk
         let authenticator_data = required_string(credential, &["response", "authenticatorData"], 87_384, &mut errors);
         let client_data_json = required_string(credential, &["response", "clientDataJSON"], 16_384, &mut errors);
         let signature = required_string(credential, &["response", "signature"], 2048, &mut errors);
-        if optional_string(credential, &["response", "userHandle"]).is_some_and(|handle| handle.chars().count() > 2048) {
+        if optional_string(credential, &["response", "userHandle"]).is_some_and(|handle| handle.chars().count() > 2048)
+        {
             errors.add(
                 "credential.response.userHandle",
                 "The credential.response.userHandle field must not be greater than 2048 characters.",

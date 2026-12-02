@@ -135,7 +135,9 @@ async fn active_transfers(server_ids: &[i64]) -> laravel::Result<HashMap<i64, Va
 
     let mut latest = HashMap::new();
     for transfer in &transfers {
-        latest.entry(transfer.server_id).or_insert_with(|| format_transfer(transfer));
+        latest
+            .entry(transfer.server_id)
+            .or_insert_with(|| format_transfer(transfer));
     }
 
     Ok(latest)
@@ -158,7 +160,10 @@ async fn database_counts(server_ids: &[i64]) -> laravel::Result<HashMap<i64, u64
 fn format_transfer(transfer: &ServerTransfer) -> Value {
     let source_cleanup = (transfer.status == "completed").then(|| {
         if transfer.source_cleaned_at.is_some() {
-            transfer.source_cleanup_outcome.clone().unwrap_or_else(|| "removed".to_owned())
+            transfer
+                .source_cleanup_outcome
+                .clone()
+                .unwrap_or_else(|| "removed".to_owned())
         } else if transfer.source_cleanup_attempts > 0 {
             "retrying".to_owned()
         } else {
@@ -200,7 +205,13 @@ fn server_allocations(server: &Server) -> Vec<Value> {
     {
         items.push(primary);
     }
-    items.sort_by_key(|allocation| (Some(allocation.id) != server.allocation_id, allocation.port, allocation.id));
+    items.sort_by_key(|allocation| {
+        (
+            Some(allocation.id) != server.allocation_id,
+            allocation.port,
+            allocation.id,
+        )
+    });
 
     items
         .into_iter()
@@ -489,7 +500,9 @@ pub async fn update_startup(server: Server, Valid(input): Valid<UpdateStartup>) 
     .await?;
 
     if synced {
-        return Ok(success("Startup settings updated. skyportd saved the new server state."));
+        return Ok(success(
+            "Startup settings updated. skyportd saved the new server state.",
+        ));
     }
 
     Ok(success("Startup settings updated.").with("warning", "skyportd could not be updated automatically."))

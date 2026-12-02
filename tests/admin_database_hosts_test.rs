@@ -27,9 +27,20 @@ async fn non_admins_can_not_reach_database_hosts(app: Application) -> laravel::R
     let path = format!("/admin/databases/{}", host.id);
 
     app.get("/admin/databases").acting_as(&user).await.assert_forbidden();
-    app.post("/admin/databases").acting_as(&user).form(host_form("Hack", "db.example.com")).await.assert_forbidden();
-    app.patch(&path).acting_as(&user).form(host_form("Hack", "db.example.com")).await.assert_forbidden();
-    app.post(format!("{path}/test")).acting_as(&user).await.assert_forbidden();
+    app.post("/admin/databases")
+        .acting_as(&user)
+        .form(host_form("Hack", "db.example.com"))
+        .await
+        .assert_forbidden();
+    app.patch(&path)
+        .acting_as(&user)
+        .form(host_form("Hack", "db.example.com"))
+        .await
+        .assert_forbidden();
+    app.post(format!("{path}/test"))
+        .acting_as(&user)
+        .await
+        .assert_forbidden();
     app.delete(&path).acting_as(&user).await.assert_forbidden();
     app.delete("/admin/databases/bulk-destroy")
         .acting_as(&user)
@@ -172,7 +183,10 @@ async fn admins_create_and_update_hosts_keeping_a_blank_password(app: Applicatio
         ])
         .await
         .assert_redirect_back_without_errors();
-    assert_eq!(DatabaseHost::find_or_fail(host.id).await?.password.as_str(), "RotatedSecret5678");
+    assert_eq!(
+        DatabaseHost::find_or_fail(host.id).await?.password.as_str(),
+        "RotatedSecret5678"
+    );
 
     Ok(())
 }
@@ -196,19 +210,36 @@ async fn host_forms_report_invalid_fields(app: Application) -> laravel::Result<(
             ("node_id", "999999"),
         ])
         .await
-        .assert_redirect_back_with_errors(&["name", "host", "port", "username", "password", "max_databases", "node_id"])
+        .assert_redirect_back_with_errors(&[
+            "name",
+            "host",
+            "port",
+            "username",
+            "password",
+            "max_databases",
+            "node_id",
+        ])
         .assert_session_has("errors.default.name.0", "That database host name is already in use.")
         .assert_session_has("errors.default.host.0", "Please enter a host address or IP.")
         .assert_session_has("errors.default.port.0", "The port must be between 1 and 65535.")
         .assert_session_has("errors.default.username.0", "Please enter a database username.")
         .assert_session_has("errors.default.password.0", "Please enter a database password.")
-        .assert_session_has("errors.default.max_databases.0", "The maximum database limit must be 0 or greater.")
+        .assert_session_has(
+            "errors.default.max_databases.0",
+            "The maximum database limit must be 0 or greater.",
+        )
         .assert_session_has("errors.default.node_id.0", "Please choose a valid node.");
 
     app.post("/admin/databases")
         .acting_as(&admin)
         .from("/admin/databases")
-        .form([("name", ""), ("host", "db.example.com"), ("port", "0"), ("username", "u"), ("password", "p")])
+        .form([
+            ("name", ""),
+            ("host", "db.example.com"),
+            ("port", "0"),
+            ("username", "u"),
+            ("password", "p"),
+        ])
         .await
         .assert_redirect_back_with_errors(&["name", "port"])
         .assert_session_has("errors.default.name.0", "Please enter a database host name.");
@@ -216,14 +247,24 @@ async fn host_forms_report_invalid_fields(app: Application) -> laravel::Result<(
     app.patch(format!("/admin/databases/{}", other.id))
         .acting_as(&admin)
         .from("/admin/databases")
-        .form([("name", taken.name.as_str()), ("host", "db.example.com"), ("port", "3306"), ("username", "u")])
+        .form([
+            ("name", taken.name.as_str()),
+            ("host", "db.example.com"),
+            ("port", "3306"),
+            ("username", "u"),
+        ])
         .await
         .assert_redirect_back_with_errors(&["name"])
         .assert_session_has("errors.default.name.0", "That database host name is already in use.");
 
     app.patch("/admin/databases/999999")
         .acting_as(&admin)
-        .form([("name", "Ghost"), ("host", "db.example.com"), ("port", "3306"), ("username", "u")])
+        .form([
+            ("name", "Ghost"),
+            ("host", "db.example.com"),
+            ("port", "3306"),
+            ("username", "u"),
+        ])
         .await
         .assert_not_found();
 
@@ -234,7 +275,12 @@ async fn host_forms_report_invalid_fields(app: Application) -> laravel::Result<(
 async fn hosts_reject_ssrf_and_malformed_addresses(app: Application) -> laravel::Result<()> {
     let admin = admin().await?;
 
-    for bad_host in ["169.254.169.254", "metadata.google.internal", "db.example.com:3306/foo", "0.0.0.0"] {
+    for bad_host in [
+        "169.254.169.254",
+        "metadata.google.internal",
+        "db.example.com:3306/foo",
+        "0.0.0.0",
+    ] {
         app.post("/admin/databases")
             .acting_as(&admin)
             .from("/admin/databases")
@@ -278,7 +324,10 @@ async fn a_failed_connection_test_is_an_error_on_host(app: Application) -> larav
     assert!(!message.is_empty());
     assert!(!message.contains(host.password.as_str()), "{message}");
 
-    app.post("/admin/databases/999999/test").acting_as(&admin).await.assert_not_found();
+    app.post("/admin/databases/999999/test")
+        .acting_as(&admin)
+        .await
+        .assert_not_found();
 
     Ok(())
 }
@@ -322,7 +371,10 @@ async fn hosts_with_server_databases_can_not_be_deleted(app: Application) -> lar
         .assert_redirect()
         .assert_session_has("success", "Database host deleted.");
     assert!(DatabaseHost::find(host.id).await?.is_none());
-    app.delete(format!("/admin/databases/{}", host.id)).acting_as(&admin).await.assert_not_found();
+    app.delete(format!("/admin/databases/{}", host.id))
+        .acting_as(&admin)
+        .await
+        .assert_not_found();
 
     Ok(())
 }
@@ -340,7 +392,10 @@ async fn admins_can_bulk_delete_unused_hosts(app: Application) -> laravel::Resul
         .await
         .assert_session_has("success", "2 database hosts deleted.");
     assert_eq!(
-        DatabaseHost::query().filter(DatabaseHost::id.is_in(&ids)).count().await?,
+        DatabaseHost::query()
+            .filter(DatabaseHost::id.is_in(&ids))
+            .count()
+            .await?,
         0
     );
 

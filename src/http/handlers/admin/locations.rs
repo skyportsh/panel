@@ -113,7 +113,10 @@ pub struct BulkDestroyLocations {
 
 pub async fn bulk_destroy(Valid(input): Valid<BulkDestroyLocations>) -> laravel::Result<Redirect> {
     let count = input.ids.len();
-    Location::query().filter(Location::id.is_in(&input.ids)).delete().await?;
+    Location::query()
+        .filter(Location::id.is_in(&input.ids))
+        .delete()
+        .await?;
 
     Ok(success(format!("{} deleted.", counted(count, "location", "locations"))))
 }

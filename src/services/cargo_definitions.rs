@@ -361,7 +361,8 @@ pub(crate) fn arr_get<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
         return Some(found);
     }
 
-    path.split('.').try_fold(value, |current, segment| php_key(current, segment))
+    path.split('.')
+        .try_fold(value, |current, segment| php_key(current, segment))
 }
 
 fn php_key<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
@@ -394,7 +395,11 @@ fn php_values(value: &Value) -> Vec<&Value> {
 fn php_entries(value: &Value) -> Vec<(String, &Value)> {
     match value {
         Value::Object(map) => map.iter().map(|(key, value)| (key.clone(), value)).collect(),
-        Value::Array(items) => items.iter().enumerate().map(|(index, value)| (index.to_string(), value)).collect(),
+        Value::Array(items) => items
+            .iter()
+            .enumerate()
+            .map(|(index, value)| (index.to_string(), value))
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -498,7 +503,11 @@ mod tests {
         assert_eq!(cargo.variables[0]["user_editable"], false);
         assert_eq!(cargo.variables[0]["rules"], "nullable|string");
         assert_eq!(cargo.variables[1]["name"], "");
-        assert!(cargo.definition["scripts"]["installation"].get("requires_privileged").is_none());
+        assert!(
+            cargo.definition["scripts"]["installation"]
+                .get("requires_privileged")
+                .is_none()
+        );
         assert!(!cargo.cargofile.contains("requires_privileged"));
     }
 
@@ -509,9 +518,15 @@ mod tests {
         assert_eq!(keys[..3], ["_comment", "meta", "exported_at"]);
 
         assert!(cargo.cargofile.starts_with("{\n    \"_comment\": \"DO NOT EDIT"));
-        assert!(cargo.cargofile.contains("\"yolks:java_21\"") || cargo.cargofile.contains("ghcr.io/ptero-eggs/yolks:java_21"));
+        assert!(
+            cargo.cargofile.contains("\"yolks:java_21\"")
+                || cargo.cargofile.contains("ghcr.io/ptero-eggs/yolks:java_21")
+        );
         assert!(cargo.cargofile.contains("\"file_hidden_list\": [],"));
-        assert_eq!(serialize(&json!({ "a": "x\u{2028}é/" })), "{\n    \"a\": \"x\\u2028é/\"\n}");
+        assert_eq!(
+            serialize(&json!({ "a": "x\u{2028}é/" })),
+            "{\n    \"a\": \"x\\u2028é/\"\n}"
+        );
     }
 
     #[test]
@@ -524,7 +539,10 @@ mod tests {
             error(r#"{"meta":{"version":"other"}}"#),
             "Unsupported cargo format. Import a .cargofile or a Pterodactyl egg export."
         );
-        assert_eq!(error("[]"), "Unsupported cargo format. Import a .cargofile or a Pterodactyl egg export.");
+        assert_eq!(
+            error("[]"),
+            "Unsupported cargo format. Import a .cargofile or a Pterodactyl egg export."
+        );
 
         let mut missing = egg();
         missing["name"] = json!("  ");
@@ -543,7 +561,10 @@ mod tests {
         );
         missing["variables"] = json!([]);
         missing["description"] = json!(["nested"]);
-        assert_eq!(error(&missing.to_string()), "Cargo text fields must be text, not lists or objects.");
+        assert_eq!(
+            error(&missing.to_string()),
+            "Cargo text fields must be text, not lists or objects."
+        );
 
         assert_eq!(parse_cargofile("[").unwrap_err().0, "The cargofile must be valid JSON.");
     }
@@ -556,7 +577,10 @@ mod tests {
         assert_eq!(cargo.source_type, "native");
         assert_eq!(cargo.definition["meta"]["version"], VERSION);
         assert_eq!(cargo.definition["meta"]["source"], "skyport");
-        assert_eq!(cargo.docker_images, json!({ "Default": "ghcr.io/skyportsh/yolks:latest" }));
+        assert_eq!(
+            cargo.docker_images,
+            json!({ "Default": "ghcr.io/skyportsh/yolks:latest" })
+        );
         assert_eq!(cargo.install_container, "ghcr.io/skyportsh/installers:ubuntu");
         assert!(cargo.install_script.contains("# Installation script for Paper"));
         assert_eq!(cargo.description, "");
@@ -565,7 +589,10 @@ mod tests {
 
     #[test]
     fn php_arrays_and_casts() {
-        assert_eq!(php_array(vec![("0".into(), json!("a")), ("1".into(), json!("b"))]), json!(["a", "b"]));
+        assert_eq!(
+            php_array(vec![("0".into(), json!("a")), ("1".into(), json!("b"))]),
+            json!(["a", "b"])
+        );
         assert_eq!(php_array(vec![("1".into(), json!("a"))]), json!({ "1": "a" }));
         assert_eq!(php_array(Vec::new()), json!([]));
         assert_eq!(php_string(&json!(1.0)).unwrap(), "1");

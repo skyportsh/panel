@@ -29,7 +29,11 @@ pub struct ServerFields {
 
 /// Locks the allocation and checks that it can be the server's primary on `node_id`
 /// (`ensureAllocationIsAvailable`); `422` with the reason otherwise.
-async fn ensure_allocation_is_available(allocation_id: i64, node_id: i64, server_id: Option<i64>) -> laravel::Result<Allocation> {
+async fn ensure_allocation_is_available(
+    allocation_id: i64,
+    node_id: i64,
+    server_id: Option<i64>,
+) -> laravel::Result<Allocation> {
     db::default_connection()?
         .table("allocations")
         .filter(col("id").eq(allocation_id))
@@ -105,7 +109,10 @@ pub async fn create(
         })
         .await?;
         let mut allocation = allocation;
-        update!(allocation { server_id: Some(server.id) }).await?;
+        update!(allocation {
+            server_id: Some(server.id)
+        })
+        .await?;
 
         Ok(server)
     })
@@ -192,11 +199,20 @@ pub async fn update(server: &Server, fields: ServerFields) -> laravel::Result<Up
                     .map(|(id,)| id)
                     .collect();
                 let empty: Vec<i64> = attached.into_iter().filter(|id| !still_used.contains(id)).collect();
-                Interconnect::query().filter(Interconnect::id.is_in(&empty)).delete().await?;
+                Interconnect::query()
+                    .filter(Interconnect::id.is_in(&empty))
+                    .delete()
+                    .await?;
             }
 
-            revoked = ServerUser::query().filter(ServerUser::server_id.eq(locked.id)).count().await?;
-            ServerUser::query().filter(ServerUser::server_id.eq(locked.id)).delete().await?;
+            revoked = ServerUser::query()
+                .filter(ServerUser::server_id.eq(locked.id))
+                .count()
+                .await?;
+            ServerUser::query()
+                .filter(ServerUser::server_id.eq(locked.id))
+                .delete()
+                .await?;
         }
 
         if let Some(previous) = previous_allocation_id
@@ -210,7 +226,10 @@ pub async fn update(server: &Server, fields: ServerFields) -> laravel::Result<Up
                 .await?;
         }
         if allocation.server_id != Some(locked.id) {
-            update!(allocation { server_id: Some(locked.id) }).await?;
+            update!(allocation {
+                server_id: Some(locked.id)
+            })
+            .await?;
         }
 
         Ok(revoked)
@@ -251,7 +270,10 @@ pub async fn update_startup(
         };
         merged.extend(submitted);
         let overrides = crate::services::server_variables::overrides(&cargo, &merged);
-        update!(updated { variables: Some(Value::Object(overrides)) }).await?;
+        update!(updated {
+            variables: Some(Value::Object(overrides))
+        })
+        .await?;
     }
 
     let updated = Server::find_or_fail(server.id).await?;
@@ -375,7 +397,10 @@ pub async fn assign_allocation(server: &Server, allocation_id: Option<i64>) -> l
             if reserved_by_transfer(candidate.id, None).await? {
                 laravel::abort!(422, "This allocation is reserved for an in-progress server transfer.");
             }
-            update!(candidate { server_id: Some(locked.id) }).await?;
+            update!(candidate {
+                server_id: Some(locked.id)
+            })
+            .await?;
 
             return Ok(true);
         }
@@ -392,7 +417,10 @@ pub async fn assign_allocation(server: &Server, allocation_id: Option<i64>) -> l
             if reserved_by_transfer(allocation.id, None).await? {
                 continue;
             }
-            update!(allocation { server_id: Some(locked.id) }).await?;
+            update!(allocation {
+                server_id: Some(locked.id)
+            })
+            .await?;
             return Ok(true);
         }
 
@@ -438,7 +466,10 @@ pub async fn set_primary_allocation(server: &Server, allocation_id: i64) -> lara
 
         if locked.allocation_id == Some(allocation_id) {
             if allocation.server_id != Some(locked.id) {
-                update!(allocation { server_id: Some(locked.id) }).await?;
+                update!(allocation {
+                    server_id: Some(locked.id)
+                })
+                .await?;
             }
             return Ok(true);
         }
@@ -454,9 +485,15 @@ pub async fn set_primary_allocation(server: &Server, allocation_id: i64) -> lara
                 .await?;
         }
 
-        update!(locked { allocation_id: Some(allocation_id) }).await?;
+        update!(locked {
+            allocation_id: Some(allocation_id)
+        })
+        .await?;
         if allocation.server_id != Some(locked.id) {
-            update!(allocation { server_id: Some(locked.id) }).await?;
+            update!(allocation {
+                server_id: Some(locked.id)
+            })
+            .await?;
         }
 
         Ok(false)

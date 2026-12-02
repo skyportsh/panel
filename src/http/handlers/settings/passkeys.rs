@@ -40,8 +40,7 @@ pub async fn store(
         if credential["type"].as_str() != Some("public-key") {
             errors.add("credential.type", "The selected credential.type is invalid.");
         }
-        let attestation_object =
-            required_string(credential, &["response", "attestationObject"], 87_384, &mut errors);
+        let attestation_object = required_string(credential, &["response", "attestationObject"], 87_384, &mut errors);
         let client_data_json = required_string(credential, &["response", "clientDataJSON"], 16_384, &mut errors);
         let transports = transports(credential, &mut errors);
         Some(Registration {
@@ -75,9 +74,7 @@ pub async fn store(
 
 /// `DELETE /settings/passkeys/{passkey}`: `204`, or `404` for someone else's passkey.
 pub async fn destroy(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
-    let passkey = Passkey::find(id)
-        .await?
-        .filter(|passkey| passkey.user_id == user.id);
+    let passkey = Passkey::find(id).await?.filter(|passkey| passkey.user_id == user.id);
     let Some(passkey) = passkey else {
         laravel::abort!(404);
     };

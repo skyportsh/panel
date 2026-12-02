@@ -23,7 +23,10 @@ fn with_explicit_relying_party() -> Application {
     app::testing::configure()
         .with_env("APP_URL", "https://panel.example.test")
         .with_env("WEBAUTHN_RP_ID", "Example.Test")
-        .with_env("WEBAUTHN_ALLOWED_ORIGINS", "https://login.example.test, https://panel.example.test:8443")
+        .with_env(
+            "WEBAUTHN_ALLOWED_ORIGINS",
+            "https://login.example.test, https://panel.example.test:8443",
+        )
         .create()
 }
 
@@ -94,9 +97,15 @@ async fn registration_options_describe_the_relying_party(app: Application) -> la
         .assert_json_path("publicKey.rp.id", RP_ID)
         .assert_json_path("publicKey.rp.name", laravel::config().app.name.as_str())
         .assert_json_path("publicKey.user.name", user.email.as_str())
-        .assert_json_path("publicKey.user.id", base64url_encode(user.id.to_string().as_bytes()).as_str())
+        .assert_json_path(
+            "publicKey.user.id",
+            base64url_encode(user.id.to_string().as_bytes()).as_str(),
+        )
         .assert_json_path("publicKey.authenticatorSelection.userVerification", "required")
-        .assert_json_path("publicKey.excludeCredentials.0.id", base64url_encode(&authenticator.credential_id).as_str());
+        .assert_json_path(
+            "publicKey.excludeCredentials.0.id",
+            base64url_encode(&authenticator.credential_id).as_str(),
+        );
     assert!(response.session("passkeys.registration.challenge").is_some());
 
     Ok(())
@@ -298,7 +307,10 @@ async fn passkeys_can_not_be_managed_while_impersonating(app: Application) -> la
         .with_session(session.clone())
         .await
         .assert_forbidden()
-        .assert_json_path("message", "Passkeys cannot be managed while impersonating another user.");
+        .assert_json_path(
+            "message",
+            "Passkeys cannot be managed while impersonating another user.",
+        );
     app.delete(format!("/settings/passkeys/{}", passkey.id))
         .acting_as(&user)
         .with_session(session)
@@ -450,7 +462,8 @@ async fn sign_in_rejects_untrusted_assertions(app: Application) -> laravel::Resu
         (
             Box::new(|challenge| {
                 let mut credential = authenticator.assertion(challenge, ORIGIN, RP_ID, VERIFIED);
-                credential["response"]["signature"] = stranger.assertion(challenge, ORIGIN, RP_ID, VERIFIED)["response"]["signature"].clone();
+                credential["response"]["signature"] =
+                    stranger.assertion(challenge, ORIGIN, RP_ID, VERIFIED)["response"]["signature"].clone();
                 credential
             }),
             "The passkey signature could not be verified.",
@@ -458,8 +471,10 @@ async fn sign_in_rejects_untrusted_assertions(app: Application) -> laravel::Resu
         (
             Box::new(|challenge| {
                 let mut credential = authenticator.assertion(challenge, ORIGIN, RP_ID, VERIFIED);
-                let client_data = json!({ "type": "webauthn.get", "challenge": challenge, "origin": ORIGIN, "crossOrigin": true });
-                credential["response"]["clientDataJSON"] = json!(base64url_encode(&serde_json::to_vec(&client_data).unwrap()));
+                let client_data =
+                    json!({ "type": "webauthn.get", "challenge": challenge, "origin": ORIGIN, "crossOrigin": true });
+                credential["response"]["clientDataJSON"] =
+                    json!(base64url_encode(&serde_json::to_vec(&client_data).unwrap()));
                 credential
             }),
             "Cross-origin passkey responses are not allowed.",
@@ -468,7 +483,8 @@ async fn sign_in_rejects_untrusted_assertions(app: Application) -> laravel::Resu
             Box::new(|challenge| {
                 let mut credential = authenticator.assertion(challenge, ORIGIN, RP_ID, VERIFIED);
                 let client_data = json!({ "type": "webauthn.create", "challenge": challenge, "origin": ORIGIN });
-                credential["response"]["clientDataJSON"] = json!(base64url_encode(&serde_json::to_vec(&client_data).unwrap()));
+                credential["response"]["clientDataJSON"] =
+                    json!(base64url_encode(&serde_json::to_vec(&client_data).unwrap()));
                 credential
             }),
             "The passkey response type was invalid.",
@@ -517,7 +533,10 @@ async fn sign_in_rejects_untrusted_assertions(app: Application) -> laravel::Resu
         .json(json!({ "credential": authenticator.assertion("x", ORIGIN, RP_ID, VERIFIED) }))
         .await
         .assert_status(422)
-        .assert_json_path("errors.passkey.0", "Your passkey sign-in session has expired. Try again.");
+        .assert_json_path(
+            "errors.passkey.0",
+            "Your passkey sign-in session has expired. Try again.",
+        );
     app.post("/login/passkeys")
         .with_ip([198, 51, 100, 2])
         .json(json!({ "credential": { "type": "public-key" } }))
@@ -532,7 +551,10 @@ async fn suspended_users_can_not_sign_in_with_a_passkey(app: Application) -> lar
     let mut user = user().await?;
     let authenticator = Authenticator::new();
     registered(&user, &authenticator).await?;
-    update!(user { suspended_at: laravel::now() }).await?;
+    update!(user {
+        suspended_at: laravel::now()
+    })
+    .await?;
     let (session, challenge) = authentication_session(&app).await;
 
     app.post("/login/passkeys")
@@ -566,10 +588,15 @@ async fn explicit_relying_party_and_origins_are_honoured(app: Application) -> la
     let (session, challenge) = authentication_session(&app).await;
     app.post("/login/passkeys")
         .with_session(session)
-        .json(json!({ "credential": authenticator.assertion(&challenge, "https://panel.example.test", rp_id, VERIFIED) }))
+        .json(
+            json!({ "credential": authenticator.assertion(&challenge, "https://panel.example.test", rp_id, VERIFIED) }),
+        )
         .await
         .assert_status(422)
-        .assert_json_path("errors.passkey.0", "The passkey response came from an unexpected origin.");
+        .assert_json_path(
+            "errors.passkey.0",
+            "The passkey response came from an unexpected origin.",
+        );
 
     for origin in ["https://login.example.test", "https://panel.example.test:8443"] {
         let (session, challenge) = authentication_session(&app).await;

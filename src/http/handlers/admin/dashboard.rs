@@ -115,7 +115,11 @@ pub fn trend_text(recent: i64, prior: i64, noun: &str) -> String {
         return format!("{noun} picking up");
     }
 
-    #[expect(clippy::cast_precision_loss, clippy::cast_possible_truncation, reason = "PHP's round()")]
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        reason = "PHP's round()"
+    )]
     let change = (((recent - prior) as f64 / prior as f64) * 100.0).round() as i64;
     if change > 10 {
         format!("{noun} trending up {change}%")

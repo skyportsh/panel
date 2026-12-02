@@ -87,7 +87,10 @@ async fn non_admins_can_not_reach_cargo_or_the_depot(app: Application) -> larave
         .acting_as(&user)
         .await
         .assert_forbidden();
-    app.delete("/admin/depot/minecraft-vanilla").acting_as(&user).await.assert_forbidden();
+    app.delete("/admin/depot/minecraft-vanilla")
+        .acting_as(&user)
+        .await
+        .assert_forbidden();
 
     assert!(Cargo::find(cargo.id).await?.is_some());
     assert!(cargo_by_slug("minecraft-vanilla").await?.is_none());
@@ -216,7 +219,10 @@ async fn admins_import_pterodactyl_eggs(app: Application) -> laravel::Result<()>
     assert_eq!(cargo.source_type, "pterodactyl");
     assert_eq!(cargo.definition["meta"]["source_format"], "pterodactyl");
     assert_eq!(cargo.definition["variables"].as_array().map(Vec::len), Some(1));
-    assert_eq!(cargo.config_startup.as_deref(), Some("{\"done\":\")! For help, type \"}"));
+    assert_eq!(
+        cargo.config_startup.as_deref(),
+        Some("{\"done\":\")! For help, type \"}")
+    );
     assert_eq!(cargo.config_stop.as_deref(), Some("stop"));
     assert_eq!(cargo.config_files.as_deref(), Some("{}"));
     assert_eq!(cargo.file_denylist, Some(json!(["server.properties"])));
@@ -269,7 +275,11 @@ async fn imports_can_never_enable_a_privileged_install_container(app: Applicatio
 
         let cargo = cargo_by_slug("paper").await?.expect("the cargo should exist");
         assert!(!cargo.requires_privileged, "{version}");
-        assert!(cargo.definition["scripts"]["installation"].get("requires_privileged").is_none());
+        assert!(
+            cargo.definition["scripts"]["installation"]
+                .get("requires_privileged")
+                .is_none()
+        );
         assert!(!cargo.cargofile.contains("requires_privileged"));
         cargo.delete().await?;
     }
@@ -281,8 +291,13 @@ async fn imports_can_never_enable_a_privileged_install_container(app: Applicatio
 async fn admins_update_cargo_from_the_cargofile(app: Application) -> laravel::Result<()> {
     let admin = admin().await?;
     let cargo = Cargo::factory().create().await?;
-    let mut definition = cargo_definitions::starter("Updated Cargo", "ops@skyport.sh", Some("Updated description"), "./boot.sh")
-        .expect("the starter definition is valid");
+    let mut definition = cargo_definitions::starter(
+        "Updated Cargo",
+        "ops@skyport.sh",
+        Some("Updated description"),
+        "./boot.sh",
+    )
+    .expect("the starter definition is valid");
     definition["file_denylist"] = json!(["server.properties"]);
     definition["file_hidden_list"] = json!([".env"]);
     definition["config"]["startup"] = json!("{\n    \"done\": \")! For help, type \"\n}");
@@ -311,7 +326,13 @@ async fn admins_update_cargo_from_the_cargofile(app: Application) -> laravel::Re
     assert_eq!(updated.file_denylist, Some(json!(["server.properties"])));
     assert_eq!(updated.file_hidden_list, Some(json!([".env"])));
     assert_eq!(updated.config_stop.as_deref(), Some("stop"));
-    assert!(updated.config_startup.as_deref().unwrap_or_default().contains("For help, type"));
+    assert!(
+        updated
+            .config_startup
+            .as_deref()
+            .unwrap_or_default()
+            .contains("For help, type")
+    );
     assert!(!updated.requires_privileged);
 
     for (cargofile, message) in [
@@ -446,7 +467,10 @@ async fn admins_install_depot_entries_once(app: Application) -> laravel::Result<
     let cargo = cargo_by_slug("minecraft-paper").await?.expect("the cargo should exist");
     assert_eq!(cargo.name, "Minecraft: Paper");
     assert_eq!(cargo.source_type, "native");
-    assert_eq!(cargo.install_container.as_deref(), Some("ghcr.io/skyportsh/installers:debian"));
+    assert_eq!(
+        cargo.install_container.as_deref(),
+        Some("ghcr.io/skyportsh/installers:debian")
+    );
     assert!(!cargo.definition["variables"].as_array().is_none_or(Vec::is_empty));
     assert!(!cargo.requires_privileged);
 
@@ -483,7 +507,10 @@ async fn the_depot_lists_installed_entries(app: Application) -> laravel::Result<
         .equals("depot.items.0.slug", "minecraft-vanilla")
         .equals("depot.items.0.docker_image_count", 3);
 
-    app.post("/admin/depot/game-rust/install").acting_as(&admin).await.assert_redirect();
+    app.post("/admin/depot/game-rust/install")
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
     let cargo = cargo_by_slug("rust").await?.expect("the cargo should exist");
 
     app.get("/admin/cargo")
@@ -514,11 +541,19 @@ async fn proxy_and_mod_loader_entries_install(app: Application) -> laravel::Resu
         assert_eq!(cargo.config_stop.as_deref(), Some(stop), "{key}");
         let features = cargo.features.clone().unwrap_or_default();
         assert_eq!(
-            features.as_array().is_some_and(|features| features.contains(&json!("eula"))),
+            features
+                .as_array()
+                .is_some_and(|features| features.contains(&json!("eula"))),
             needs_eula,
             "{key}"
         );
-        assert!(cargo.install_script.as_deref().unwrap_or_default().starts_with("#!/bin/bash"));
+        assert!(
+            cargo
+                .install_script
+                .as_deref()
+                .unwrap_or_default()
+                .starts_with("#!/bin/bash")
+        );
         let files: Value = serde_json::from_str(cargo.config_files.as_deref().unwrap_or_default())?;
         assert!(files.is_object() || files.is_array(), "{key}");
         let startup: Value = serde_json::from_str(cargo.config_startup.as_deref().unwrap_or_default())?;
@@ -537,7 +572,10 @@ async fn depot_cargo_is_removed_only_without_servers(app: Application) -> larave
         .await
         .assert_session_has("success", "Node.js Generic is not installed.");
 
-    app.post("/admin/depot/runtime-nodejs/install").acting_as(&admin).await.assert_redirect();
+    app.post("/admin/depot/runtime-nodejs/install")
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
     assert!(cargo_by_slug("nodejs-generic").await?.is_some());
     app.delete("/admin/depot/runtime-nodejs")
         .acting_as(&admin)
@@ -546,7 +584,10 @@ async fn depot_cargo_is_removed_only_without_servers(app: Application) -> larave
         .assert_session_has("success", "Node.js Generic removed.");
     assert!(cargo_by_slug("nodejs-generic").await?.is_none());
 
-    app.post("/admin/depot/runtime-python/install").acting_as(&admin).await.assert_redirect();
+    app.post("/admin/depot/runtime-python/install")
+        .acting_as(&admin)
+        .await
+        .assert_redirect();
     let cargo = cargo_by_slug("python-generic").await?.expect("the cargo should exist");
     let cargo_id = cargo.id;
     Server::factory()

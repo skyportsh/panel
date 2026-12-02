@@ -21,14 +21,14 @@ const NEW_TOKEN_NAME_KEY: &str = "new_api_key_name";
 #[middleware]
 pub async fn ensure_own_client_key(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
     let user = auth.user().await?;
-    let id: Option<i64> = request
-        .route("apiKey")
-        .and_then(|value| value.parse().ok());
+    let id: Option<i64> = request.route("apiKey").and_then(|value| value.parse().ok());
     let key = match id {
         Some(id) => ApiKey::find(id).await?,
         None => None,
     };
-    let own = key.zip(user).is_some_and(|(key, user)| key.user_id == user.id && key.r#type == ApiKey::TYPE_CLIENT);
+    let own = key
+        .zip(user)
+        .is_some_and(|(key, user)| key.user_id == user.id && key.r#type == ApiKey::TYPE_CLIENT);
     if !own {
         laravel::abort!(404, "API key not found.");
     }

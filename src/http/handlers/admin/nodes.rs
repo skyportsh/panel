@@ -462,6 +462,10 @@ pub async fn bulk_destroy_allocations(
 
     Ok(success(format!(
         "{} deleted.",
-        counted(usize::try_from(deleted).unwrap_or(usize::MAX), "allocation", "allocations")
+        counted(
+            usize::try_from(deleted).unwrap_or(usize::MAX),
+            "allocation",
+            "allocations"
+        )
     )))
 }

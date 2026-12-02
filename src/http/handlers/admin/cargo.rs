@@ -90,11 +90,7 @@ async fn ensure_unique(cargo: &CompiledCargo, ignore: Option<i64>) -> laravel::R
     if taken(Cargo::slug, &cargo.slug).await? {
         errors.add("slug", "A cargo with that slug already exists.");
     }
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(errors.into())
-    }
+    if errors.is_empty() { Ok(()) } else { Err(errors.into()) }
 }
 
 /// `StoreCargoRequest`.
@@ -187,10 +183,14 @@ pub async fn bulk_destroy(Valid(input): Valid<BulkDestroyCargo>) -> laravel::Res
 pub async fn install_from_depot(Params(key): Params<String>) -> laravel::Result<Redirect> {
     let item = depot::find_or_fail(&key).map_err(|message| crate::http::handlers::invalid("key", &message))?;
     let name = item["name"].as_str().unwrap_or_default();
-    let compiled = cargo_definitions::compile(&depot::build_definition(item))
-        .map_err(|error| definition_error("key", error))?;
+    let compiled =
+        cargo_definitions::compile(&depot::build_definition(item)).map_err(|error| definition_error("key", error))?;
 
-    if Cargo::query().filter(Cargo::slug.eq(compiled.slug.clone())).exists().await? {
+    if Cargo::query()
+        .filter(Cargo::slug.eq(compiled.slug.clone()))
+        .exists()
+        .await?
+    {
         return Ok(success(format!("{name} is already installed.")));
     }
     compiled.create().await?;
@@ -216,7 +216,10 @@ pub async fn remove_from_depot(Params(key): Params<String>) -> laravel::Result<R
     if servers > 0 {
         return Ok(back_with_error(
             "key",
-            format!("{name} is used by {}. Remove them first.", counted(servers, "server", "servers")),
+            format!(
+                "{name} is used by {}. Remove them first.",
+                counted(servers, "server", "servers")
+            ),
         ));
     }
     cargo.delete().await?;

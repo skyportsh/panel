@@ -166,7 +166,10 @@ pub async fn validate(kind: &str, owner: &User, changes: &KeyChanges, scope_mess
         if ips.len() > MAX_ALLOWED_IPS {
             errors.add(
                 "allowed_ips",
-                format!("The {} field must not have more than {MAX_ALLOWED_IPS} items.", attribute("allowed_ips")),
+                format!(
+                    "The {} field must not have more than {MAX_ALLOWED_IPS} items.",
+                    attribute("allowed_ips")
+                ),
             );
         }
         for (index, ip) in ips.iter().enumerate() {
@@ -181,7 +184,10 @@ pub async fn validate(kind: &str, owner: &User, changes: &KeyChanges, scope_mess
 
     if let Some(Some(servers)) = &changes.allowed_servers {
         if servers.is_empty() {
-            errors.add("allowed_servers", "The allowed servers field must have at least 1 items.");
+            errors.add(
+                "allowed_servers",
+                "The allowed servers field must have at least 1 items.",
+            );
         } else if servers.len() > MAX_ALLOWED_SERVERS {
             errors.add(
                 "allowed_servers",
@@ -354,18 +360,30 @@ pub async fn update(mut key: ApiKey, changes: KeyChanges) -> laravel::Result<Api
 
     db::transaction(async |_tx| {
         if let Some(name) = &changes.name {
-            update!(key { name: name.trim().to_owned() }).await?;
+            update!(key {
+                name: name.trim().to_owned()
+            })
+            .await?;
         }
         if let Some(permissions) = permissions.clone() {
-            update!(key { permissions: permissions }).await?;
+            update!(key {
+                permissions: permissions
+            })
+            .await?;
         }
         if let Some(ips) = &changes.allowed_ips {
-            update!(key { allowed_ips: normalize_allowed_ips(ips.as_ref()) }).await?;
+            update!(key {
+                allowed_ips: normalize_allowed_ips(ips.as_ref())
+            })
+            .await?;
         }
         if kind == ApiKey::TYPE_CLIENT
             && let Some(servers) = &changes.allowed_servers
         {
-            update!(key { allowed_servers: normalize_allowed_servers(servers.as_ref()) }).await?;
+            update!(key {
+                allowed_servers: normalize_allowed_servers(servers.as_ref())
+            })
+            .await?;
         }
         if let Some(rate_limit) = changes.rate_limit {
             update!(key { rate_limit: rate_limit }).await?;
@@ -444,7 +462,10 @@ pub async fn bulk_delete(ids: &[i64], scoped_user: Option<i64>) -> laravel::Resu
 
     let deleted = db::transaction(async |_tx| {
         if !descendant_ids.is_empty() {
-            ApiKey::query().filter(ApiKey::id.is_in(&descendant_ids)).delete().await?;
+            ApiKey::query()
+                .filter(ApiKey::id.is_in(&descendant_ids))
+                .delete()
+                .await?;
         }
         ApiKey::query().filter(ApiKey::id.is_in(&root_ids)).delete().await
     })
@@ -518,7 +539,14 @@ mod tests {
 
     #[test]
     fn ips_and_ranges_follow_valid_ip_or_cidr() {
-        for valid in ["10.0.0.1", "10.0.0.0/8", "0.0.0.0/0", "::1", "2001:db8::/32", "2001:db8::1/128"] {
+        for valid in [
+            "10.0.0.1",
+            "10.0.0.0/8",
+            "0.0.0.0/0",
+            "::1",
+            "2001:db8::/32",
+            "2001:db8::1/128",
+        ] {
             assert!(is_valid_ip_or_cidr(valid), "{valid}");
         }
         for invalid in [
@@ -542,14 +570,24 @@ mod tests {
     fn allowed_ips_come_from_lists_or_text() {
         assert_eq!(
             parse_allowed_ips(Some(&json!("10.0.0.1, 10.0.0.2\n10.0.0.3"))),
-            Some(vec!["10.0.0.1".to_owned(), "10.0.0.2".to_owned(), "10.0.0.3".to_owned()])
+            Some(vec![
+                "10.0.0.1".to_owned(),
+                "10.0.0.2".to_owned(),
+                "10.0.0.3".to_owned()
+            ])
         );
         assert_eq!(parse_allowed_ips(Some(&json!("  "))), None);
-        assert_eq!(parse_allowed_ips(Some(&json!(["::1", 5]))), Some(vec!["::1".to_owned(), "5".to_owned()]));
+        assert_eq!(
+            parse_allowed_ips(Some(&json!(["::1", 5]))),
+            Some(vec!["::1".to_owned(), "5".to_owned()])
+        );
         assert_eq!(parse_allowed_ips(Some(&json!(null))), None);
         assert_eq!(parse_allowed_ips(None), None);
         assert_eq!(normalize_allowed_ips(Some(&vec![" ".to_owned()])), Some(json!([])));
-        assert_eq!(normalize_allowed_servers(Some(&vec![3, 3, 0, -1, 4])), Some(json!([3, 4])));
+        assert_eq!(
+            normalize_allowed_servers(Some(&vec![3, 3, 0, -1, 4])),
+            Some(json!([3, 4]))
+        );
     }
 
     #[test]

@@ -52,9 +52,10 @@ impl ValidationRule for ValidNodeFqdn {
     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
         match field.value.and_then(|value| value.as_str()) {
             Some(host) if crate::daemon::is_valid_fqdn(host) => Ok(()),
-            _ => Err(field.reject(
-                "The :attribute must be a valid hostname or IPv4 address without scheme, port, or path.",
-            )),
+            _ => {
+                Err(field
+                    .reject("The :attribute must be a valid hostname or IPv4 address without scheme, port, or path."))
+            }
         }
     }
 }

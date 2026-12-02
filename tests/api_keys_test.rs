@@ -105,14 +105,20 @@ async fn admins_list_create_revoke_and_delete_application_keys(app: Application)
     assert_eq!(key.allowed_ips, Some(json!(["10.0.0.0/8"])));
     assert_eq!(key.allowed_servers, None);
     assert_eq!(key.rate_limit, Some(500));
-    assert_eq!(key.token_hash, app::support::hashing::sha256_hex(&token.as_bytes()[23..]));
+    assert_eq!(
+        key.token_hash,
+        app::support::hashing::sha256_hex(&token.as_bytes()[23..])
+    );
 
     app.get("/admin/api-keys?type=application&search=Billing")
         .acting_as(&admin)
         .await
         .assert_inertia()
         .has_count("apiKeys.data", 1)
-        .equals("apiKeys.data.0.masked_token", format!("skp_a_{}_••••••••", key.identifier).as_str());
+        .equals(
+            "apiKeys.data.0.masked_token",
+            format!("skp_a_{}_••••••••", key.identifier).as_str(),
+        );
 
     app.patch(format!("/admin/api-keys/{}", key.id))
         .acting_as(&admin)
@@ -243,8 +249,16 @@ async fn application_keys_are_for_admins_only(_app: Application) -> laravel::Res
         ..KeyChanges::default()
     };
 
-    assert!(api_key_management::create(&user, ApiKey::TYPE_APPLICATION, changes.clone()).await.is_err());
-    assert!(api_key_management::create(&user, "other", changes.clone()).await.is_err());
+    assert!(
+        api_key_management::create(&user, ApiKey::TYPE_APPLICATION, changes.clone())
+            .await
+            .is_err()
+    );
+    assert!(
+        api_key_management::create(&user, "other", changes.clone())
+            .await
+            .is_err()
+    );
     assert!(
         api_key_management::create(
             &user,
@@ -456,7 +470,10 @@ async fn client_keys_can_not_change_while_impersonating(app: Application) -> lar
         .json(json!({ "name": "Admin Minted", "permissions": ["account.read"] }))
         .await
         .assert_redirect_to("/settings/api-keys")
-        .assert_session_has("errors.default.api_key.0", "API keys cannot be created or changed while impersonating another user.");
+        .assert_session_has(
+            "errors.default.api_key.0",
+            "API keys cannot be created or changed while impersonating another user.",
+        );
     app.patch(format!("/settings/api-keys/{}", key.id))
         .acting_as(&user)
         .with_session(session)
@@ -488,7 +505,10 @@ async fn users_are_limited_to_fifty_client_keys(app: Application) -> laravel::Re
         .form([("name", "One Too Many")])
         .await
         .assert_redirect_back_with_errors(&["name"])
-        .assert_session_has("errors.default.name.0", "You have reached the maximum limit of 50 Client API keys.");
+        .assert_session_has(
+            "errors.default.name.0",
+            "You have reached the maximum limit of 50 Client API keys.",
+        );
 
     Ok(())
 }

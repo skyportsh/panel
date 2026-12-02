@@ -14,7 +14,11 @@ const DAEMON_UUID: &str = "11111111-2222-3333-4444-555555555555";
 /// An enrolled node that checked in just now.
 async fn online_node() -> laravel::Result<Node> {
     let mut node = enrolled_node().await?;
-    update!(node { status: "online", last_seen_at: Some(laravel::now().timestamp()) }).await?;
+    update!(node {
+        status: "online",
+        last_seen_at: Some(laravel::now().timestamp())
+    })
+    .await?;
     Ok(node)
 }
 
@@ -34,7 +38,10 @@ async fn server_on(node: &Node) -> laravel::Result<(Server, Allocation)> {
         .state(move |server, _| server.node_id(node_id).allocation_id(Some(allocation_id)))
         .create()
         .await?;
-    update!(allocation { server_id: Some(server.id) }).await?;
+    update!(allocation {
+        server_id: Some(server.id)
+    })
+    .await?;
 
     Ok((server, allocation))
 }
@@ -43,7 +50,9 @@ async fn cargo_with_variables() -> laravel::Result<Cargo> {
     Cargo::factory()
         .state(|cargo, _| {
             cargo
-                .docker_images(Some(json!({ "Java 21": "example/java:21", "Java 17": "example/java:17" })))
+                .docker_images(Some(
+                    json!({ "Java 21": "example/java:21", "Java 17": "example/java:17" }),
+                ))
                 .variables(Some(json!([
                     {
                         "name": "Server Jar File",
@@ -101,13 +110,38 @@ async fn non_admins_can_not_reach_servers(app: Application) -> laravel::Result<(
     let path = format!("/admin/servers/{}", server.id);
 
     app.get("/admin/servers").acting_as(&user).await.assert_forbidden();
-    app.get(format!("{path}/install-log")).acting_as(&user).await.assert_forbidden();
-    app.get(format!("{path}/transfer")).acting_as(&user).await.assert_forbidden();
-    app.post(format!("{path}/reinstall")).acting_as(&user).await.assert_forbidden();
-    app.post("/admin/servers").acting_as(&user).json(json!({})).await.assert_forbidden();
-    app.patch(&path).acting_as(&user).json(json!({})).await.assert_forbidden();
-    app.patch(format!("{path}/startup")).acting_as(&user).json(json!({})).await.assert_forbidden();
-    app.post(format!("{path}/allocations")).acting_as(&user).json(json!({})).await.assert_forbidden();
+    app.get(format!("{path}/install-log"))
+        .acting_as(&user)
+        .await
+        .assert_forbidden();
+    app.get(format!("{path}/transfer"))
+        .acting_as(&user)
+        .await
+        .assert_forbidden();
+    app.post(format!("{path}/reinstall"))
+        .acting_as(&user)
+        .await
+        .assert_forbidden();
+    app.post("/admin/servers")
+        .acting_as(&user)
+        .json(json!({}))
+        .await
+        .assert_forbidden();
+    app.patch(&path)
+        .acting_as(&user)
+        .json(json!({}))
+        .await
+        .assert_forbidden();
+    app.patch(format!("{path}/startup"))
+        .acting_as(&user)
+        .json(json!({}))
+        .await
+        .assert_forbidden();
+    app.post(format!("{path}/allocations"))
+        .acting_as(&user)
+        .json(json!({}))
+        .await
+        .assert_forbidden();
     app.patch(format!("{path}/allocations/primary"))
         .acting_as(&user)
         .json(json!({ "allocation_id": allocation.id }))
@@ -161,8 +195,16 @@ async fn admins_see_search_and_page_through_servers(app: Application) -> laravel
         .has_count("allocations", 3)
         .has("filters");
     let options = page.assert_inertia().prop("allocations").cloned().unwrap_or_default();
-    let option = |id: i64| options.as_array().and_then(|items| items.iter().find(|item| item["id"] == id)).cloned();
-    assert_eq!(option(extra.id).map(|item| item["server_id"].clone()), Some(json!(server.id)));
+    let option = |id: i64| {
+        options
+            .as_array()
+            .and_then(|items| items.iter().find(|item| item["id"] == id))
+            .cloned()
+    };
+    assert_eq!(
+        option(extra.id).map(|item| item["server_id"].clone()),
+        Some(json!(server.id))
+    );
     assert_eq!(option(free.id).map(|item| item["server_id"].clone()), Some(Value::Null));
 
     let owner = User::find_or_fail(server.user_id).await?;
@@ -230,7 +272,10 @@ async fn admins_create_servers_and_push_them_to_skyportd(app: Application) -> la
     assert_eq!(server.backup_limit, 2);
     assert_eq!(server.database_limit, 4);
     assert_eq!(server.status, "installing");
-    assert_eq!(Allocation::find_or_fail(allocation.id).await?.server_id, Some(server.id));
+    assert_eq!(
+        Allocation::find_or_fail(allocation.id).await?.server_id,
+        Some(server.id)
+    );
 
     http.assert_sent(|request| {
         request.url().ends_with(&daemon_url(&node, "/api/daemon/servers/sync"))
@@ -319,13 +364,18 @@ async fn admins_choose_the_docker_image_and_variables(app: Application) -> larav
         .json(form)
         .await
         .assert_redirect()
-        .assert_session_has("warning", "skyportd could not be updated automatically. This server will need to be synced later.");
+        .assert_session_has(
+            "warning",
+            "skyportd could not be updated automatically. This server will need to be synced later.",
+        );
 
     let server = Server::query().first().await?.expect("the server should exist");
     assert_eq!(server.docker_image.as_deref(), Some("example/java:17"));
     assert_eq!(server.variables, Some(json!({ "MINECRAFT_VERSION": "1.21.4" })));
 
-    let payload = app::services::server_configuration::payload(&server).await?.expect("the server has a primary allocation");
+    let payload = app::services::server_configuration::payload(&server)
+        .await?
+        .expect("the server has a primary allocation");
     let resolved: Vec<(Value, Value)> = payload["cargo"]["variables"]
         .as_array()
         .map(|variables| {
@@ -354,7 +404,11 @@ async fn admins_change_startup_settings_and_variables(app: Application) -> larav
     let cargo = cargo_with_variables().await?;
     let (server, _) = server_on(&node).await?;
     let mut server = server;
-    update!(server { cargo_id: cargo.id, variables: Some(json!({ "MINECRAFT_VERSION": "1.20.1" })) }).await?;
+    update!(server {
+        cargo_id: cargo.id,
+        variables: Some(json!({ "MINECRAFT_VERSION": "1.20.1" }))
+    })
+    .await?;
     let path = format!("/admin/servers/{}/startup", server.id);
 
     app.patch(&path)
@@ -379,7 +433,13 @@ async fn admins_change_startup_settings_and_variables(app: Application) -> larav
         .await
         .assert_redirect_back_without_errors();
     let updated = Server::find_or_fail(server.id).await?;
-    assert_eq!(updated.variables.as_ref().map(|values| values["MINECRAFT_VERSION"].clone()), Some(json!("")));
+    assert_eq!(
+        updated
+            .variables
+            .as_ref()
+            .map(|values| values["MINECRAFT_VERSION"].clone()),
+        Some(json!(""))
+    );
     assert_eq!(updated.startup_command_override, None);
 
     app.patch(&path)
@@ -419,7 +479,10 @@ async fn admins_update_servers_and_sync_skyportd(app: Application) -> laravel::R
     assert_eq!(updated.database_limit, server.database_limit);
     assert_eq!(updated.allocation_id, Some(new_primary.id));
     assert_eq!(Allocation::find_or_fail(primary.id).await?.server_id, None);
-    assert_eq!(Allocation::find_or_fail(new_primary.id).await?.server_id, Some(server.id));
+    assert_eq!(
+        Allocation::find_or_fail(new_primary.id).await?.server_id,
+        Some(server.id)
+    );
     http.assert_sent(|request| {
         request.data()["server"]["limits"]["memory_mib"] == 8192
             && request.data()["server"]["allocation"]["id"] == new_primary.id
@@ -440,7 +503,10 @@ async fn admins_update_servers_and_sync_skyportd(app: Application) -> laravel::R
     app.patch(format!("/admin/servers/{}", server.id))
         .acting_as(&admin)
         .from("/admin/servers")
-        .form([("node_id", other_node.id.to_string()), ("cargo_id", other_cargo.id.to_string())])
+        .form([
+            ("node_id", other_node.id.to_string()),
+            ("cargo_id", other_cargo.id.to_string()),
+        ])
         .await
         .assert_redirect_back_with_errors(&["name"]);
 
@@ -451,7 +517,10 @@ async fn admins_update_servers_and_sync_skyportd(app: Application) -> laravel::R
         .json(update_form(&server, taken.id))
         .await
         .assert_status(422);
-    assert_eq!(Server::find_or_fail(server.id).await?.allocation_id, Some(new_primary.id));
+    assert_eq!(
+        Server::find_or_fail(server.id).await?.allocation_id,
+        Some(new_primary.id)
+    );
 
     Ok(())
 }
@@ -488,7 +557,13 @@ async fn a_new_owner_drops_the_old_owners_interconnects_and_subusers(app: Applic
         .json(update_form(&server, primary.id))
         .await
         .assert_redirect();
-    assert_eq!(ServerUser::query().filter(ServerUser::server_id.eq(server.id)).count().await?, 1);
+    assert_eq!(
+        ServerUser::query()
+            .filter(ServerUser::server_id.eq(server.id))
+            .count()
+            .await?,
+        1
+    );
     assert!(Interconnect::find(lonely.id).await?.is_some());
 
     let new_owner = user().await?;
@@ -501,12 +576,17 @@ async fn a_new_owner_drops_the_old_owners_interconnects_and_subusers(app: Applic
         .assert_session_has("success", "Server updated. skyportd saved the new server state.");
 
     assert_eq!(Server::find_or_fail(server.id).await?.user_id, new_owner.id);
-    assert_eq!(ServerUser::query().filter(ServerUser::server_id.eq(server.id)).count().await?, 0);
+    assert_eq!(
+        ServerUser::query()
+            .filter(ServerUser::server_id.eq(server.id))
+            .count()
+            .await?,
+        0
+    );
     assert!(Interconnect::find(lonely.id).await?.is_none());
     assert!(Interconnect::find(shared.id).await?.is_some());
     http.assert_sent(|request| {
-        request.data()["server"]["user"]["id"] == new_owner.id
-            && request.data()["server"]["interconnects"] == json!([])
+        request.data()["server"]["user"]["id"] == new_owner.id && request.data()["server"]["interconnects"] == json!([])
     });
 
     Ok(())
@@ -557,7 +637,10 @@ async fn admins_add_promote_and_release_extra_allocations(app: Application) -> l
         .acting_as(&admin)
         .json(json!({ "allocation_id": specific.id }))
         .await
-        .assert_session_has("success", "Primary allocation updated. skyportd saved the new server state.");
+        .assert_session_has(
+            "success",
+            "Primary allocation updated. skyportd saved the new server state.",
+        );
     assert_eq!(Server::find_or_fail(server.id).await?.allocation_id, Some(specific.id));
     assert_eq!(Allocation::find_or_fail(primary.id).await?.server_id, Some(server.id));
     app.patch(format!("{path}/primary"))
@@ -601,7 +684,9 @@ async fn admins_delete_servers_from_skyportd(app: Application) -> laravel::Resul
     assert_eq!(Allocation::find_or_fail(allocation.id).await?.server_id, None);
     http.assert_sent(|request| {
         request.method() == Method::DELETE
-            && request.url().ends_with(&daemon_url(&node, &format!("/api/daemon/servers/{}", server.id)))
+            && request
+                .url()
+                .ends_with(&daemon_url(&node, &format!("/api/daemon/servers/{}", server.id)))
             && request.data()["purge_volume"] == true
     });
 
@@ -667,7 +752,10 @@ async fn admins_download_install_logs_and_request_reinstalls(app: Application) -
             json!({ "ok": true }),
         );
 
-    let response = app.get(format!("/admin/servers/{}/install-log", server.id)).acting_as(&admin).await;
+    let response = app
+        .get(format!("/admin/servers/{}/install-log", server.id))
+        .acting_as(&admin)
+        .await;
     response
         .assert_ok()
         .assert_header("content-type", "text/plain; charset=utf-8")
@@ -675,7 +763,9 @@ async fn admins_download_install_logs_and_request_reinstalls(app: Application) -
         .assert_see("[install] Downloading files...");
     http.assert_sent(|request| {
         request.method() == Method::GET
-            && request.url().contains(&format!("/api/daemon/servers/{}/install-log", server.id))
+            && request
+                .url()
+                .contains(&format!("/api/daemon/servers/{}/install-log", server.id))
             && request.has_header("authorization", &format!("Bearer {DAEMON_TOKEN}"))
             && request.url().contains(&format!("uuid={DAEMON_UUID}"))
     });
@@ -690,7 +780,9 @@ async fn admins_download_install_logs_and_request_reinstalls(app: Application) -
         );
     http.assert_sent(|request| {
         request.method() == Method::POST
-            && request.url().ends_with(&daemon_url(&node, &format!("/api/daemon/servers/{}/power", server.id)))
+            && request
+                .url()
+                .ends_with(&daemon_url(&node, &format!("/api/daemon/servers/{}/power", server.id)))
             && request.data()["signal"] == "reinstall"
             && request.data()["uuid"] == DAEMON_UUID
     });
@@ -716,7 +808,10 @@ async fn a_poisoned_node_fqdn_fails_closed(app: Application) -> laravel::Result<
     let http = fake_daemon();
     let admin = admin().await?;
     let mut node = enrolled_node().await?;
-    update!(node { fqdn: "169.254.169.254:80/latest/meta-data/#" }).await?;
+    update!(node {
+        fqdn: "169.254.169.254:80/latest/meta-data/#"
+    })
+    .await?;
     let (server, _) = server_on(&node).await?;
 
     app.post(format!("/admin/servers/{}/reinstall", server.id))

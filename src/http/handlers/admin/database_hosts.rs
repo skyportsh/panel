@@ -205,10 +205,12 @@ pub async fn update(Params(id): Params<i64>, Valid(input): Valid<UpdateDatabaseH
 pub async fn test_connection(Params(id): Params<i64>) -> laravel::Result<Redirect> {
     let host = DatabaseHost::find_or_fail(id).await?;
 
-    Ok(match database_provisioner::provisioner().await?.test_connection(&host).await {
-        Ok(()) => success("Connection to database host succeeded."),
-        Err(error) => back_with_error("host", error),
-    })
+    Ok(
+        match database_provisioner::provisioner().await?.test_connection(&host).await {
+            Ok(()) => success("Connection to database host succeeded."),
+            Err(error) => back_with_error("host", error),
+        },
+    )
 }
 
 /// Deletes the host unless it still has server databases. The host row is locked first, as in
@@ -271,7 +273,10 @@ async fn delete_unused(ids: &[i64]) -> laravel::Result<bool> {
             return Ok(false);
         }
 
-        DatabaseHost::query().filter(DatabaseHost::id.is_in(ids)).delete().await?;
+        DatabaseHost::query()
+            .filter(DatabaseHost::id.is_in(ids))
+            .delete()
+            .await?;
 
         Ok(true)
     })
