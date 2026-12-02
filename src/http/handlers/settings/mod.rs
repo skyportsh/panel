@@ -2,6 +2,8 @@
 
 pub mod activity;
 pub mod api_keys;
+pub mod passkey_credential;
+pub mod passkeys;
 pub mod profile;
 pub mod security;
 pub mod sessions;

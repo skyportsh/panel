@@ -1,14 +1,36 @@
 //! Account routes that need more than the foundation's settings pages: API keys and passkeys
 //! (the PHP panel's `routes/settings.php` and the passkey login in `routes/web.php`).
 
-use laravel::auth::Authenticate;
+use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::http::middleware::Throttle;
 use laravel::routing::Router;
 
-use crate::http::handlers::settings::api_keys;
-use crate::http::middleware::{forbid_api_keys_while_impersonating, require_password_confirmation};
+use crate::http::handlers::auth::passkeys as passkey_login;
+use crate::http::handlers::settings::{api_keys, passkeys};
+use crate::http::middleware::{
+    forbid_api_keys_while_impersonating, forbid_passkeys_while_impersonating, require_password_confirmation,
+};
 
 pub fn routes(route: &mut Router) {
+    route.middleware(RedirectIfAuthenticated).group(|route| {
+        route.get("/login/passkeys/options", passkey_login::create);
+        route
+            .middleware(Throttle::per_minute(5).bucket("passkeys"))
+            .group(|route| {
+                route.post("/login/passkeys", passkey_login::store);
+            });
+    });
+
+    route
+        .middleware(Authenticate)
+        .middleware(forbid_passkeys_while_impersonating)
+        .middleware(require_password_confirmation)
+        .group(|route| {
+            route.get("/settings/passkeys/options", passkeys::create);
+            route.post("/settings/passkeys", passkeys::store);
+            route.delete("/settings/passkeys/{passkey}", passkeys::destroy);
+        });
+
     route.middleware(Authenticate).group(|route| {
         route.get("/settings/api-keys", api_keys::index);
 

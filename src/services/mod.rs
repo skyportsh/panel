@@ -6,6 +6,7 @@ pub mod api_keys;
 pub mod api_permissions;
 pub mod app_settings;
 pub mod database_provisioner;
+pub mod passkeys;
 pub mod password_resets;
 pub mod server_subusers;
 pub mod two_factor;
