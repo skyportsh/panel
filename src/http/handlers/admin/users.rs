@@ -1,0 +1,272 @@
+//! `/admin/users` (`UsersController`): the user list, account changes, suspension,
+//! impersonation and deletion.
+
+use laravel::auth::{Auth, Authenticated, EmailVerification};
+use laravel::hash::Password;
+use laravel::inertia::{self, props};
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use laravel::session::Session;
+use laravel::validation::{Rule, Rules, ValidatesRequest};
+use serde_json::{Value, json};
+
+use super::{back_with_error, counted, php_boolean, search_term, success};
+use crate::models::User;
+use crate::routes::path;
+use crate::services::{api_keys, user_deletion, user_sessions};
+use crate::support::time::iso8601_opt;
+
+/// The session key that marks an impersonated session with the admin behind it.
+pub const IMPERSONATOR_KEY: &str = "impersonator_id";
+
+/// The guard's "remember me" cookie, which must not carry the admin's identity into an
+/// impersonated session.
+const REMEMBER_COOKIE: &str = "remember_web";
+
+#[laravel::query]
+pub struct UserFilters {
+    search: Option<String>,
+    admin_only: Option<String>,
+}
+
+pub async fn index(Query(filters): Query<UserFilters>) -> laravel::Result<Response> {
+    let search = search_term(filters.search.as_ref());
+    let admin_only = php_boolean(filters.admin_only.as_deref());
+
+    let users = User::query()
+        .filter(search.map(|term| User::name.contains(term) | User::email.contains(term)))
+        .filter(admin_only.then(|| User::is_admin.eq(true)))
+        .order_by(User::updated_at.desc())
+        .order_by(User::id.desc())
+        .paginate(10)
+        .await?
+        .with_query_string()
+        .map(|user: User| admin_user(&user));
+
+    Ok(inertia::render(
+        "admin/users",
+        props! {
+            users => users,
+            filters => json!({ "search": filters.search.clone().unwrap_or_default(), "admin_only": admin_only }),
+        },
+    )
+    .into_response())
+}
+
+/// A user as the PHP model serializes it (`toArray()` without the hidden columns).
+pub fn admin_user(user: &User) -> Value {
+    json!({
+        "id": user.id,
+        "name": user.name,
+        "email": user.email,
+        "email_verified_at": iso8601_opt(user.email_verified_at.as_ref()),
+        "is_admin": user.is_admin,
+        "suspended_at": iso8601_opt(user.suspended_at.as_ref()),
+        "two_factor_confirmed_at": iso8601_opt(user.two_factor_confirmed_at.as_ref()),
+        "created_at": iso8601_opt(user.created_at.as_ref()),
+        "updated_at": iso8601_opt(user.updated_at.as_ref()),
+    })
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct StoreUser {
+    #[validate(required, max_length(255))]
+    name: String,
+    #[validate(required, email, max_length(255), unique(User::email))]
+    #[transform(lowercase)]
+    email: String,
+    #[validate(required, password)]
+    password: Password,
+    #[serde(default)]
+    is_admin: bool,
+}
+
+/// Creates an account that is already verified, as the PHP panel marks it.
+pub async fn store(Valid(input): Valid<StoreUser>) -> laravel::Result<Redirect> {
+    create!(User {
+        name: input.name,
+        email: input.email,
+        password: input.password,
+        is_admin: input.is_admin,
+        email_verified_at: laravel::now(),
+    })
+    .await?;
+
+    Ok(success("User created."))
+}
+
+/// The PHP panel's `UpdateUserRequest`: the email is trimmed and lowercased, and an
+/// administrator's email can't be changed here, so an admin (or a hijacked admin session) can't
+/// redirect another admin's password resets (6650560).
+#[laravel::input]
+pub struct UpdateUser {
+    #[validate(required, max_length(255))]
+    name: String,
+    #[validate(required, email, max_length(255))]
+    #[transform(lowercase)]
+    email: String,
+}
+
+impl ValidatesRequest for UpdateUser {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        Ok(request.authenticated().await?)
+    }
+
+    async fn rules(&self, request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        let target: User = request.model("user").await?;
+
+        Ok(rules.field("email", [Rule::unique(User::email).ignore(target.id)]))
+    }
+}
+
+pub async fn update(
+    acting: Authenticated<User>,
+    verification: EmailVerification<User>,
+    mut target: User,
+    Valid(input): Valid<UpdateUser>,
+) -> laravel::Result<Redirect> {
+    let email = input.email.trim().to_owned();
+    let email_changed = email != target.email.to_lowercase();
+
+    if target.is_admin && email_changed {
+        let message = if target.id == acting.id {
+            "Change your own email address from your profile settings."
+        } else {
+            "You cannot change another administrator's email address."
+        };
+        return Err(crate::http::handlers::invalid("email", message));
+    }
+
+    if email_changed {
+        update!(target {
+            name: input.name,
+            email: email,
+            email_verified_at: None,
+        })
+        .await?;
+        user_sessions::revoke_all(target.id, None).await?;
+        verification.send_link(&target).await?;
+    } else {
+        update!(target { name: input.name, email: email }).await?;
+    }
+    api_keys::flush_cache_for_user(target.id).await?;
+
+    Ok(success("User updated."))
+}
+
+pub async fn suspend(acting: Authenticated<User>, mut target: User) -> laravel::Result<Redirect> {
+    if target.id == acting.id {
+        return Ok(back_with_error("suspend", "You cannot suspend yourself."));
+    }
+
+    update!(target { suspended_at: laravel::now() }).await?;
+    api_keys::flush_cache_for_user(target.id).await?;
+
+    Ok(success(format!("{} has been suspended.", target.name)))
+}
+
+pub async fn unsuspend(mut target: User) -> laravel::Result<Redirect> {
+    update!(target { suspended_at: None::<laravel::time::Timestamp> }).await?;
+    api_keys::flush_cache_for_user(target.id).await?;
+
+    Ok(success(format!("{} has been unsuspended.", target.name)))
+}
+
+/// Signs in as a regular, active user. The admin's session is invalidated first, so nothing it
+/// held (a password confirmation, an intended URL, recent servers) carries over, and the admin's
+/// remember cookie is dropped.
+pub async fn impersonate(
+    auth: Auth<User>,
+    acting: Authenticated<User>,
+    session: Session,
+    target: User,
+) -> laravel::Result<Response> {
+    let refusal = if session.has(IMPERSONATOR_KEY) {
+        Some("You are already impersonating a user.")
+    } else if target.id == acting.id {
+        Some("You cannot impersonate yourself.")
+    } else if target.is_admin {
+        Some("You cannot impersonate another administrator.")
+    } else if target.is_suspended() {
+        Some("You cannot impersonate a suspended user.")
+    } else {
+        None
+    };
+    if let Some(message) = refusal {
+        return Ok(back_with_error("impersonate", message).into_response());
+    }
+
+    let impersonator_id = acting.id;
+    session.invalidate()?;
+    auth.login(&target).await?;
+    session.put(IMPERSONATOR_KEY, impersonator_id);
+    session.regenerate_token()?;
+
+    Ok(inertia::location(path("home", &[]))?.without_cookie(REMEMBER_COOKIE))
+}
+
+/// Ends an impersonation and signs the admin back in, or signs out when the admin behind it is
+/// gone, demoted or suspended. Either way the impersonated user's remember token stays, so their
+/// own devices keep working.
+pub async fn stop_impersonating(auth: Auth<User>, session: Session) -> laravel::Result<Response> {
+    let Some(admin_id) = session.pull::<i64>(IMPERSONATOR_KEY) else {
+        return Ok(redirect!(crate::http::handlers::home::index).into_response());
+    };
+
+    let admin = User::find(admin_id).await?;
+    let Some(admin) = admin.filter(|admin| admin.is_admin && !admin.is_suspended()) else {
+        session.invalidate()?;
+        session.regenerate_token()?;
+        return Ok(inertia::location(path("login", &[]))?.without_cookie(REMEMBER_COOKIE));
+    };
+
+    session.invalidate()?;
+    auth.login(&admin).await?;
+    session.regenerate_token()?;
+
+    Ok(inertia::location(path("admin.users.index", &[]))?.into_response())
+}
+
+pub async fn destroy(acting: Authenticated<User>, target: User) -> laravel::Result<Redirect> {
+    if target.id == acting.id {
+        return Ok(back_with_error("delete", "You cannot delete yourself."));
+    }
+
+    let result = user_deletion::delete_by_ids(&[target.id]).await?;
+    let response = success(format!("{} has been deleted.", target.name));
+    if result.remote_failures > 0 {
+        return Ok(response.with(
+            "warning",
+            "Some servers owned by this user could not be removed from skyportd automatically. They may still exist on the node until reconciled.",
+        ));
+    }
+
+    Ok(response)
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct BulkDestroyUsers {
+    #[validate(required, each(exists(User::id)))]
+    ids: Vec<i64>,
+}
+
+/// Deletes the chosen users, never the admin doing it.
+pub async fn bulk_destroy(
+    acting: Authenticated<User>,
+    Valid(input): Valid<BulkDestroyUsers>,
+) -> laravel::Result<Redirect> {
+    let ids: Vec<i64> = input.ids.into_iter().filter(|id| *id != acting.id).collect();
+
+    let result = user_deletion::delete_by_ids(&ids).await?;
+    let response = success(format!("{} deleted.", counted(result.deleted_users, "user", "users")));
+    if result.remote_failures > 0 {
+        return Ok(response.with(
+            "warning",
+            "Some servers owned by the deleted users could not be removed from skyportd automatically. They may still exist on the node until reconciled.",
+        ));
+    }
+
+    Ok(response)
+}
