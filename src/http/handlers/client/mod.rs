@@ -5,6 +5,7 @@
 pub mod allocations;
 pub mod backups;
 pub mod console;
+pub mod databases;
 pub mod files;
 pub mod firewall;
 pub mod interconnect;

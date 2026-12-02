@@ -5,7 +5,7 @@
 use laravel::http::middleware::{LimitBody, LimitUploads};
 use laravel::routing::Router;
 
-use crate::http::handlers::client::{self, allocations, backups, console, files, firewall, interconnect, settings, workflows};
+use crate::http::handlers::client::{self, allocations, backups, console, databases, files, firewall, interconnect, settings, workflows};
 use crate::http::middleware::{ClientLimiter, throttle_client};
 
 pub fn routes(route: &mut Router) {
@@ -38,6 +38,15 @@ pub fn routes(route: &mut Router) {
         route.post(&format!("{backup_pages}/{{backup}}/restore"), backups::restore);
         route.get(&format!("{backup_pages}/{{backup}}/download"), backups::download);
         route.delete(&format!("{backup_pages}/{{backup}}"), backups::destroy);
+        let database_pages = "/server/{server}/databases";
+        route.get(database_pages, databases::index);
+        route
+            .post(database_pages, databases::store)
+            .middleware(throttle_client(ClientLimiter::Databases));
+        route.post(&format!("{database_pages}/{{database}}/rotate-password"), databases::rotate_password);
+        route
+            .delete(&format!("{database_pages}/{{database}}"), databases::destroy)
+            .middleware(throttle_client(ClientLimiter::Databases));
         route.get("/server/{server}/settings", settings::show);
         route.patch("/server/{server}/settings/general", settings::update_general);
         route.patch("/server/{server}/settings/startup", settings::update_startup);

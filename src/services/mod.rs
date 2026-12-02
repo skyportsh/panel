@@ -9,6 +9,7 @@ pub mod server_access;
 pub mod server_allocations;
 pub mod server_backups;
 pub mod server_configuration;
+pub mod server_databases;
 pub mod server_interconnects;
 pub mod server_power;
 pub mod server_subusers;
