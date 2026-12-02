@@ -38,7 +38,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     if !tx.schema().has_column("users", "is_admin").await? {
         tx.schema()
             .alter("users", |table| {
-                table.boolean("is_admin").default(false).after("password");
+                table.boolean("is_admin").default("0").after("password");
             })
             .await?;
     }

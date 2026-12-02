@@ -34,10 +34,10 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                     table.string(column).nullable().after("startup_command_override");
                 }
                 "backup_limit" => {
-                    table.integer(column).unsigned().default(0).after("disk_mib");
+                    table.integer(column).unsigned().default("0").after("disk_mib");
                 }
                 "allocation_limit" => {
-                    table.integer(column).unsigned().default(0).after("backup_limit");
+                    table.integer(column).unsigned().default("0").after("backup_limit");
                 }
                 _ => {
                     table.text(column).nullable().after("status");

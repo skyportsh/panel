@@ -7,6 +7,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 
     tx.schema()
         .create("server_transfers", |table| {
+            table.charset("utf8mb4");
+            table.collation("utf8mb4_unicode_ci");
             table.id();
             table.foreign_id("server_id").constrained().cascade_on_delete();
             table.foreign_id("source_node_id").references("nodes").cascade_on_delete();

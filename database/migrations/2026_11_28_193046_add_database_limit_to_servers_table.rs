@@ -7,7 +7,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 
     tx.schema()
         .alter("servers", |table| {
-            table.integer("database_limit").unsigned().default(0).after("allocation_limit");
+            table.integer("database_limit").unsigned().default("0").after("allocation_limit");
         })
         .await
 }

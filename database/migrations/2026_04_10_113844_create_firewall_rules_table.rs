@@ -7,6 +7,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 
     tx.schema()
         .create("firewall_rules", |table| {
+            table.charset("utf8mb4");
+            table.collation("utf8mb4_unicode_ci");
             table.id();
             table.foreign_id("server_id").constrained().cascade_on_delete();
             table.string("direction");

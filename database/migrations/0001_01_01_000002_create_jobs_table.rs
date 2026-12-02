@@ -5,6 +5,8 @@ use laravel::db::AnyTransaction;
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("jobs", |table| {
+            table.charset("utf8mb4");
+            table.collation("utf8mb4_unicode_ci");
             table.id();
             table.string("queue").index();
             table.long_text("payload");
@@ -17,6 +19,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 
     tx.schema()
         .create("job_batches", |table| {
+            table.charset("utf8mb4");
+            table.collation("utf8mb4_unicode_ci");
             table.string("id").primary();
             table.string("name");
             table.integer("total_jobs");
@@ -32,6 +36,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 
     tx.schema()
         .create("failed_jobs", |table| {
+            table.charset("utf8mb4");
+            table.collation("utf8mb4_unicode_ci");
             table.id();
             table.string("uuid").unique();
             table.text("connection");

@@ -4,6 +4,8 @@ use laravel::db::AnyTransaction;
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("users", |table| {
+            table.charset("utf8mb4");
+            table.collation("utf8mb4_unicode_ci");
             table.id();
             table.string("name");
             table.string("email").unique();
@@ -16,6 +18,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 
     tx.schema()
         .create("password_reset_tokens", |table| {
+            table.charset("utf8mb4");
+            table.collation("utf8mb4_unicode_ci");
             table.string("email").primary();
             table.string("token");
             table.timestamp("created_at").nullable();
@@ -25,6 +29,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     // The PHP session table: `last_activity` is a Unix timestamp, read by `crate::session`.
     tx.schema()
         .create("sessions", |table| {
+            table.charset("utf8mb4");
+            table.collation("utf8mb4_unicode_ci");
             table.string("id").primary();
             table.foreign_id("user_id").nullable().index();
             table.string("ip_address").length(45).nullable();

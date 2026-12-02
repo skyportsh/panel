@@ -1,0 +1,417 @@
+allocations allocations_node_id_bind_ip_port_unique UNIQUE (node_id, bind_ip, port)
+allocations allocations_node_id_foreign FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE CASCADE
+allocations allocations_pkey PRIMARY KEY (id)
+allocations allocations_server_id_foreign FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE SET NULL
+allocations index UNIQUE btree (id) name=allocations_pkey
+allocations index UNIQUE btree (node_id, bind_ip, port) name=allocations_node_id_bind_ip_port_unique
+allocations index btree (node_id, server_id, port) name=allocations_node_server_port_idx
+allocations index btree (server_id) name=allocations_server_id_index
+allocations.bind_ip character varying(255) null=NO default='0.0.0.0'::character varying
+allocations.created_at timestamp without time zone null=YES default=NULL
+allocations.id bigint null=NO default=nextval('allocations_id_seq'::regclass)
+allocations.ip_alias character varying(255) null=YES default=NULL
+allocations.node_id bigint null=NO default=NULL
+allocations.port integer null=NO default=NULL
+allocations.server_id bigint null=YES default=NULL
+allocations.updated_at timestamp without time zone null=YES default=NULL
+api_keys api_keys_identifier_unique UNIQUE (identifier)
+api_keys api_keys_parent_id_foreign FOREIGN KEY (parent_id) REFERENCES api_keys(id) ON DELETE CASCADE
+api_keys api_keys_pkey PRIMARY KEY (id)
+api_keys api_keys_token_hash_unique UNIQUE (token_hash)
+api_keys api_keys_user_id_foreign FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+api_keys index UNIQUE btree (id) name=api_keys_pkey
+api_keys index UNIQUE btree (identifier) name=api_keys_identifier_unique
+api_keys index UNIQUE btree (token_hash) name=api_keys_token_hash_unique
+api_keys index btree (expires_at) name=api_keys_expires_at_index
+api_keys index btree (parent_id) name=api_keys_parent_id_index
+api_keys index btree (revoked_at) name=api_keys_revoked_at_index
+api_keys index btree (user_id, type, created_at) name=api_keys_user_id_type_created_at_index
+api_keys.allowed_ips json null=YES default=NULL
+api_keys.allowed_servers json null=YES default=NULL
+api_keys.created_at timestamp without time zone null=YES default=NULL
+api_keys.expires_at timestamp without time zone null=YES default=NULL
+api_keys.id bigint null=NO default=nextval('api_keys_id_seq'::regclass)
+api_keys.identifier character varying(16) null=NO default=NULL
+api_keys.last_used_at timestamp without time zone null=YES default=NULL
+api_keys.last_used_ip character varying(45) null=YES default=NULL
+api_keys.name character varying(120) null=NO default=NULL
+api_keys.parent_id bigint null=YES default=NULL
+api_keys.permissions json null=NO default=NULL
+api_keys.rate_limit smallint null=YES default=NULL
+api_keys.revoked_at timestamp without time zone null=YES default=NULL
+api_keys.token_hash character varying(64) null=NO default=NULL
+api_keys.type character varying(20) null=NO default=NULL
+api_keys.updated_at timestamp without time zone null=YES default=NULL
+api_keys.user_id bigint null=NO default=NULL
+app_settings app_settings_key_unique UNIQUE (key)
+app_settings app_settings_pkey PRIMARY KEY (id)
+app_settings index UNIQUE btree (id) name=app_settings_pkey
+app_settings index UNIQUE btree (key) name=app_settings_key_unique
+app_settings.created_at timestamp without time zone null=YES default=NULL
+app_settings.id bigint null=NO default=nextval('app_settings_id_seq'::regclass)
+app_settings.key character varying(255) null=NO default=NULL
+app_settings.updated_at timestamp without time zone null=YES default=NULL
+app_settings.value text null=YES default=NULL
+backups backups_pkey PRIMARY KEY (id)
+backups backups_server_id_foreign FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+backups backups_uuid_unique UNIQUE (uuid)
+backups index UNIQUE btree (id) name=backups_pkey
+backups index UNIQUE btree (uuid) name=backups_uuid_unique
+backups index btree (server_id, created_at) name=backups_server_created_idx
+backups index btree (server_id, status) name=backups_server_id_status_index
+backups.checksum character varying(255) null=YES default=NULL
+backups.completed_at timestamp without time zone null=YES default=NULL
+backups.created_at timestamp without time zone null=YES default=NULL
+backups.error text null=YES default=NULL
+backups.id bigint null=NO default=nextval('backups_id_seq'::regclass)
+backups.name character varying(255) null=NO default=NULL
+backups.server_id bigint null=NO default=NULL
+backups.size_bytes bigint null=NO default='0'::bigint
+backups.status character varying(255) null=NO default='creating'::character varying
+backups.updated_at timestamp without time zone null=YES default=NULL
+backups.uuid uuid null=NO default=NULL
+cache cache_pkey PRIMARY KEY (key)
+cache index UNIQUE btree (key) name=cache_pkey
+cache index btree (expiration) name=cache_expiration_index
+cache.expiration integer null=NO default=NULL
+cache.key character varying(255) null=NO default=NULL
+cache.value text null=NO default=NULL
+cache_locks cache_locks_pkey PRIMARY KEY (key)
+cache_locks index UNIQUE btree (key) name=cache_locks_pkey
+cache_locks index btree (expiration) name=cache_locks_expiration_index
+cache_locks.expiration integer null=NO default=NULL
+cache_locks.key character varying(255) null=NO default=NULL
+cache_locks.owner character varying(255) null=NO default=NULL
+cargos cargos_name_unique UNIQUE (name)
+cargos cargos_pkey PRIMARY KEY (id)
+cargos cargos_slug_unique UNIQUE (slug)
+cargos index UNIQUE btree (id) name=cargos_pkey
+cargos index UNIQUE btree (name) name=cargos_name_unique
+cargos index UNIQUE btree (slug) name=cargos_slug_unique
+cargos.author character varying(255) null=NO default=NULL
+cargos.cargofile text null=NO default=NULL
+cargos.config_files text null=YES default=NULL
+cargos.config_logs text null=YES default=NULL
+cargos.config_startup text null=YES default=NULL
+cargos.config_stop character varying(255) null=YES default=NULL
+cargos.created_at timestamp without time zone null=YES default=NULL
+cargos.definition json null=NO default=NULL
+cargos.description text null=YES default=NULL
+cargos.docker_images json null=YES default=NULL
+cargos.features json null=YES default=NULL
+cargos.file_denylist json null=YES default=NULL
+cargos.file_hidden_list json null=YES default=NULL
+cargos.id bigint null=NO default=nextval('cargos_id_seq'::regclass)
+cargos.install_container character varying(255) null=YES default=NULL
+cargos.install_entrypoint character varying(255) null=YES default=NULL
+cargos.install_script text null=YES default=NULL
+cargos.name character varying(255) null=NO default=NULL
+cargos.requires_privileged boolean null=NO default=false
+cargos.slug character varying(255) null=NO default=NULL
+cargos.source_type character varying(255) null=NO default='native'::character varying
+cargos.startup_command text null=YES default=NULL
+cargos.updated_at timestamp without time zone null=YES default=NULL
+cargos.variables json null=YES default=NULL
+database_hosts database_hosts_node_id_foreign FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE SET NULL
+database_hosts database_hosts_pkey PRIMARY KEY (id)
+database_hosts index UNIQUE btree (id) name=database_hosts_pkey
+database_hosts.created_at timestamp without time zone null=YES default=NULL
+database_hosts.host character varying(253) null=NO default=NULL
+database_hosts.id bigint null=NO default=nextval('database_hosts_id_seq'::regclass)
+database_hosts.max_databases integer null=YES default=NULL
+database_hosts.name character varying(255) null=NO default=NULL
+database_hosts.node_id bigint null=YES default=NULL
+database_hosts.password text null=NO default=NULL
+database_hosts.port integer null=NO default=3306
+database_hosts.updated_at timestamp without time zone null=YES default=NULL
+database_hosts.username character varying(255) null=NO default=NULL
+failed_jobs failed_jobs_pkey PRIMARY KEY (id)
+failed_jobs failed_jobs_uuid_unique UNIQUE (uuid)
+failed_jobs index UNIQUE btree (id) name=failed_jobs_pkey
+failed_jobs index UNIQUE btree (uuid) name=failed_jobs_uuid_unique
+failed_jobs.connection text null=NO default=NULL
+failed_jobs.exception text null=NO default=NULL
+failed_jobs.failed_at timestamp without time zone null=NO default=CURRENT_TIMESTAMP
+failed_jobs.id bigint null=NO default=nextval('failed_jobs_id_seq'::regclass)
+failed_jobs.payload text null=NO default=NULL
+failed_jobs.queue text null=NO default=NULL
+failed_jobs.uuid character varying(255) null=NO default=NULL
+firewall_rules firewall_rules_pkey PRIMARY KEY (id)
+firewall_rules firewall_rules_server_id_foreign FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+firewall_rules index UNIQUE btree (id) name=firewall_rules_pkey
+firewall_rules index btree (server_id, direction) name=firewall_rules_server_id_direction_index
+firewall_rules.action character varying(255) null=NO default=NULL
+firewall_rules.created_at timestamp without time zone null=YES default=NULL
+firewall_rules.direction character varying(255) null=NO default=NULL
+firewall_rules.id bigint null=NO default=nextval('firewall_rules_id_seq'::regclass)
+firewall_rules.notes character varying(255) null=YES default=NULL
+firewall_rules.port_end integer null=YES default=NULL
+firewall_rules.port_start integer null=YES default=NULL
+firewall_rules.protocol character varying(255) null=NO default=NULL
+firewall_rules.server_id bigint null=NO default=NULL
+firewall_rules.source character varying(255) null=NO default='0.0.0.0/0'::character varying
+firewall_rules.updated_at timestamp without time zone null=YES default=NULL
+interconnect_server index UNIQUE btree (id) name=interconnect_server_pkey
+interconnect_server index UNIQUE btree (interconnect_id, server_id) name=interconnect_server_interconnect_id_server_id_unique
+interconnect_server interconnect_server_interconnect_id_foreign FOREIGN KEY (interconnect_id) REFERENCES interconnects(id) ON DELETE CASCADE
+interconnect_server interconnect_server_interconnect_id_server_id_unique UNIQUE (interconnect_id, server_id)
+interconnect_server interconnect_server_pkey PRIMARY KEY (id)
+interconnect_server interconnect_server_server_id_foreign FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+interconnect_server.created_at timestamp without time zone null=YES default=NULL
+interconnect_server.id bigint null=NO default=nextval('interconnect_server_id_seq'::regclass)
+interconnect_server.interconnect_id bigint null=NO default=NULL
+interconnect_server.server_id bigint null=NO default=NULL
+interconnect_server.updated_at timestamp without time zone null=YES default=NULL
+interconnects index UNIQUE btree (id) name=interconnects_pkey
+interconnects index UNIQUE btree (user_id, node_id, name) name=interconnects_user_id_node_id_name_unique
+interconnects interconnects_node_id_foreign FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE CASCADE
+interconnects interconnects_pkey PRIMARY KEY (id)
+interconnects interconnects_user_id_foreign FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+interconnects interconnects_user_id_node_id_name_unique UNIQUE (user_id, node_id, name)
+interconnects.created_at timestamp without time zone null=YES default=NULL
+interconnects.id bigint null=NO default=nextval('interconnects_id_seq'::regclass)
+interconnects.name character varying(255) null=NO default=NULL
+interconnects.node_id bigint null=NO default=NULL
+interconnects.updated_at timestamp without time zone null=YES default=NULL
+interconnects.user_id bigint null=NO default=NULL
+job_batches index UNIQUE btree (id) name=job_batches_pkey
+job_batches job_batches_pkey PRIMARY KEY (id)
+job_batches.cancelled_at integer null=YES default=NULL
+job_batches.created_at integer null=NO default=NULL
+job_batches.failed_job_ids text null=NO default=NULL
+job_batches.failed_jobs integer null=NO default=NULL
+job_batches.finished_at integer null=YES default=NULL
+job_batches.id character varying(255) null=NO default=NULL
+job_batches.name character varying(255) null=NO default=NULL
+job_batches.options text null=YES default=NULL
+job_batches.pending_jobs integer null=NO default=NULL
+job_batches.total_jobs integer null=NO default=NULL
+jobs index UNIQUE btree (id) name=jobs_pkey
+jobs index btree (queue) name=jobs_queue_index
+jobs jobs_pkey PRIMARY KEY (id)
+jobs.attempts smallint null=NO default=NULL
+jobs.available_at integer null=NO default=NULL
+jobs.created_at integer null=NO default=NULL
+jobs.id bigint null=NO default=nextval('jobs_id_seq'::regclass)
+jobs.payload text null=NO default=NULL
+jobs.queue character varying(255) null=NO default=NULL
+jobs.reserved_at integer null=YES default=NULL
+locations index UNIQUE btree (id) name=locations_pkey
+locations index UNIQUE btree (name) name=locations_name_unique
+locations locations_name_unique UNIQUE (name)
+locations locations_pkey PRIMARY KEY (id)
+locations.country character varying(255) null=NO default=NULL
+locations.created_at timestamp without time zone null=YES default=NULL
+locations.id bigint null=NO default=nextval('locations_id_seq'::regclass)
+locations.name character varying(255) null=NO default=NULL
+locations.updated_at timestamp without time zone null=YES default=NULL
+node_credentials index UNIQUE btree (daemon_secret_hash) name=node_credentials_daemon_secret_hash_unique
+node_credentials index UNIQUE btree (enrollment_token_hash) name=node_credentials_enrollment_token_hash_unique
+node_credentials index UNIQUE btree (id) name=node_credentials_pkey
+node_credentials index UNIQUE btree (node_id) name=node_credentials_node_id_unique
+node_credentials node_credentials_daemon_secret_hash_unique UNIQUE (daemon_secret_hash)
+node_credentials node_credentials_enrollment_token_hash_unique UNIQUE (enrollment_token_hash)
+node_credentials node_credentials_node_id_foreign FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE CASCADE
+node_credentials node_credentials_node_id_unique UNIQUE (node_id)
+node_credentials node_credentials_pkey PRIMARY KEY (id)
+node_credentials.created_at timestamp without time zone null=YES default=NULL
+node_credentials.daemon_callback_token text null=YES default=NULL
+node_credentials.daemon_secret_hash character varying(64) null=YES default=NULL
+node_credentials.daemon_secret_issued_at timestamp without time zone null=YES default=NULL
+node_credentials.enrollment_expires_at timestamp without time zone null=YES default=NULL
+node_credentials.enrollment_token_hash character varying(64) null=YES default=NULL
+node_credentials.enrollment_used_at timestamp without time zone null=YES default=NULL
+node_credentials.id bigint null=NO default=nextval('node_credentials_id_seq'::regclass)
+node_credentials.node_id bigint null=NO default=NULL
+node_credentials.updated_at timestamp without time zone null=YES default=NULL
+nodes index UNIQUE btree (fqdn) name=nodes_fqdn_unique
+nodes index UNIQUE btree (id) name=nodes_pkey
+nodes index UNIQUE btree (name) name=nodes_name_unique
+nodes nodes_fqdn_unique UNIQUE (fqdn)
+nodes nodes_location_id_foreign FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE CASCADE
+nodes nodes_name_unique UNIQUE (name)
+nodes nodes_pkey PRIMARY KEY (id)
+nodes.created_at timestamp without time zone null=YES default=NULL
+nodes.daemon_port integer null=NO default=2800
+nodes.daemon_uuid character varying(255) null=YES default=NULL
+nodes.daemon_version character varying(255) null=YES default=NULL
+nodes.enrolled_at timestamp without time zone null=YES default=NULL
+nodes.fqdn character varying(255) null=NO default=NULL
+nodes.id bigint null=NO default=nextval('nodes_id_seq'::regclass)
+nodes.last_seen_at timestamp without time zone null=YES default=NULL
+nodes.location_id bigint null=NO default=NULL
+nodes.name character varying(255) null=NO default=NULL
+nodes.sftp_port integer null=NO default=3128
+nodes.status character varying(255) null=NO default='draft'::character varying
+nodes.system_info json null=YES default=NULL
+nodes.updated_at timestamp without time zone null=YES default=NULL
+nodes.use_ssl boolean null=NO default=false
+passkeys index UNIQUE btree (credential_id) name=passkeys_credential_id_unique
+passkeys index UNIQUE btree (id) name=passkeys_pkey
+passkeys passkeys_credential_id_unique UNIQUE (credential_id)
+passkeys passkeys_pkey PRIMARY KEY (id)
+passkeys passkeys_user_id_foreign FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+passkeys.aaguid character varying(255) null=YES default=NULL
+passkeys.counter bigint null=NO default='0'::bigint
+passkeys.created_at timestamp without time zone null=YES default=NULL
+passkeys.credential_id character varying(255) null=NO default=NULL
+passkeys.id bigint null=NO default=nextval('passkeys_id_seq'::regclass)
+passkeys.last_used_at timestamp without time zone null=YES default=NULL
+passkeys.name character varying(255) null=NO default=NULL
+passkeys.public_key text null=NO default=NULL
+passkeys.transports json null=YES default=NULL
+passkeys.updated_at timestamp without time zone null=YES default=NULL
+passkeys.user_id bigint null=NO default=NULL
+password_reset_tokens index UNIQUE btree (email) name=password_reset_tokens_pkey
+password_reset_tokens password_reset_tokens_pkey PRIMARY KEY (email)
+password_reset_tokens.created_at timestamp without time zone null=YES default=NULL
+password_reset_tokens.email character varying(255) null=NO default=NULL
+password_reset_tokens.token character varying(255) null=NO default=NULL
+server_databases index UNIQUE btree (database_host_id, database) name=server_databases_database_host_id_database_unique
+server_databases index UNIQUE btree (database_host_id, username) name=server_databases_database_host_id_username_unique
+server_databases index UNIQUE btree (id) name=server_databases_pkey
+server_databases index btree (server_id) name=server_databases_server_id_index
+server_databases server_databases_database_host_id_database_unique UNIQUE (database_host_id, database)
+server_databases server_databases_database_host_id_foreign FOREIGN KEY (database_host_id) REFERENCES database_hosts(id) ON DELETE RESTRICT
+server_databases server_databases_database_host_id_username_unique UNIQUE (database_host_id, username)
+server_databases server_databases_pkey PRIMARY KEY (id)
+server_databases server_databases_server_id_foreign FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+server_databases.created_at timestamp without time zone null=YES default=NULL
+server_databases.database character varying(64) null=NO default=NULL
+server_databases.database_host_id bigint null=NO default=NULL
+server_databases.id bigint null=NO default=nextval('server_databases_id_seq'::regclass)
+server_databases.name character varying(48) null=NO default=NULL
+server_databases.password text null=NO default=NULL
+server_databases.remote character varying(255) null=NO default='%'::character varying
+server_databases.server_id bigint null=NO default=NULL
+server_databases.updated_at timestamp without time zone null=YES default=NULL
+server_databases.username character varying(32) null=NO default=NULL
+server_transfers index UNIQUE btree (id) name=server_transfers_pkey
+server_transfers index btree (server_id, status) name=server_transfers_server_id_status_index
+server_transfers server_transfers_pkey PRIMARY KEY (id)
+server_transfers server_transfers_server_id_foreign FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+server_transfers server_transfers_source_node_id_foreign FOREIGN KEY (source_node_id) REFERENCES nodes(id) ON DELETE CASCADE
+server_transfers server_transfers_target_allocation_id_foreign FOREIGN KEY (target_allocation_id) REFERENCES allocations(id) ON DELETE CASCADE
+server_transfers server_transfers_target_node_id_foreign FOREIGN KEY (target_node_id) REFERENCES nodes(id) ON DELETE CASCADE
+server_transfers.archive_sha256 character varying(64) null=YES default=NULL
+server_transfers.archive_size_bytes bigint null=YES default=NULL
+server_transfers.bytes_done bigint null=YES default=NULL
+server_transfers.bytes_per_second bigint null=YES default=NULL
+server_transfers.bytes_total bigint null=YES default=NULL
+server_transfers.created_at timestamp without time zone null=YES default=NULL
+server_transfers.error text null=YES default=NULL
+server_transfers.id bigint null=NO default=nextval('server_transfers_id_seq'::regclass)
+server_transfers.progress integer null=YES default=NULL
+server_transfers.server_id bigint null=NO default=NULL
+server_transfers.source_cleaned_at timestamp without time zone null=YES default=NULL
+server_transfers.source_cleanup_attempts smallint null=NO default='0'::smallint
+server_transfers.source_cleanup_error text null=YES default=NULL
+server_transfers.source_cleanup_outcome character varying(16) null=YES default=NULL
+server_transfers.source_node_id bigint null=NO default=NULL
+server_transfers.status character varying(255) null=NO default='archiving'::character varying
+server_transfers.target_allocation_id bigint null=NO default=NULL
+server_transfers.target_node_id bigint null=NO default=NULL
+server_transfers.target_prepared_at timestamp without time zone null=YES default=NULL
+server_transfers.updated_at timestamp without time zone null=YES default=NULL
+server_users index UNIQUE btree (id) name=server_users_pkey
+server_users index UNIQUE btree (server_id, email) name=server_users_server_id_email_unique
+server_users index UNIQUE btree (server_id, user_id) name=server_users_server_id_user_id_unique
+server_users index btree (user_id, server_id) name=server_users_user_server_idx
+server_users server_users_pkey PRIMARY KEY (id)
+server_users server_users_server_id_email_unique UNIQUE (server_id, email)
+server_users server_users_server_id_foreign FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+server_users server_users_server_id_user_id_unique UNIQUE (server_id, user_id)
+server_users server_users_user_id_foreign FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+server_users.created_at timestamp without time zone null=YES default=NULL
+server_users.email character varying(255) null=NO default=NULL
+server_users.id bigint null=NO default=nextval('server_users_id_seq'::regclass)
+server_users.permissions json null=NO default=NULL
+server_users.server_id bigint null=NO default=NULL
+server_users.updated_at timestamp without time zone null=YES default=NULL
+server_users.user_id bigint null=YES default=NULL
+servers index UNIQUE btree (id) name=servers_pkey
+servers index btree (name) name=servers_name_index
+servers index btree (node_id, status) name=servers_node_status_idx
+servers index btree (status) name=servers_status_index
+servers index btree (updated_at) name=servers_updated_at_idx
+servers index btree (user_id, status) name=servers_user_status_idx
+servers servers_allocation_id_foreign FOREIGN KEY (allocation_id) REFERENCES allocations(id) ON DELETE SET NULL
+servers servers_cargo_id_foreign FOREIGN KEY (cargo_id) REFERENCES cargos(id) ON DELETE CASCADE
+servers servers_node_id_foreign FOREIGN KEY (node_id) REFERENCES nodes(id) ON DELETE CASCADE
+servers servers_pkey PRIMARY KEY (id)
+servers servers_user_id_foreign FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+servers.allocation_id bigint null=YES default=NULL
+servers.allocation_limit integer null=YES default=NULL
+servers.backup_limit integer null=NO default=0
+servers.cargo_id bigint null=NO default=NULL
+servers.cpu_limit integer null=NO default=0
+servers.created_at timestamp without time zone null=YES default=NULL
+servers.database_limit integer null=NO default=0
+servers.disk_mib integer null=NO default=NULL
+servers.docker_image character varying(255) null=YES default=NULL
+servers.docker_image_override character varying(500) null=YES default=NULL
+servers.id bigint null=NO default=nextval('servers_id_seq'::regclass)
+servers.last_error text null=YES default=NULL
+servers.memory_mib integer null=NO default=NULL
+servers.name character varying(255) null=NO default=NULL
+servers.node_id bigint null=NO default=NULL
+servers.startup_command_override text null=YES default=NULL
+servers.status character varying(255) null=NO default='pending'::character varying
+servers.updated_at timestamp without time zone null=YES default=NULL
+servers.user_id bigint null=NO default=NULL
+servers.variables json null=YES default=NULL
+sessions index UNIQUE btree (id) name=sessions_pkey
+sessions index btree (last_activity) name=sessions_last_activity_index
+sessions index btree (user_id) name=sessions_user_id_index
+sessions sessions_pkey PRIMARY KEY (id)
+sessions.id character varying(255) null=NO default=NULL
+sessions.ip_address character varying(45) null=YES default=NULL
+sessions.last_activity integer null=NO default=NULL
+sessions.payload text null=NO default=NULL
+sessions.user_agent text null=YES default=NULL
+sessions.user_id bigint null=YES default=NULL
+user_activities index UNIQUE btree (id) name=user_activities_pkey
+user_activities index btree (created_at) name=user_activities_created_at_idx
+user_activities index btree (route_name, created_at) name=user_activities_route_created_idx
+user_activities index btree (user_id, created_at) name=user_activities_user_id_created_at_index
+user_activities user_activities_pkey PRIMARY KEY (id)
+user_activities user_activities_user_id_foreign FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+user_activities.action character varying(255) null=NO default=NULL
+user_activities.context json null=YES default=NULL
+user_activities.created_at timestamp without time zone null=YES default=NULL
+user_activities.id bigint null=NO default=nextval('user_activities_id_seq'::regclass)
+user_activities.method character varying(10) null=NO default=NULL
+user_activities.path character varying(255) null=NO default=NULL
+user_activities.route_name character varying(255) null=YES default=NULL
+user_activities.status_code smallint null=YES default=NULL
+user_activities.updated_at timestamp without time zone null=YES default=NULL
+user_activities.user_agent text null=YES default=NULL
+user_activities.user_id bigint null=NO default=NULL
+users index UNIQUE btree (email) name=users_email_unique
+users index UNIQUE btree (id) name=users_pkey
+users users_email_unique UNIQUE (email)
+users users_pkey PRIMARY KEY (id)
+users.created_at timestamp without time zone null=YES default=NULL
+users.email character varying(255) null=NO default=NULL
+users.email_verified_at timestamp without time zone null=YES default=NULL
+users.id bigint null=NO default=nextval('users_id_seq'::regclass)
+users.is_admin boolean null=NO default=false
+users.name character varying(255) null=NO default=NULL
+users.password character varying(255) null=NO default=NULL
+users.remember_token character varying(100) null=YES default=NULL
+users.suspended_at timestamp without time zone null=YES default=NULL
+users.two_factor_confirmed_at timestamp without time zone null=YES default=NULL
+users.two_factor_recovery_codes text null=YES default=NULL
+users.two_factor_secret text null=YES default=NULL
+users.updated_at timestamp without time zone null=YES default=NULL
+workflows index UNIQUE btree (id) name=workflows_pkey
+workflows workflows_pkey PRIMARY KEY (id)
+workflows workflows_server_id_foreign FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+workflows.created_at timestamp without time zone null=YES default=NULL
+workflows.edges json null=NO default=NULL
+workflows.enabled boolean null=NO default=true
+workflows.id bigint null=NO default=nextval('workflows_id_seq'::regclass)
+workflows.name character varying(255) null=NO default=NULL
+workflows.nodes json null=NO default=NULL
+workflows.server_id bigint null=NO default=NULL
+workflows.updated_at timestamp without time zone null=YES default=NULL
