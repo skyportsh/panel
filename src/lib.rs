@@ -1,6 +1,7 @@
 mod app;
 pub mod config;
 pub mod console;
+pub mod daemon;
 pub mod drivers;
 pub mod http;
 pub mod models;

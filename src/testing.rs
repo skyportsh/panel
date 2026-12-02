@@ -70,3 +70,24 @@ pub fn fake_daemon() -> laravel::http::client::HttpFake {
 pub fn daemon_url(node: &crate::models::Node, path: &str) -> String {
     format!("{}:{}{path}", node.fqdn, node.daemon_port)
 }
+
+/// The bearer token [`enrolled_node`] gives its daemon.
+pub const DAEMON_TOKEN: &str = "daemon-callback-token";
+
+/// A node that has enrolled with skyportd: it has a daemon UUID and a credential whose callback
+/// token is [`DAEMON_TOKEN`], so `daemon::DaemonClient::for_node` can call it.
+pub async fn enrolled_node() -> laravel::Result<crate::models::Node> {
+    use crate::models::{Node, NodeCredential};
+
+    let node = Node::factory()
+        .state(|node, _| node.daemon_uuid(Some("11111111-2222-3333-4444-555555555555".to_owned())))
+        .create()
+        .await?;
+    let node_id = node.id;
+    NodeCredential::factory()
+        .state(move |credential, _| credential.node_id(node_id).daemon_callback_token(Some(DAEMON_TOKEN)))
+        .create()
+        .await?;
+
+    Ok(node)
+}
