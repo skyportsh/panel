@@ -18,7 +18,11 @@ pub struct PhpCacheStore {
 
 impl PhpCacheStore {
     pub fn new(connection: Option<String>, table: impl Into<String>, lock_table: impl Into<String>) -> Self {
-        Self { connection, table: table.into(), lock_table: lock_table.into() }
+        Self {
+            connection,
+            table: table.into(),
+            lock_table: lock_table.into(),
+        }
     }
 
     fn connection(&self) -> laravel::Result<AnyConnection> {

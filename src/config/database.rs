@@ -13,8 +13,10 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 #[config::section]
 fn database(env: &Env) -> Database {
     let settings = DatabaseEnv::read(env);
-    let mut database = Database::default();
-    database.default = settings.connection.clone();
+    let mut database = Database {
+        default: settings.connection.clone(),
+        ..Database::default()
+    };
 
     let mut connection = ConnectionConfig::new(settings.url());
     // The PHP schema stores whole seconds, so keep timestamps at second precision.
@@ -44,7 +46,10 @@ pub struct DatabaseEnv {
 
 impl DatabaseEnv {
     pub fn read(env: &Env) -> Self {
-        let get = |key: &str| env.get::<String>(key).filter(|value| !value.is_empty() && value != "null");
+        let get = |key: &str| {
+            env.get::<String>(key)
+                .filter(|value| !value.is_empty() && value != "null")
+        };
 
         Self {
             connection: get("DB_CONNECTION").unwrap_or_else(|| "sqlite".into()),
@@ -69,7 +74,10 @@ impl DatabaseEnv {
 
         let (scheme, default_port, default_user) = match self.connection.as_str() {
             "sqlite" => {
-                let path = self.database.clone().unwrap_or_else(|| "database/database.sqlite".into());
+                let path = self
+                    .database
+                    .clone()
+                    .unwrap_or_else(|| "database/database.sqlite".into());
                 if path == ":memory:" {
                     return "sqlite::memory:".into();
                 }
@@ -100,7 +108,10 @@ mod tests {
     use super::DatabaseEnv;
 
     fn env(connection: &str) -> DatabaseEnv {
-        DatabaseEnv { connection: connection.into(), ..Default::default() }
+        DatabaseEnv {
+            connection: connection.into(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -112,7 +123,10 @@ mod tests {
 
     #[test]
     fn sqlite_memory() {
-        let settings = DatabaseEnv { database: Some(":memory:".into()), ..env("sqlite") };
+        let settings = DatabaseEnv {
+            database: Some(":memory:".into()),
+            ..env("sqlite")
+        };
         assert_eq!(settings.url(), "sqlite::memory:");
     }
 
@@ -138,7 +152,10 @@ mod tests {
 
     #[test]
     fn db_url_wins() {
-        let settings = DatabaseEnv { url: Some("mysql://a@b/c".into()), ..env("pgsql") };
+        let settings = DatabaseEnv {
+            url: Some("mysql://a@b/c".into()),
+            ..env("pgsql")
+        };
         assert_eq!(settings.url(), "mysql://a@b/c");
     }
 

@@ -55,7 +55,15 @@ mod tests {
 
     #[test]
     fn rejects_other_values() {
-        for value in [r#"i:3;"#, r#"s:4:"abc";"#, r#"s:2:"abc";"#, r#"s:3:"abc""#, "abc", r#"s:x:"abc";"#, ""] {
+        for value in [
+            r#"i:3;"#,
+            r#"s:4:"abc";"#,
+            r#"s:2:"abc";"#,
+            r#"s:3:"abc""#,
+            "abc",
+            r#"s:x:"abc";"#,
+            "",
+        ] {
             assert_eq!(unserialize_string(value), None, "{value}");
         }
     }

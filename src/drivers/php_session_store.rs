@@ -22,7 +22,10 @@ pub struct PhpSessionStore {
 
 impl PhpSessionStore {
     pub fn new(connection: Option<String>, table: impl Into<String>) -> Self {
-        Self { connection, table: table.into() }
+        Self {
+            connection,
+            table: table.into(),
+        }
     }
 
     fn sessions(&self) -> laravel::Result<Builder> {

@@ -5,7 +5,11 @@ use rand::distributions::Alphanumeric;
 
 /// A random alphanumeric string, as Laravel's `Str::random($length)`.
 pub fn alphanumeric(length: usize) -> String {
-    rand::thread_rng().sample_iter(&Alphanumeric).take(length).map(char::from).collect()
+    rand::thread_rng()
+        .sample_iter(&Alphanumeric)
+        .take(length)
+        .map(char::from)
+        .collect()
 }
 
 #[cfg(test)]

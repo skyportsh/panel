@@ -20,10 +20,19 @@ fn app_with_database_drivers() -> Application {
 async fn cache_rows_use_unix_expirations(_app: Application) -> laravel::Result<()> {
     laravel::cache::put("greeting", "hello", 1.minute()).await?;
 
-    assert_eq!(laravel::cache::get::<String>("greeting").await?.as_deref(), Some("hello"));
-    let expiration = db::query!("SELECT expiration FROM cache").scalar::<i64>().await?.unwrap_or_default();
+    assert_eq!(
+        laravel::cache::get::<String>("greeting").await?.as_deref(),
+        Some("hello")
+    );
+    let expiration = db::query!("SELECT expiration FROM cache")
+        .scalar::<i64>()
+        .await?
+        .unwrap_or_default();
     let now = laravel::now().timestamp().as_second();
-    assert!((now + 59..=now + 61).contains(&expiration), "expiration {expiration} isn't a minute from {now}");
+    assert!(
+        (now + 59..=now + 61).contains(&expiration),
+        "expiration {expiration} isn't a minute from {now}"
+    );
 
     Ok(())
 }
@@ -50,8 +59,20 @@ async fn cache_store_operations(_app: Application) -> laravel::Result<()> {
     let store = PhpCacheStore::new(None, "cache", "cache_locks");
     let ttl = Duration::from_secs(60);
 
-    store.put_many(vec![("a".into(), "1".into()), ("b".into(), "2".into()), ("a".into(), "3".into())], ttl).await?;
-    assert_eq!(store.many(&["a".into(), "b".into(), "c".into()]).await?, vec![Some("3".into()), Some("2".into()), None]);
+    store
+        .put_many(
+            vec![
+                ("a".into(), "1".into()),
+                ("b".into(), "2".into()),
+                ("a".into(), "3".into()),
+            ],
+            ttl,
+        )
+        .await?;
+    assert_eq!(
+        store.many(&["a".into(), "b".into(), "c".into()]).await?,
+        vec![Some("3".into()), Some("2".into()), None]
+    );
     assert!(store.many(&[]).await?.is_empty());
 
     assert!(store.compare_and_swap("a", Some("3"), "4".into(), ttl).await?);
@@ -81,16 +102,20 @@ async fn sessions_round_trip_with_integer_activity(app: Application) -> laravel:
     let store = PhpSessionStore::new(None, "sessions");
     let lifetime = Duration::from_secs(120 * 60);
 
-    store.write("abc", "payload".into(), lifetime, &Identity::default(), Write::New).await?;
+    store
+        .write("abc", "payload".into(), lifetime, &Identity::default(), Write::New)
+        .await?;
 
     assert_eq!(store.read("abc", lifetime).await?.as_deref(), Some("payload"));
-    let stored = db::query!("SELECT payload FROM sessions WHERE id = 'abc'").scalar::<String>().await?;
+    let stored = db::query!("SELECT payload FROM sessions WHERE id = 'abc'")
+        .scalar::<String>()
+        .await?;
     assert_eq!(stored.as_deref(), Some("rs1:payload"));
 
     app.travel(121.minutes());
     assert_eq!(store.read("abc", lifetime).await?, None);
     store.collect_garbage(lifetime).await?;
-    app.assert_database_missing("sessions", json!({ "id": "abc" }));
+    app.assert_database_missing("sessions", json!({ "id": "abc" })).await;
 
     Ok(())
 }
@@ -98,9 +123,11 @@ async fn sessions_round_trip_with_integer_activity(app: Application) -> laravel:
 #[laravel::test(app = app_with_database_drivers)]
 async fn php_session_payloads_read_as_missing(_app: Application) -> laravel::Result<()> {
     let now = laravel::now().timestamp().as_second();
-    db::query!("INSERT INTO sessions (id, payload, last_activity) VALUES ('php', 'YToxOntzOjY6Il90b2tlbiI7fQ==', {now})")
-        .insert()
-        .await?;
+    db::query!(
+        "INSERT INTO sessions (id, payload, last_activity) VALUES ('php', 'YToxOntzOjY6Il90b2tlbiI7fQ==', {now})"
+    )
+    .insert()
+    .await?;
 
     let store = PhpSessionStore::new(None, "sessions");
     assert_eq!(store.read("php", Duration::from_secs(60)).await?, None);
@@ -113,9 +140,13 @@ async fn existing_writes_do_not_resurrect_destroyed_sessions(_app: Application) 
     let store = PhpSessionStore::new(None, "sessions");
     let lifetime = Duration::from_secs(60);
 
-    store.write("gone", "x".into(), lifetime, &Identity::default(), Write::New).await?;
+    store
+        .write("gone", "x".into(), lifetime, &Identity::default(), Write::New)
+        .await?;
     store.destroy("gone").await?;
-    store.write("gone", "y".into(), lifetime, &Identity::default(), Write::Existing).await?;
+    store
+        .write("gone", "y".into(), lifetime, &Identity::default(), Write::Existing)
+        .await?;
 
     assert_eq!(store.read("gone", lifetime).await?, None);
 
@@ -133,11 +164,14 @@ async fn destroying_other_sessions_keeps_the_current_one(app: Application) -> la
             .await?;
     }
 
-    PhpSessionStore::new(None, "sessions").destroy_others(&json!(user.id), "current").await?;
+    PhpSessionStore::new(None, "sessions")
+        .destroy_others(&json!(user.id), "current")
+        .await?;
 
-    app.assert_database_has("sessions", json!({ "id": "current" }));
-    app.assert_database_missing("sessions", json!({ "id": "old" }));
-    app.assert_database_has("sessions", json!({ "id": "someone-else" }));
+    app.assert_database_has("sessions", json!({ "id": "current" })).await;
+    app.assert_database_missing("sessions", json!({ "id": "old" })).await;
+    app.assert_database_has("sessions", json!({ "id": "someone-else" }))
+        .await;
 
     Ok(())
 }

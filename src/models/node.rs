@@ -1,10 +1,9 @@
 //! The `nodes` table.
 
+use laravel::model::{BelongsTo, Faker, HasMany, HasOne, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
-use laravel::model::{BelongsTo, create, factory, Faker, HasMany, HasOne, IntoCreate, model};
 
 use crate::models::{Allocation, DatabaseHost, Location, NodeCredential, Server};
-
 
 #[model(table = "nodes")]
 pub struct Node {
@@ -48,7 +47,13 @@ impl NodeFactory {
         create!(Node {
             location: Location::factory(),
             name: format!("{} Node {}", fake.city(), fake.unique().number(1_i64..=1_000_000)),
-            fqdn: fake.unique().url().trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_owned(),
+            fqdn: fake
+                .unique()
+                .url()
+                .trim_start_matches("https://")
+                .trim_start_matches("http://")
+                .trim_end_matches('/')
+                .to_owned(),
             daemon_port: 2800,
             sftp_port: 3128,
             use_ssl: fake.boolean(50),

@@ -1,10 +1,9 @@
 //! The `cargos` table.
 
+use laravel::model::{Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
-use laravel::model::{create, factory, Faker, HasMany, IntoCreate, model};
 
 use crate::models::Server;
-
 
 #[model(table = "cargos")]
 pub struct Cargo {

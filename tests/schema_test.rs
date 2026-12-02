@@ -32,14 +32,25 @@ async fn sqlite_schema_matches_the_php_panel(_app: Application) -> laravel::Resu
 
 #[laravel::test]
 async fn migrations_are_recorded_under_the_php_names(_app: Application) -> laravel::Result<()> {
-    let recorded = db::query!("SELECT migration FROM migrations").select_as::<String>().await?;
+    let recorded = db::query!("SELECT migration FROM migrations")
+        .select_as::<String>()
+        .await?;
 
     let php_files = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/database/migrations"))?
         .filter_map(|entry| entry.ok())
-        .filter_map(|entry| entry.file_name().to_str().and_then(|name| name.strip_suffix(".php")).map(str::to_owned));
+        .filter_map(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.strip_suffix(".php"))
+                .map(str::to_owned)
+        });
 
     for name in php_files {
-        assert!(recorded.contains(&name), "the PHP migration `{name}` has no Rust migration of the same name");
+        assert!(
+            recorded.contains(&name),
+            "the PHP migration `{name}` has no Rust migration of the same name"
+        );
     }
 
     Ok(())

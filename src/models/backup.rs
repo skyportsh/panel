@@ -1,11 +1,10 @@
 //! The `backups` table.
 
+use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
-use laravel::model::{BelongsTo, create, factory, Faker, IntoCreate, model};
 
 use crate::models::Server;
-
 
 #[model(table = "backups")]
 pub struct Backup {

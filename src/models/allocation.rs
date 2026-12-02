@@ -1,10 +1,9 @@
 //! The `allocations` table.
 
+use laravel::model::{BelongsTo, Faker, HasOne, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
-use laravel::model::{BelongsTo, create, factory, Faker, HasOne, IntoCreate, model};
 
 use crate::models::{Node, Server};
-
 
 #[model(table = "allocations")]
 pub struct Allocation {

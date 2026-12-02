@@ -1,10 +1,9 @@
 //! The `user_activities` table.
 
+use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
-use laravel::model::{BelongsTo, create, factory, Faker, IntoCreate, model};
 
 use crate::models::User;
-
 
 #[model(table = "user_activities")]
 pub struct UserActivity {

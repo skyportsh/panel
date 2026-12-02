@@ -1,8 +1,7 @@
 //! The `app_settings` table.
 
+use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
-use laravel::model::{create, factory, Faker, IntoCreate, model};
-
 
 #[model(table = "app_settings")]
 pub struct AppSetting {

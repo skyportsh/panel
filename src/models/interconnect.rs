@@ -1,10 +1,9 @@
 //! The `interconnects` table.
 
+use laravel::model::{BelongsTo, BelongsToMany, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
-use laravel::model::{BelongsTo, BelongsToMany, create, factory, Faker, IntoCreate, model};
 
 use crate::models::{Node, Server, User};
-
 
 #[model(table = "interconnects")]
 pub struct Interconnect {

@@ -1,11 +1,10 @@
 //! The `node_credentials` table.
 
 use laravel::crypt::Encrypted;
+use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
-use laravel::model::{BelongsTo, create, factory, Faker, IntoCreate, model};
 
 use crate::models::Node;
-
 
 #[model(table = "node_credentials")]
 pub struct NodeCredential {

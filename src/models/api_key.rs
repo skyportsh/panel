@@ -1,10 +1,9 @@
 //! The `api_keys` table.
 
+use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
-use laravel::model::{BelongsTo, create, factory, Faker, HasMany, IntoCreate, model};
 
 use crate::models::User;
-
 
 #[model(table = "api_keys")]
 pub struct ApiKey {

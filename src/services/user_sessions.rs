@@ -34,7 +34,7 @@ pub async fn delete_sessions(user_id: i64, except_session_id: Option<&str>) -> l
     };
     let mut filter = col("user_id").eq(user_id);
     if let Some(except) = except_session_id {
-        filter = filter & col("id").ne(except);
+        filter &= col("id").ne(except);
     }
 
     connection.table(config.table.as_str()).filter(filter).delete().await
@@ -43,7 +43,9 @@ pub async fn delete_sessions(user_id: i64, except_session_id: Option<&str>) -> l
 /// Replaces `users.remember_token`, which invalidates every outstanding "remember me" cookie.
 pub async fn rotate_remember_token(user_id: i64) -> laravel::Result<()> {
     let token = random::alphanumeric(60);
-    db::query!("update users set remember_token = {token} where id = {user_id}").update().await?;
+    db::query!("update users set remember_token = {token} where id = {user_id}")
+        .update()
+        .await?;
 
     Ok(())
 }

@@ -42,7 +42,10 @@ async fn every_factory_creates_a_row(_app: Application) -> laravel::Result<()> {
 #[laravel::test]
 async fn relationships_load(_app: Application) -> laravel::Result<()> {
     let server = Server::factory().create().await?;
-    let loaded = Server::query().with((Server::user, Server::node, Server::cargo)).find_or_fail(server.id).await?;
+    let loaded = Server::query()
+        .with((Server::user, Server::node, Server::cargo))
+        .find_or_fail(server.id)
+        .await?;
 
     assert_eq!(loaded.user.id, server.user_id);
     assert_eq!(loaded.node.id, server.node_id);
@@ -54,7 +57,9 @@ async fn relationships_load(_app: Application) -> laravel::Result<()> {
 async fn reads_values_php_encrypted_with_encrypt_string(_app: Application) -> laravel::Result<()> {
     let host = DatabaseHost::factory().create().await?;
     let id = host.id;
-    db::query!("UPDATE database_hosts SET password = {PHP_ENCRYPT_STRING} WHERE id = {id}").update().await?;
+    db::query!("UPDATE database_hosts SET password = {PHP_ENCRYPT_STRING} WHERE id = {id}")
+        .update()
+        .await?;
 
     let host = DatabaseHost::find_or_fail(id).await?;
 
@@ -81,8 +86,14 @@ async fn writes_values_php_can_decrypt(_app: Application) -> laravel::Result<()>
 
 #[laravel::test]
 fn decrypts_fortify_two_factor_values(_app: Application) -> laravel::Result<()> {
-    assert_eq!(php_crypt::decrypt_serialized_string(PHP_ENCRYPT_SERIALIZED)?, "JBSWY3DPEHPK3PXP");
-    assert_eq!(php_crypt::decrypt_serialized_string(PHP_RECOVERY_CODES)?, r#"["abc-def","ghi-jkl"]"#);
+    assert_eq!(
+        php_crypt::decrypt_serialized_string(PHP_ENCRYPT_SERIALIZED)?,
+        "JBSWY3DPEHPK3PXP"
+    );
+    assert_eq!(
+        php_crypt::decrypt_serialized_string(PHP_RECOVERY_CODES)?,
+        r#"["abc-def","ghi-jkl"]"#
+    );
     assert!(php_crypt::decrypt_serialized_string(PHP_ENCRYPT_STRING).is_err());
 
     let payload = php_crypt::encrypt_serialized_string("round trip")?;
@@ -96,7 +107,12 @@ async fn secrets_stay_out_of_json(_app: Application) -> laravel::Result<()> {
     let user = User::factory().with_two_factor().create().await?;
     let json = serde_json::to_value(&user)?;
 
-    for hidden in ["password", "remember_token", "two_factor_secret", "two_factor_recovery_codes"] {
+    for hidden in [
+        "password",
+        "remember_token",
+        "two_factor_secret",
+        "two_factor_recovery_codes",
+    ] {
         assert!(json.get(hidden).is_none(), "{hidden} is serialized");
     }
     assert!(json.get("email").is_some());

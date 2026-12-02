@@ -13,10 +13,52 @@ use crate::routes::RouteSpec;
 use crate::routes::manifest::ROUTES;
 
 const RESERVED: &[&str] = &[
-    "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else",
-    "enum", "export", "extends", "false", "finally", "for", "function", "if", "implements", "import", "in",
-    "instanceof", "interface", "let", "new", "null", "package", "private", "protected", "public", "return", "static",
-    "super", "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while", "with", "yield",
+    "await",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "debugger",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "enum",
+    "export",
+    "extends",
+    "false",
+    "finally",
+    "for",
+    "function",
+    "if",
+    "implements",
+    "import",
+    "in",
+    "instanceof",
+    "interface",
+    "let",
+    "new",
+    "null",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "return",
+    "static",
+    "super",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "var",
+    "void",
+    "while",
+    "with",
+    "yield",
 ];
 
 /// The generated files, keyed by their path under `resources/js`.
@@ -72,7 +114,11 @@ fn camel(segment: &str) -> String {
 /// Wayfinder names them.
 fn export_name(segment: &str) -> String {
     let name = camel(segment);
-    if RESERVED.contains(&name.as_str()) { format!("{name}Method") } else { name }
+    if RESERVED.contains(&name.as_str()) {
+        format!("{name}Method")
+    } else {
+        name
+    }
 }
 
 fn quote(value: &str) -> String {
@@ -83,7 +129,11 @@ fn quote(value: &str) -> String {
 fn args_type(spec: &RouteSpec) -> String {
     let parameters = spec.parameters();
     let value = |parameter: &str| {
-        if spec.bound.contains(&parameter) { "BoundArg" } else { "Arg" }
+        if spec.bound.contains(&parameter) {
+            "BoundArg"
+        } else {
+            "Arg"
+        }
     };
 
     match parameters.as_slice() {
@@ -93,8 +143,16 @@ fn args_type(spec: &RouteSpec) -> String {
             format!("WithArgs<{{ {only}: {value} }} | [{only}: {value}] | {value}>")
         }
         many => {
-            let object = many.iter().map(|p| format!("{p}: {}", value(p))).collect::<Vec<_>>().join(", ");
-            let tuple = many.iter().map(|p| format!("{p}: {}", value(p))).collect::<Vec<_>>().join(", ");
+            let object = many
+                .iter()
+                .map(|p| format!("{p}: {}", value(p)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let tuple = many
+                .iter()
+                .map(|p| format!("{p}: {}", value(p)))
+                .collect::<Vec<_>>()
+                .join(", ");
             format!("WithArgs<{{ {object} }} | [{tuple}]>")
         }
     }
@@ -106,9 +164,18 @@ fn define(spec: &RouteSpec) -> String {
         methods.insert(1, "head".to_owned());
     }
     let methods = methods.iter().map(|m| quote(m)).collect::<Vec<_>>().join(", ");
-    let parameters = spec.parameters().iter().map(|p| quote(p)).collect::<Vec<_>>().join(", ");
+    let parameters = spec
+        .parameters()
+        .iter()
+        .map(|p| quote(p))
+        .collect::<Vec<_>>()
+        .join(", ");
 
-    format!("defineRoute<{}, [{methods}]>([{methods}], {}, [{parameters}])", args_type(spec), quote(spec.uri))
+    format!(
+        "defineRoute<{}, [{methods}]>([{methods}], {}, [{parameters}])",
+        args_type(spec),
+        quote(spec.uri)
+    )
 }
 
 fn header(depth: usize) -> String {
@@ -120,7 +187,12 @@ fn header(depth: usize) -> String {
 }
 
 fn doc(spec: &RouteSpec) -> String {
-    format!("/** {} {} ({}) */\n", spec.methods.join("|"), spec.uri, spec.action.replace("*/", "* /"))
+    format!(
+        "/** {} {} ({}) */\n",
+        spec.methods.join("|"),
+        spec.uri,
+        spec.action.replace("*/", "* /")
+    )
 }
 
 /// One module per name prefix: `admin.users.update` is `update` in `routes/admin/users/index.ts`.
@@ -129,7 +201,10 @@ fn generate_routes(files: &mut BTreeMap<PathBuf, String>) {
     let mut modules: BTreeMap<Vec<&str>, Vec<&RouteSpec>> = BTreeMap::new();
     for spec in ROUTES.iter().filter(|spec| !spec.name.is_empty()) {
         let segments: Vec<&str> = spec.name.split('.').collect();
-        modules.entry(segments[..segments.len() - 1].to_vec()).or_default().push(spec);
+        modules
+            .entry(segments[..segments.len() - 1].to_vec())
+            .or_default()
+            .push(spec);
     }
     // Every ancestor of a module is a module too, even without routes of its own.
     let paths: Vec<Vec<&str>> = modules.keys().cloned().collect();
@@ -169,13 +244,19 @@ fn generate_routes(files: &mut BTreeMap<PathBuf, String>) {
             };
             members.push(format!("    {}: {value},\n", member_key(last)));
         }
-        for child in children.iter().filter(|child| !specs.iter().any(|spec| spec.name.rsplit('.').next() == Some(**child))) {
+        for child in children
+            .iter()
+            .filter(|child| !specs.iter().any(|spec| spec.name.rsplit('.').next() == Some(**child)))
+        {
             members.push(format!("    {}: {}Routes,\n", member_key(child), camel(child)));
         }
 
         if !module.is_empty() {
             let object = export_name(module[module.len() - 1]);
-            out.push_str(&format!("const {object} = {{\n{}}}\n\nexport default {object}\n", members.concat()));
+            out.push_str(&format!(
+                "const {object} = {{\n{}}}\n\nexport default {object}\n",
+                members.concat()
+            ));
         }
 
         let mut path = PathBuf::from("routes");
@@ -186,16 +267,26 @@ fn generate_routes(files: &mut BTreeMap<PathBuf, String>) {
 
 fn member_key(segment: &str) -> String {
     let name = camel(segment);
-    if RESERVED.contains(&name.as_str()) { quote(&name) } else { name }
+    if RESERVED.contains(&name.as_str()) {
+        quote(&name)
+    } else {
+        name
+    }
 }
 
 /// One module per controller: `App\Http\Controllers\HomeController@index` is `index` in
 /// `actions/App/Http/Controllers/HomeController.ts`, and each namespace has an `index.ts`.
 fn generate_actions(files: &mut BTreeMap<PathBuf, String>) {
     let mut controllers: BTreeMap<Vec<&str>, Vec<(&str, &RouteSpec)>> = BTreeMap::new();
-    for spec in ROUTES.iter().filter(|spec| !spec.name.is_empty() && spec.action != "Closure") {
+    for spec in ROUTES
+        .iter()
+        .filter(|spec| !spec.name.is_empty() && spec.action != "Closure")
+    {
         let (class, method) = spec.action.split_once('@').unwrap_or((spec.action, ""));
-        controllers.entry(class.split('\\').collect()).or_default().push((method, spec));
+        controllers
+            .entry(class.split('\\').collect())
+            .or_default()
+            .push((method, spec));
     }
 
     let mut namespaces: BTreeMap<Vec<&str>, Vec<&str>> = BTreeMap::new();
@@ -208,7 +299,10 @@ fn generate_actions(files: &mut BTreeMap<PathBuf, String>) {
         if actions.len() == 1 && actions[0].0.is_empty() {
             // An invokable controller is itself the action.
             out.push_str(&doc(actions[0].1));
-            out.push_str(&format!("const {name} = {}\n\nexport default {name}\n", define(actions[0].1)));
+            out.push_str(&format!(
+                "const {name} = {}\n\nexport default {name}\n",
+                define(actions[0].1)
+            ));
         } else {
             let mut exports = Vec::new();
             for (method, spec) in actions {
@@ -217,7 +311,10 @@ fn generate_actions(files: &mut BTreeMap<PathBuf, String>) {
                 out.push_str(&format!("export const {export} = {}\n\n", define(spec)));
                 exports.push(export);
             }
-            out.push_str(&format!("const {name} = {{ {} }}\n\nexport default {name}\n", exports.join(", ")));
+            out.push_str(&format!(
+                "const {name} = {{ {} }}\n\nexport default {name}\n",
+                exports.join(", ")
+            ));
         }
 
         let mut path = PathBuf::from("actions");
@@ -234,7 +331,8 @@ fn generate_actions(files: &mut BTreeMap<PathBuf, String>) {
 
     for (namespace, members) in namespaces {
         let name = namespace[namespace.len() - 1];
-        let mut out = String::from("// Generated by `laravel wayfinder:generate` from src/routes/manifest.rs. Do not edit.\n");
+        let mut out =
+            String::from("// Generated by `laravel wayfinder:generate` from src/routes/manifest.rs. Do not edit.\n");
         for member in &members {
             out.push_str(&format!("import {member} from './{member}'\n"));
         }
@@ -264,7 +362,9 @@ mod tests {
     fn generates_route_and_action_modules() {
         let files = generate();
         let sessions = &files[Path::new("routes/sessions/index.ts")];
-        assert!(sessions.contains("export const destroyOthers = defineRoute<NoArgs, ['delete']>(['delete'], '/settings/sessions', [])"));
+        assert!(sessions.contains(
+            "export const destroyOthers = defineRoute<NoArgs, ['delete']>(['delete'], '/settings/sessions', [])"
+        ));
         assert!(sessions.contains(
             "export const destroy = defineRoute<WithArgs<{ session: Arg } | [session: Arg] | Arg>, ['delete']>(['delete'], '/settings/sessions/{session}', ['session'])"
         ));
@@ -276,7 +376,9 @@ mod tests {
         assert!(users.contains("from '../../../wayfinder'"));
 
         let root = &files[Path::new("routes/index.ts")];
-        assert!(root.contains("export const login = defineRoute<NoArgs, ['get', 'head']>(['get', 'head'], '/login', [])"));
+        assert!(
+            root.contains("export const login = defineRoute<NoArgs, ['get', 'head']>(['get', 'head'], '/login', [])")
+        );
         assert!(!root.contains("export default"));
 
         let password = &files[Path::new("routes/password/index.ts")];
@@ -308,7 +410,11 @@ mod tests {
         let resources = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/js");
         for (path, contents) in generate() {
             let committed = std::fs::read_to_string(resources.join(&path)).unwrap_or_default();
-            assert!(committed == contents, "{} is stale; run `laravel wayfinder:generate`", path.display());
+            assert!(
+                committed == contents,
+                "{} is stale; run `laravel wayfinder:generate`",
+                path.display()
+            );
         }
     }
 }

@@ -1,11 +1,10 @@
 //! The `database_hosts` table.
 
 use laravel::crypt::Encrypted;
+use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
-use laravel::model::{BelongsTo, create, factory, Faker, HasMany, IntoCreate, model};
 
 use crate::models::{Node, ServerDatabase};
-
 
 #[model(table = "database_hosts")]
 pub struct DatabaseHost {

@@ -14,7 +14,9 @@ use sha2::{Digest, Sha256};
 pub async fn verify_password(password: &str, hash: &str) -> bool {
     if hash.starts_with("$argon2") {
         let (password, hash) = (password.to_owned(), hash.to_owned());
-        return tokio::task::spawn_blocking(move || verify_argon2(&password, &hash)).await.unwrap_or(false);
+        return tokio::task::spawn_blocking(move || verify_argon2(&password, &hash))
+            .await
+            .unwrap_or(false);
     }
 
     laravel::hash::check(password, hash).await
@@ -43,8 +45,10 @@ mod tests {
     // Hashes of "password" made by PHP 8.4: password_hash('password', PASSWORD_BCRYPT) and
     // password_hash('password', PASSWORD_ARGON2ID) / PASSWORD_ARGON2I.
     const BCRYPT: &str = "$2y$04$PhuGStrzwfLZKujUMKb1Ze..ZATxammYqC3wEMFeOtqnRh0GJfpE.";
-    const ARGON2ID: &str = "$argon2id$v=19$m=65536,t=4,p=1$Q2NxbmxPc1J6UUpkTElBYw$34ZfEltvG8LDDE27nUAezGptuKzAuLOj7cbq5X1kIo8";
-    const ARGON2I: &str = "$argon2i$v=19$m=65536,t=4,p=1$dG9jdXV5SzhHVksuM2cxOQ$staDRhVSbboYtyy3uWXrhp0H3pp1hhJCbFKYUUlCErs";
+    const ARGON2ID: &str =
+        "$argon2id$v=19$m=65536,t=4,p=1$Q2NxbmxPc1J6UUpkTElBYw$34ZfEltvG8LDDE27nUAezGptuKzAuLOj7cbq5X1kIo8";
+    const ARGON2I: &str =
+        "$argon2i$v=19$m=65536,t=4,p=1$dG9jdXV5SzhHVksuM2cxOQ$staDRhVSbboYtyy3uWXrhp0H3pp1hhJCbFKYUUlCErs";
 
     #[tokio::test]
     async fn verifies_php_bcrypt_hashes() {
@@ -69,7 +73,10 @@ mod tests {
 
     #[test]
     fn sha256_matches_php() {
-        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     #[test]
