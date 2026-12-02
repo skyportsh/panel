@@ -3,6 +3,7 @@
 
 pub mod api_keys;
 pub mod app_settings;
+pub mod database_provisioner;
 pub mod password_resets;
 pub mod server_access;
 pub mod server_allocations;
