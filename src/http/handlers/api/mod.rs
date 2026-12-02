@@ -2,13 +2,20 @@
 //! (`ApiDocsController`). Responses follow the PHP `FormatsApiResponses` envelope: a resource is
 //! `{"object": .., "attributes": ..}` and errors use the API's error body.
 
+pub mod account;
+pub mod account_api_keys;
 pub mod client;
 pub mod docs;
+pub mod key_delegation;
+pub mod requests;
+pub mod server_access;
+pub mod support;
 
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::models::{ApiKey, User};
+use crate::models::UserActivity;
 use crate::services::api_key_authentication::EffectiveKey;
 use crate::support::time::iso8601_opt;
 
@@ -77,4 +84,27 @@ pub fn api_key_attributes(key: &ApiKey, effective: Option<&EffectiveKey>, owner:
         });
     }
     attributes
+}
+
+/// `ActivityResource::transform`. With `redact_admin_audit`, the context keys only admins see
+/// (`admin_audit`, `target_user_id`, `account_matched`) are removed.
+pub fn activity_attributes(activity: &UserActivity, redact_admin_audit: bool) -> Value {
+    // PHP's `$activity->context ?? []` encodes as an empty list.
+    let mut context = activity.context.clone().unwrap_or_else(|| json!([]));
+    if redact_admin_audit && let Some(map) = context.as_object_mut() {
+        for key in ["admin_audit", "target_user_id", "account_matched"] {
+            map.remove(key);
+        }
+    }
+    json!({
+        "id": activity.id,
+        "action": activity.action,
+        "route_name": activity.route_name,
+        "method": activity.method,
+        "path": activity.path,
+        "status_code": activity.status_code,
+        "user_agent": activity.user_agent,
+        "context": context,
+        "created_at": iso8601_opt(activity.created_at.as_ref()),
+    })
 }

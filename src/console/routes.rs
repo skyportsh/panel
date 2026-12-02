@@ -43,16 +43,38 @@ pub fn is_ported(app: &Application, spec: &crate::routes::RouteSpec) -> bool {
     })
 }
 
+/// PHP routes the Rust panel deliberately doesn't register: the framework serves local storage
+/// through its own disk mount (`/storage/private/local`, with signed URLs), and the PHP panel never
+/// issues temporary URLs for `/storage/{path}`.
+pub const NOT_APPLICABLE: &[&str] = &["/storage/{path}"];
+
+/// Whether the route is listed as not applicable to the Rust panel.
+pub fn is_not_applicable(spec: &crate::routes::RouteSpec) -> bool {
+    NOT_APPLICABLE.contains(&spec.uri)
+}
+
 /// The checklist `docs/rust-port.md` embeds, one table per area.
 pub fn parity_markdown(app: &Application) -> String {
     let mut out = String::new();
     for area in [Area::Foundation, Area::Admin, Area::Client, Area::Api, Area::Framework] {
         let specs: Vec<_> = ROUTES.iter().filter(|spec| spec.area == area).collect();
         let done = specs.iter().filter(|spec| is_ported(app, spec)).count();
-        out.push_str(&format!("### {} ({done}/{} done)\n\n", area.title(), specs.len()));
+        let not_applicable = specs.iter().filter(|spec| is_not_applicable(spec)).count();
+        let extra = if not_applicable > 0 {
+            format!(", {not_applicable} n/a")
+        } else {
+            String::new()
+        };
+        out.push_str(&format!("### {} ({done}/{} done{extra})\n\n", area.title(), specs.len()));
         out.push_str("| Status | Method | URI | Name | PHP action |\n|---|---|---|---|---|\n");
         for spec in specs {
-            let status = if is_ported(app, spec) { "done" } else { "todo" };
+            let status = if is_ported(app, spec) {
+                "done"
+            } else if is_not_applicable(spec) {
+                "n/a"
+            } else {
+                "todo"
+            };
             let name = if spec.name.is_empty() { "-" } else { spec.name };
             let action = spec.action.rsplit('\\').next().unwrap_or(spec.action);
             out.push_str(&format!(

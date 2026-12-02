@@ -8,6 +8,7 @@ use laravel::model::create;
 use serde_json::{Map, Value, json};
 
 use crate::models::{User, UserActivity};
+use crate::services::api_key_authentication::ApiAuth;
 
 const ACTION_KEY: &str = "audit.action";
 const CONTEXT_KEY: &str = "audit.context";
@@ -133,6 +134,85 @@ pub async fn record_user_activity(auth: Auth<User>, request: Request, next: Next
 
     create!(UserActivity {
         user_id: user.id,
+        action: action_override.unwrap_or_else(|| action_for(route_name)),
+        route_name: route_name,
+        method: method,
+        path: path,
+        status_code: i64::from(response.status().as_u16()),
+        user_agent: user_agent,
+        context: entry,
+    })
+    .await?;
+
+    Ok(response)
+}
+
+/// `RecordUserActivity` on the API groups (`/api/v1/client`, `/api/v1/application`), after the
+/// key is authenticated: every non-GET request to a named route is recorded against the key's
+/// owner, with the key's ID, identifier and type in the context. Revoking a session through the
+/// API records `/api/v1/client/account/sessions/[redacted]` instead of the session ID.
+#[middleware]
+pub async fn record_api_activity(request: Request, next: Next) -> laravel::Result<Response> {
+    AuditContext::pull();
+
+    let auth = request.extension::<ApiAuth>().cloned();
+    let route_name = crate::routes::current_name(&request);
+    let method = request.method().as_str().to_owned();
+    let route_parameters: Vec<(String, String)> = request
+        .current_route()
+        .map(|route| route.params().iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default();
+    let full_url = request.url();
+    let scheme_and_host = full_url.strip_suffix(request.path()).unwrap_or(&full_url).to_owned();
+    let raw_path = request.path().to_owned();
+    let query: Map<String, Value> = url::form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
+        .filter(|(key, _)| !REDACTED_QUERY.contains(&key.as_ref()))
+        .map(|(key, value)| (key.into_owned(), Value::String(value.into_owned())))
+        .collect();
+    let referer = request.header("referer").map(str::to_owned);
+    let user_agent = request.header("user-agent").map(str::to_owned);
+
+    let response = next.run(request).await;
+    let (action_override, details) = AuditContext::pull();
+
+    let (Some(route_name), Some(auth)) = (route_name, auth) else {
+        return Ok(response);
+    };
+    if method == "GET" || method == "HEAD" {
+        return Ok(response);
+    }
+    // The request may have deleted the account.
+    if User::find(auth.user.id).await?.is_none() {
+        return Ok(response);
+    }
+
+    let session_revoke = route_name == "api.v1.client.account.sessions.destroy";
+    let path = if session_revoke {
+        "/api/v1/client/account/sessions/[redacted]".to_owned()
+    } else {
+        raw_path
+    };
+    let route_parameters: Map<String, Value> = route_parameters
+        .into_iter()
+        .filter(|(key, _)| !(session_revoke && key == "session"))
+        .map(|(key, value)| (key, Value::String(value)))
+        .collect();
+    // PHP encodes an empty array as a list.
+    let as_php_array = |map: Map<String, Value>| if map.is_empty() { json!([]) } else { Value::Object(map) };
+
+    let mut entry = json!({
+        "full_url": if session_revoke { format!("{scheme_and_host}{path}") } else { full_url },
+        "query": as_php_array(query),
+        "referer": referer,
+        "route_parameters": as_php_array(route_parameters),
+        "api_key_id": auth.key.id,
+        "api_key_identifier": auth.key.identifier,
+        "api_key_type": auth.key.kind,
+    });
+    entry.as_object_mut().expect("an object").extend(details);
+
+    create!(UserActivity {
+        user_id: auth.user.id,
         action: action_override.unwrap_or_else(|| action_for(route_name)),
         route_name: route_name,
         method: method,

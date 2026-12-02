@@ -124,6 +124,8 @@ async fn to_api_error(response: Response) -> Response {
             message
                 .as_deref()
                 .filter(|message| *message != "Not Found")
+                // A missing route model (`ModelNotFound`) reads as PHP's `ModelNotFoundException`.
+                .filter(|message| !message.starts_with("No query results for model"))
                 .unwrap_or("The requested resource could not be found."),
         ),
         405 => error_response(

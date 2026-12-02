@@ -2,6 +2,7 @@
 //! to unit test.
 
 pub mod hashing;
+pub mod ip_cidr;
 pub mod php_crypt;
 pub mod random;
 pub mod time;
