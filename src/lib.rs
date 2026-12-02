@@ -1,5 +1,6 @@
 mod app;
 pub mod config;
+pub mod drivers;
 pub mod http;
 pub mod models;
 pub mod routes;
