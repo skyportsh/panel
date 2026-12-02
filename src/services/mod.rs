@@ -8,6 +8,7 @@ pub mod app_settings;
 pub mod cargo_definitions;
 pub mod database_provisioner;
 pub mod depot;
+pub mod node_configuration;
 pub mod passkeys;
 pub mod password_resets;
 pub mod server_subusers;

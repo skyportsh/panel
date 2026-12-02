@@ -53,3 +53,25 @@ pub fn volume_was_purged(response: &Response) -> bool {
         .and_then(|body| body.get("volume_purged").and_then(Value::as_bool))
         == Some(true)
 }
+
+/// How long the daemon may take to apply a node configuration.
+const CONFIGURATION_TIMEOUT_SECONDS: i64 = 5;
+
+/// Sends `configuration` (the node's new settings, see
+/// [`configuration_payload`](crate::services::node_configuration::configuration_payload)) to the
+/// daemon of `target` (the node as it was, so the old address), as PHP's
+/// `NodeRemoteUpdateService::push`: whether the daemon accepted it. A node that hasn't enrolled,
+/// or whose address is invalid, isn't called.
+pub async fn push_node_configuration(target: &Node, configuration: Value) -> bool {
+    let Ok(daemon) = DaemonClient::for_node(target).await else {
+        return false;
+    };
+    let Ok(request) = daemon.request(Method::POST, "/api/daemon/configuration/sync") else {
+        return false;
+    };
+    let request = request
+        .timeout(CONFIGURATION_TIMEOUT_SECONDS.seconds())
+        .json(daemon.with_identity(configuration));
+
+    DaemonClient::send(request).await.is_ok()
+}
