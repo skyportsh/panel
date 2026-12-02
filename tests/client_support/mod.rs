@@ -93,3 +93,11 @@ pub fn server_url(fixture: &Fixture, path: &str) -> String {
 pub fn ok() -> Value {
     json!({ "ok": true })
 }
+
+/// The fake daemon URL pattern for the configuration sync endpoint.
+pub const SYNC_URL: &str = "node.example.com:2800/api/daemon/servers/sync";
+
+/// Whether a faked request was a configuration sync of the fixture's server.
+pub fn is_sync_of(request: &laravel::http::client::Request, server: &Server) -> bool {
+    request.url() == "https://node.example.com:2800/api/daemon/servers/sync" && request.data()["server"]["id"] == server.id
+}

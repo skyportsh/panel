@@ -4,6 +4,7 @@
 
 pub mod console;
 pub mod files;
+pub mod firewall;
 
 use laravel::http::{Next, Request, Response, middleware};
 use laravel::prelude::*;
@@ -17,6 +18,19 @@ pub fn server_summary(server: &Server) -> Value {
 }
 
 pub const SYNC_WARNING: &str = "skyportd could not be updated automatically. This server will need to be synced later.";
+
+/// Pushes `server`'s configuration to skyportd and redirects back with `success`, adding
+/// [`SYNC_WARNING`] when the daemon couldn't be updated (PHP's `sync*` controller helpers).
+pub async fn sync_back(server: &Server, success: &str) -> laravel::Result<Response> {
+    let fresh = Server::find(server.id).await?.unwrap_or_else(|| server.clone());
+    let redirect = Redirect::back().with("success", success);
+
+    Ok(if crate::daemon::server::push(&fresh, None).await? {
+        redirect.into_response()
+    } else {
+        redirect.with("warning", SYNC_WARNING).into_response()
+    })
+}
 
 /// PHP's `ServerNotFound` handling: a browser visiting a server page for a server that no longer
 /// exists goes home with a warning (`303` after `PUT`/`PATCH`/`DELETE`), and the server leaves
