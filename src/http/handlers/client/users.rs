@@ -5,7 +5,7 @@ use laravel::auth::Authenticated;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
 use laravel::routing::Params;
-use laravel::validation::{Field, RuleError, ValidationRule};
+use laravel::validation::{Field, InputValue, RuleError, ValidationRule};
 use serde_json::{Value, json};
 
 use crate::authorize_server_request;
@@ -68,18 +68,32 @@ impl ValidationRule for KnownPermission {
     }
 }
 
-/// The selected permissions without blanks, or the "select at least one" error.
-fn selected(permissions: Vec<Option<String>>) -> laravel::Result<Vec<String>> {
-    let permissions: Vec<String> = permissions
+/// PHP drops blank permissions before validating, so a list of only blanks fails `required`.
+pub struct AnySelected;
+
+impl ValidationRule for AnySelected {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let any = match field.value {
+            Some(InputValue::Array(items)) => items
+                .iter()
+                .any(|item| item.as_str().is_some_and(|permission| !permission.is_empty())),
+            _ => true,
+        };
+        if any {
+            Ok(())
+        } else {
+            Err(RuleError::invalid("Please select at least one permission."))
+        }
+    }
+}
+
+/// The selected permissions without blanks.
+fn selected(permissions: Vec<Option<String>>) -> Vec<String> {
+    permissions
         .into_iter()
         .flatten()
         .filter(|permission| !permission.is_empty())
-        .collect();
-    if permissions.is_empty() {
-        return Err(invalid("permissions", "Please select at least one permission."));
-    }
-
-    Ok(permissions)
+        .collect()
 }
 
 #[laravel::input]
@@ -93,6 +107,7 @@ pub struct StoreUser {
     #[validate(
         required.message("Please select at least one permission."),
         min_items(1).message("Please select at least one permission."),
+        AnySelected,
         each(KnownPermission)
     )]
     permissions: Vec<Option<String>>,
@@ -106,7 +121,7 @@ pub async fn store(
 ) -> laravel::Result<Response> {
     server_access::authorize(&user, &server, Some("user.read")).await?;
     server_access::authorize_owner_or_admin(&user, &server, OWNER_ONLY)?;
-    let permissions = selected(input.permissions)?;
+    let permissions = selected(input.permissions);
 
     match server_subusers::add(&server, &user, &input.email, &permissions).await? {
         Ok(_) => Ok(Redirect::back()
@@ -124,6 +139,7 @@ pub struct UpdateUser {
     #[validate(
         required.message("Please select at least one permission."),
         min_items(1).message("Please select at least one permission."),
+        AnySelected,
         each(KnownPermission)
     )]
     permissions: Vec<Option<String>>,
@@ -143,7 +159,7 @@ pub async fn update(
     let subuser = find(subuser).await?;
     server_access::authorize(&user, &server, Some("user.read")).await?;
     server_access::authorize_owner_or_admin(&user, &server, OWNER_ONLY)?;
-    let permissions = selected(input.permissions)?;
+    let permissions = selected(input.permissions);
     server_subusers::update(&server, &subuser, &permissions).await?;
 
     Ok(Redirect::back().with("success", "Permissions updated.").into_response())

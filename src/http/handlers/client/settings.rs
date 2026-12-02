@@ -5,11 +5,11 @@ use laravel::auth::Authenticated;
 use laravel::inertia::{self, props};
 use laravel::model::update;
 use laravel::prelude::*;
+use laravel::validation::{Rule, Rules};
 use serde_json::json;
 
 use crate::authorize_server_request;
 use crate::daemon;
-use crate::http::handlers::invalid;
 use crate::models::{Allocation, Cargo, Node, Server, User};
 use crate::services::server_configuration::node_online;
 use crate::services::{app_settings, server_access};
@@ -123,7 +123,32 @@ pub struct UpdateStartup {
     #[validate(required.message("Please choose a Docker image."))]
     docker_image: String,
 }
-authorize_server_request!(UpdateStartup, permission = "settings.startup");
+
+impl laravel::validation::ValidatesRequest for UpdateStartup {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        server_access::request_has_permission(request, "settings.startup").await
+    }
+
+    /// PHP's `Rule::in` over the server's cargo images, checked with the other rules.
+    async fn rules(&self, request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        let server_id = request.route("server").and_then(|id| id.parse::<i64>().ok());
+        let images = match server_id {
+            Some(id) => match Server::find(id).await? {
+                Some(server) => {
+                    cargo_runtime_image::images(Cargo::find_or_fail(server.cargo_id).await?.docker_images.as_ref())
+                }
+                None => Vec::new(),
+            },
+            None => Vec::new(),
+        };
+
+        Ok(rules.field(
+            "docker_image",
+            [Rule::one_of(images.into_iter().map(|(_, image)| image))
+                .message("Please choose a valid Docker image for this cargo.")],
+        ))
+    }
+}
 
 pub async fn update_startup(
     user: Authenticated<User>,
@@ -131,15 +156,6 @@ pub async fn update_startup(
     Valid(input): Valid<UpdateStartup>,
 ) -> laravel::Result<Response> {
     server_access::authorize(&user, &server, Some("settings.startup")).await?;
-
-    let cargo = Cargo::find_or_fail(server.cargo_id).await?;
-    let allowed = cargo_runtime_image::images(cargo.docker_images.as_ref());
-    if !allowed.iter().any(|(_, image)| *image == input.docker_image) {
-        return Err(invalid(
-            "docker_image",
-            "Please choose a valid Docker image for this cargo.",
-        ));
-    }
 
     let mut updated = server.clone();
     update!(updated {

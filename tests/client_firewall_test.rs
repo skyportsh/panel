@@ -241,6 +241,13 @@ async fn firewall_rules_are_capped_per_server(app: Application) -> laravel::Resu
         .await
         .assert_status(422)
         .assert_json_path("errors.rules.0", "A server can have at most 50 firewall rules.");
+    // The cap is reported alongside field errors, as PHP's `after` hook does.
+    app.post(format!("/server/{}/networking/firewall", f.server.id))
+        .acting_as(&f.owner)
+        .json(rule("not-an-ip", Some(25565)))
+        .await
+        .assert_status(422)
+        .assert_invalid(&["rules", "source"]);
     assert_eq!(rules_for(&f).await?.len(), 50);
 
     Ok(())

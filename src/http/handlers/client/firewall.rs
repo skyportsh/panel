@@ -5,7 +5,7 @@ use laravel::inertia::{self, props};
 use laravel::model::create;
 use laravel::prelude::*;
 use laravel::routing::Params;
-use laravel::validation::{Field, RuleError, ValidationRule};
+use laravel::validation::{Field, RuleError, ValidationError, ValidationRule};
 use serde_json::{Value, json};
 
 use super::{server_summary, sync_back};
@@ -92,23 +92,37 @@ pub struct StoreRule {
 }
 authorize_server_request!(StoreRule, permission = "firewall.create");
 
-pub async fn store(
-    user: Authenticated<User>,
-    server: Server,
-    Valid(input): Valid<StoreRule>,
-) -> laravel::Result<Response> {
-    server_access::authorize(&user, &server, Some("firewall.create")).await?;
+/// Validates a new rule, adding the per-server cap error under `rules` alongside any field errors,
+/// as PHP's `after` hook does (the framework has no request-level hook).
+async fn validate_store(request: &Request, server: &Server) -> laravel::Result<StoreRule> {
+    let validated = request.validate::<StoreRule>().await;
+    if let Err(ValidationError::Failed(error)) = validated {
+        return Err(error);
+    }
 
     let count = FirewallRule::query()
         .filter(FirewallRule::server_id.eq(server.id))
         .count()
         .await?;
-    if count >= MAX_RULES_PER_SERVER {
-        return Err(invalid(
-            "rules",
-            &format!("A server can have at most {MAX_RULES_PER_SERVER} firewall rules."),
-        ));
+    let full = (count >= MAX_RULES_PER_SERVER)
+        .then(|| format!("A server can have at most {MAX_RULES_PER_SERVER} firewall rules."));
+
+    match (validated, full) {
+        (Err(ValidationError::Invalid(mut errors)), full) => {
+            if let Some(message) = full {
+                errors.add("rules", message);
+            }
+            Err(errors.into())
+        }
+        (Ok(_), Some(message)) => Err(invalid("rules", &message)),
+        (Ok(input), None) => Ok(input),
+        (Err(ValidationError::Failed(error)), _) => Err(error),
     }
+}
+
+pub async fn store(user: Authenticated<User>, server: Server, request: Request) -> laravel::Result<Response> {
+    let input = validate_store(&request, &server).await?;
+    server_access::authorize(&user, &server, Some("firewall.create")).await?;
 
     create!(FirewallRule {
         server_id: server.id,

@@ -360,6 +360,13 @@ async fn must_select_at_least_one_valid_granular_permission(app: Application) ->
             .assert_status(422)
             .assert_json(json!({ "message": message, "errors": { field: [message] } }));
     }
+    // Blank-only permissions fail in the same pass as the other fields.
+    app.post(url(&f, ""))
+        .acting_as(&f.owner)
+        .json(invite("not-an-email", &["", ""]))
+        .await
+        .assert_status(422)
+        .assert_invalid(&["email", "permissions"]);
     let member = subuser(&f, &["file.read"]).await?;
     let row = ServerUser::first_where(ServerUser::user_id.eq(member.id))
         .await?
