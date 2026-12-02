@@ -5,7 +5,7 @@
 use laravel::http::middleware::{LimitBody, LimitUploads};
 use laravel::routing::Router;
 
-use crate::http::handlers::client::{self, allocations, backups, console, databases, files, firewall, interconnect, settings, workflows};
+use crate::http::handlers::client::{self, allocations, backups, console, databases, files, firewall, interconnect, settings, users, workflows};
 use crate::http::middleware::{ClientLimiter, throttle_client};
 
 pub fn routes(route: &mut Router) {
@@ -50,6 +50,11 @@ pub fn routes(route: &mut Router) {
         route.get("/server/{server}/settings", settings::show);
         route.patch("/server/{server}/settings/general", settings::update_general);
         route.patch("/server/{server}/settings/startup", settings::update_startup);
+        let user_pages = "/server/{server}/users";
+        route.get(user_pages, users::index);
+        route.post(user_pages, users::store);
+        route.patch(&format!("{user_pages}/{{serverUser}}"), users::update);
+        route.delete(&format!("{user_pages}/{{serverUser}}"), users::destroy);
         route.get("/server/{server}/workflows", workflows::index);
         route.post("/server/{server}/workflows", workflows::store);
         route.patch("/server/{server}/workflows/{workflow}", workflows::update);
