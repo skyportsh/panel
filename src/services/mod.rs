@@ -1,7 +1,9 @@
 //! Application services: the logic behind handlers, kept out of HTTP types so it is easy to test.
 //! Mirrors `app/Services` of the PHP panel; each area adds its services here.
 
+pub mod api_key_management;
 pub mod api_keys;
+pub mod api_permissions;
 pub mod app_settings;
 pub mod database_provisioner;
 pub mod password_resets;

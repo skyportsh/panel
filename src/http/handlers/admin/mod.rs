@@ -3,6 +3,7 @@
 //! `authorize` checked too.
 
 pub mod activity;
+pub mod api_keys;
 pub mod dashboard;
 pub mod locations;
 pub mod settings;

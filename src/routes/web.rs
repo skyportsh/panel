@@ -81,6 +81,7 @@ pub fn routes(route: &mut Router) {
             route.get("/home", home::index);
         });
 
+    super::account::routes(route);
     super::admin::routes(route);
 
     route.fallback(async || laravel::abort(404));
