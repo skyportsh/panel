@@ -5,7 +5,7 @@
 use laravel::http::middleware::{LimitBody, LimitUploads};
 use laravel::routing::Router;
 
-use crate::http::handlers::client::{self, console, files, firewall, workflows};
+use crate::http::handlers::client::{self, console, files, firewall, interconnect, workflows};
 use crate::http::middleware::{ClientLimiter, throttle_client};
 
 pub fn routes(route: &mut Router) {
@@ -15,6 +15,14 @@ pub fn routes(route: &mut Router) {
         route.get("/server/{server}/networking/firewall", firewall::index);
         route.post("/server/{server}/networking/firewall", firewall::store);
         route.delete("/server/{server}/networking/firewall/{rule}", firewall::destroy);
+        let interconnects = "/server/{server}/networking/interconnect";
+        route.get(interconnects, interconnect::index);
+        route.post(interconnects, interconnect::store);
+        route.post(&format!("{interconnects}/{{interconnect}}/join"), interconnect::join);
+        route.post(&format!("{interconnects}/{{interconnect}}/leave"), interconnect::leave);
+        route.post(&format!("{interconnects}/{{interconnect}}/add-server"), interconnect::add_server);
+        route.post(&format!("{interconnects}/{{interconnect}}/remove-server"), interconnect::remove_server);
+        route.delete(&format!("{interconnects}/{{interconnect}}"), interconnect::destroy);
         route.get("/server/{server}/workflows", workflows::index);
         route.post("/server/{server}/workflows", workflows::store);
         route.patch("/server/{server}/workflows/{workflow}", workflows::update);

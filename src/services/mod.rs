@@ -6,6 +6,7 @@ pub mod app_settings;
 pub mod password_resets;
 pub mod server_access;
 pub mod server_configuration;
+pub mod server_interconnects;
 pub mod server_power;
 pub mod server_subusers;
 pub mod two_factor;
