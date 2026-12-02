@@ -231,17 +231,30 @@ async fn the_correct_password_is_needed_to_delete_an_account(app: Application) -
 }
 
 #[laravel::test]
-async fn server_owners_can_not_delete_their_account_yet(app: Application) -> laravel::Result<()> {
-    let server = Server::factory().create().await?;
+async fn server_owners_can_delete_their_account_with_their_servers(app: Application) -> laravel::Result<()> {
+    let http = app::testing::fake_daemon();
+    let node = app::testing::enrolled_node().await?;
+    let http = http.with(
+        &app::testing::daemon_url(&node, "/api/daemon/servers/*"),
+        json!({ "ok": true, "volume_purged": true }),
+    );
+    let node_id = node.id;
+    let server = Server::factory()
+        .state(move |server, _| server.node_id(node_id))
+        .create()
+        .await?;
     let owner = User::find_or_fail(server.user_id).await?;
 
     app.delete("/settings/profile")
         .acting_as(&owner)
         .form([("password", "password")])
         .await
-        .assert_status(409);
+        .assert_redirect_to("/")
+        .assert_guest();
 
-    assert!(User::find(owner.id).await?.is_some());
+    assert!(User::find(owner.id).await?.is_none());
+    assert!(Server::find(server.id).await?.is_none());
+    http.assert_sent_count(1);
 
     Ok(())
 }

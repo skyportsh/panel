@@ -20,6 +20,8 @@
 //!
 //! [`Encrypted`]: laravel::crypt::Encrypted
 
+pub mod admin;
+
 use std::net::Ipv4Addr;
 use std::sync::OnceLock;
 
