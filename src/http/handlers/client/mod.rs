@@ -7,6 +7,7 @@ pub mod console;
 pub mod files;
 pub mod firewall;
 pub mod interconnect;
+pub mod settings;
 pub mod workflows;
 
 use laravel::http::{Next, Request, Response, middleware};
