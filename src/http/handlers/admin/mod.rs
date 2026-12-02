@@ -5,12 +5,13 @@
 pub mod activity;
 pub mod api_keys;
 pub mod dashboard;
+pub mod database_hosts;
 pub mod locations;
 pub mod settings;
 pub mod users;
 
 use laravel::prelude::*;
-use laravel::validation::InvalidInput;
+use laravel::validation::{Field, InvalidInput, RuleError, ValidationRule};
 
 /// `Redirect::back()->with('success', ..)`.
 pub fn success(message: impl Into<String>) -> Redirect {
@@ -38,6 +39,21 @@ pub fn php_boolean(value: Option<&str>) -> bool {
 /// The search term of a list page, trimmed, or `None` when blank.
 pub fn search_term(search: Option<&String>) -> Option<&str> {
     search.map(|search| search.as_str()).filter(|search| !search.is_empty())
+}
+
+/// `ValidNodeFqdn`: a bare hostname or IPv4 address, with no scheme, port or path, and never a
+/// cloud metadata or unspecified address (see [`crate::daemon::is_valid_fqdn`]).
+pub struct ValidNodeFqdn;
+
+impl ValidationRule for ValidNodeFqdn {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        match field.value.and_then(|value| value.as_str()) {
+            Some(host) if crate::daemon::is_valid_fqdn(host) => Ok(()),
+            _ => Err(field.reject(
+                "The :attribute must be a valid hostname or IPv4 address without scheme, port, or path.",
+            )),
+        }
+    }
 }
 
 #[cfg(test)]

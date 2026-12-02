@@ -4,7 +4,7 @@
 use laravel::auth::Authenticate;
 use laravel::routing::Router;
 
-use crate::http::handlers::admin::{activity, api_keys, dashboard, locations, settings, users};
+use crate::http::handlers::admin::{activity, api_keys, dashboard, database_hosts, locations, settings, users};
 use crate::http::middleware::ensure_admin;
 
 pub fn routes(route: &mut Router) {
@@ -25,6 +25,13 @@ pub fn routes(route: &mut Router) {
         route.delete("/admin/locations/bulk-destroy", locations::bulk_destroy);
         route.patch("/admin/locations/{location}", locations::update);
         route.delete("/admin/locations/{location}", locations::destroy);
+
+        route.get("/admin/databases", database_hosts::index);
+        route.post("/admin/databases", database_hosts::store);
+        route.post("/admin/databases/{databaseHost}/test", database_hosts::test_connection);
+        route.patch("/admin/databases/{databaseHost}", database_hosts::update);
+        route.delete("/admin/databases/bulk-destroy", database_hosts::bulk_destroy);
+        route.delete("/admin/databases/{databaseHost}", database_hosts::destroy);
 
         route.get("/admin/activity", activity::index);
 
