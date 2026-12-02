@@ -1,6 +1,6 @@
 //! Daemon calls made by the daemon API's callbacks and by the public API: server transfer actions,
-//! server configuration pushes and server deletion (the PHP panel's `ServerTransferService` and
-//! `ServerRemoteUpdateService`).
+//! server configuration pushes, server deletion and power signals (the PHP panel's
+//! `ServerTransferService`, `ServerRemoteUpdateService` and `ServerPowerService`).
 
 use laravel::http::Method;
 use laravel::http::client::Response;
@@ -50,4 +50,18 @@ pub fn volume_was_purged(response: &Response) -> bool {
     response
         .json::<Value>()
         .is_ok_and(|body| body.get("volume_purged") == Some(&Value::Bool(true)))
+}
+
+/// Sends a power signal (`start`, `stop`, `restart`, `kill` or `reinstall`) to the server's daemon
+/// (PHP's `ServerPowerService::dispatch`).
+pub async fn power(server: &crate::models::Server, signal: &str) -> Result<(), DaemonError> {
+    let daemon = DaemonClient::for_server(server).await?;
+    daemon
+        .post(
+            &format!("/api/daemon/servers/{}/power", server.id),
+            json!({ "signal": signal }),
+        )
+        .await?;
+
+    Ok(())
 }

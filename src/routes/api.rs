@@ -1,8 +1,9 @@
 //! The routes under `/api`: the daemon API skyportd calls and the public API (`/api/v1`).
 
+use laravel::http::middleware::{LimitBody, LimitUploads};
 use laravel::routing::Router;
 
-use crate::http::handlers::api::{account, account_api_keys, client, docs};
+use crate::http::handlers::api::{account, account_api_keys, client, client_server_files, client_servers, docs};
 use crate::http::handlers::daemon;
 use crate::http::middleware::record_api_activity;
 use crate::http::middleware::{
@@ -64,6 +65,68 @@ pub fn routes(route: &mut Router) {
                 route
                     .delete("/account/api-keys/{apiKey}", account_api_keys::destroy)
                     .middleware(RequireApiPermission::any(&["account.api_keys.delete"]));
+
+                route
+                    .get("/servers", client_servers::index)
+                    .middleware(RequireApiPermission::any(&["server.read"]));
+                route
+                    .get("/servers/{server}", client_servers::show)
+                    .middleware(RequireApiPermission::any(&["server.read"]));
+                route
+                    .get("/servers/{server}/websocket", client_servers::websocket)
+                    .middleware(RequireApiPermission::any(&["control.console"]));
+                route
+                    .post("/servers/{server}/power", client_servers::power)
+                    .middleware(RequireApiPermission::any(&[
+                        "control.start",
+                        "control.stop",
+                        "control.restart",
+                        "control.kill",
+                        "control.reinstall",
+                    ]));
+
+                let files = "/servers/{server}/files";
+                route
+                    .get(&format!("{files}/list"), client_server_files::index)
+                    .middleware(RequireApiPermission::any(&["file.read"]));
+                route
+                    .get(&format!("{files}/contents"), client_server_files::contents)
+                    .middleware(RequireApiPermission::any(&["file.read"]));
+                route
+                    .put(&format!("{files}/contents"), client_server_files::update_contents)
+                    .middleware(RequireApiPermission::any(&["file.update"]))
+                    .middleware(LimitBody::megabytes(16));
+                route
+                    .post(&format!("{files}/create-file"), client_server_files::store_file)
+                    .middleware(RequireApiPermission::any(&["file.create"]));
+                route
+                    .post(&format!("{files}/create-folder"), client_server_files::store_directory)
+                    .middleware(RequireApiPermission::any(&["file.create"]));
+                route
+                    .delete(&format!("{files}/delete"), client_server_files::destroy)
+                    .middleware(RequireApiPermission::any(&["file.delete"]));
+                route
+                    .patch(&format!("{files}/rename"), client_server_files::rename)
+                    .middleware(RequireApiPermission::any(&["file.update"]));
+                route
+                    .post(&format!("{files}/move"), client_server_files::r#move)
+                    .middleware(RequireApiPermission::any(&["file.update"]));
+                route
+                    .post(&format!("{files}/copy"), client_server_files::copy)
+                    .middleware(RequireApiPermission::any(&["file.create"]));
+                route
+                    .patch(&format!("{files}/permissions"), client_server_files::update_permissions)
+                    .middleware(RequireApiPermission::any(&["file.update"]));
+                route
+                    .post(&format!("{files}/archive"), client_server_files::archive)
+                    .middleware(RequireApiPermission::any(&["file.create"]));
+                route
+                    .post(&format!("{files}/extract"), client_server_files::extract)
+                    .middleware(RequireApiPermission::any(&["file.create"]));
+                route
+                    .post(&format!("{files}/upload"), client_server_files::upload)
+                    .middleware(RequireApiPermission::any(&["file.create"]))
+                    .middleware(LimitUploads::megabytes(101));
             });
 
         // The Application API (`/api/v1/application/*`): admin keys, recorded like the Client API.

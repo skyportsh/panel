@@ -5,10 +5,13 @@
 pub mod account;
 pub mod account_api_keys;
 pub mod client;
+pub mod client_server_files;
+pub mod client_servers;
 pub mod docs;
 pub mod key_delegation;
 pub mod requests;
 pub mod server_access;
+pub mod server_resources;
 pub mod support;
 
 use laravel::prelude::*;

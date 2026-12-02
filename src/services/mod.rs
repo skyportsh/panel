@@ -11,6 +11,7 @@ pub mod openapi_specification;
 pub mod panel_version;
 pub mod password_resets;
 pub mod server_configuration;
+pub mod server_power;
 pub mod server_runtime_update;
 pub mod server_subusers;
 pub mod server_transfer;
