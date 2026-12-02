@@ -9,6 +9,7 @@ pub mod dashboard;
 pub mod database_hosts;
 pub mod locations;
 pub mod nodes;
+pub mod servers;
 pub mod settings;
 pub mod users;
 

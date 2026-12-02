@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::{DaemonClient, DaemonError};
 use crate::models::{Node, Server};
+use crate::services::server_configuration;
 
 /// How long the daemon may take to delete a server with its containers and files.
 const DELETE_TIMEOUT_SECONDS: i64 = 15;
@@ -74,4 +75,86 @@ pub async fn push_node_configuration(target: &Node, configuration: Value) -> boo
         .json(daemon.with_identity(configuration));
 
     DaemonClient::send(request).await.is_ok()
+}
+
+/// How long the daemon may take to save a server's configuration.
+const SYNC_TIMEOUT_SECONDS: i64 = 5;
+
+/// How long the daemon may take to answer a power signal or send an install log.
+const POWER_TIMEOUT_SECONDS: i64 = 10;
+
+/// Sends the configuration of `configuration` (usually `target` itself) to the node `target`
+/// runs on, as PHP's `ServerRemoteUpdateService::push`: whether skyportd accepted it. An
+/// unenrolled node, a server without a primary allocation and any daemon failure are `false`.
+pub async fn push_server(target: &Server, configuration: Option<&Server>) -> laravel::Result<bool> {
+    let daemon = match DaemonClient::for_server(target).await {
+        Ok(daemon) => daemon,
+        Err(DaemonError::Other(error)) => return Err(error),
+        Err(_) => return Ok(false),
+    };
+    let Some(payload) = server_configuration::payload(configuration.unwrap_or(target)).await? else {
+        return Ok(false);
+    };
+    let Ok(request) = daemon.request(Method::POST, "/api/daemon/servers/sync") else {
+        return Ok(false);
+    };
+    let request = request
+        .timeout(SYNC_TIMEOUT_SECONDS.seconds())
+        .json(daemon.with_identity(json!({ "server": payload })));
+
+    Ok(DaemonClient::send(request).await.is_ok())
+}
+
+/// Asks the server's daemon to reinstall it, as PHP's `ServerPowerService::dispatch($server,
+/// 'reinstall')`. The error is the message the admin sees.
+pub async fn reinstall_server(server: &Server) -> laravel::Result<Result<(), String>> {
+    if server.is_transferring() {
+        return Ok(Err(
+            "This server is being transferred to another node. Power actions are unavailable until the transfer completes."
+                .to_owned(),
+        ));
+    }
+
+    let daemon = match DaemonClient::for_server(server).await {
+        Ok(daemon) => daemon,
+        Err(DaemonError::NotConfigured) => {
+            return Ok(Err("Power controls are not available for this server yet.".to_owned()));
+        }
+        Err(DaemonError::InvalidUrl(message)) => return Ok(Err(message.to_owned())),
+        Err(DaemonError::Other(error)) => return Err(error),
+        Err(_) => return Ok(Err("Failed to contact the daemon for this server.".to_owned())),
+    };
+    let path = format!("/api/daemon/servers/{}/power", server.id);
+    let request = match daemon.request(Method::POST, &path) {
+        Ok(request) => request,
+        Err(DaemonError::InvalidUrl(message)) => return Ok(Err(message.to_owned())),
+        Err(_) => return Ok(Err("Failed to contact the daemon for this server.".to_owned())),
+    };
+    let request = request
+        .timeout(POWER_TIMEOUT_SECONDS.seconds())
+        .json(daemon.with_identity(json!({ "signal": "reinstall" })));
+
+    Ok(match DaemonClient::send(request).await {
+        Ok(_) => Ok(()),
+        Err(error @ DaemonError::Rejected(_)) => Err(error.message_or("The daemon rejected the power action.")),
+        Err(DaemonError::Other(error)) => return Err(error),
+        Err(_) => Err("Failed to contact the daemon for this server.".to_owned()),
+    })
+}
+
+/// The server's install log from its daemon (`GET /api/daemon/servers/{id}/install-log` as
+/// `text/plain`), or `None` when the daemon can't be reached or has none, as PHP's
+/// `downloadInstallLog`.
+pub async fn install_log(server: &Server) -> Option<String> {
+    let daemon = DaemonClient::for_server(server).await.ok()?;
+    let request = daemon
+        .request(Method::GET, &format!("/api/daemon/servers/{}/install-log", server.id))
+        .ok()?
+        .header("Accept", "text/plain")
+        .timeout(POWER_TIMEOUT_SECONDS.seconds())
+        .query(daemon.with_identity(Value::Null));
+
+    let response = DaemonClient::send(request).await.ok()?;
+
+    Some(response.text().into_owned())
 }
