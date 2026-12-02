@@ -67,7 +67,9 @@ pub fn valid_mode(mode: &str) -> bool {
 impl ValidationRule for OctalMode {
     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
         match field.value.and_then(InputValue::as_str) {
-            Some(mode) if !valid_mode(mode) => Err(field.reject("Please enter a valid permission mode such as 644 or 755.")),
+            Some(mode) if !valid_mode(mode) => {
+                Err(field.reject("Please enter a valid permission mode such as 644 or 755."))
+            }
             _ => Ok(()),
         }
     }
@@ -102,7 +104,11 @@ pub async fn contents(auth: ApiAuth, server: Server, request: Request) -> larave
         ));
     }
 
-    Ok(respond("file_contents", files::read_file(&server, &path).await?, StatusCode::OK))
+    Ok(respond(
+        "file_contents",
+        files::read_file(&server, &path).await?,
+        StatusCode::OK,
+    ))
 }
 
 /// `UpdateServerFileContentsRequest`.

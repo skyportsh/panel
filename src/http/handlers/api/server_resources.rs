@@ -148,10 +148,7 @@ pub fn client_server_attributes(
     if let Some(permissions) = permissions {
         attributes["permissions"] = json!(permissions);
     }
-    if let Some(allocation) = server
-        .allocation_id
-        .and_then(|id| relations.primary.get(&id))
-    {
+    if let Some(allocation) = server.allocation_id.and_then(|id| relations.primary.get(&id)) {
         attributes["allocation"] = allocation_attributes(allocation, Some(true));
     }
     if let Some(node) = relations.nodes.as_ref().and_then(|nodes| nodes.get(&server.node_id)) {
@@ -163,7 +160,11 @@ pub fn client_server_attributes(
             "online": node_is_online(node),
         });
     }
-    if let Some(cargo) = relations.cargos.as_ref().and_then(|cargos| cargos.get(&server.cargo_id)) {
+    if let Some(cargo) = relations
+        .cargos
+        .as_ref()
+        .and_then(|cargos| cargos.get(&server.cargo_id))
+    {
         attributes["cargo"] = json!({
             "id": cargo.id,
             "name": cargo.name,
@@ -180,7 +181,9 @@ pub fn client_server_attributes(
             .map(|allocations| {
                 allocations
                     .iter()
-                    .map(|allocation| allocation_attributes(allocation, Some(server.allocation_id == Some(allocation.id))))
+                    .map(|allocation| {
+                        allocation_attributes(allocation, Some(server.allocation_id == Some(allocation.id)))
+                    })
                     .collect()
             })
             .unwrap_or_default();

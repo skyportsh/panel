@@ -48,7 +48,11 @@ async fn issue(user: &User, permissions: &[&str], allowed_servers: Option<Vec<i6
 /// `clientApiFixture`: an enrolled online node at `fqdn`, a cargo, a primary allocation and a
 /// running server owned by `owner`, with a full Client key for the owner.
 async fn fixture_for(owner: User, fqdn: &str, name: &str) -> laravel::Result<Fixture> {
-    let uuid = if fqdn == "node.example.com" { UUID.to_owned() } else { format!("uuid-{fqdn}") };
+    let uuid = if fqdn == "node.example.com" {
+        UUID.to_owned()
+    } else {
+        format!("uuid-{fqdn}")
+    };
     let mut node = Node::factory()
         .state(move |node, _| node.daemon_uuid(Some(uuid.clone())))
         .create()
@@ -417,7 +421,10 @@ async fn client_api_intersects_subuser_permissions_with_api_key_permissions_and_
         .await
         .assert_forbidden()
         .assert_json_path("errors.0.code", "AuthorizationException")
-        .assert_json_path("errors.0.detail", "This API key is not authorized to access this server.");
+        .assert_json_path(
+            "errors.0.detail",
+            "This API key is not authorized to access this server.",
+        );
 
     let single = issue(&owner, &["server.read", "backup.read"], Some(vec![first.server.id])).await?;
     app.get("/api/v1/client/servers")
@@ -529,7 +536,13 @@ async fn websocket_jwt_contains_intersected_granular_key_permissions_and_never_t
 
     let full = issue(
         &f.owner,
-        &["control.console", "control.start", "control.stop", "control.restart", "control.kill"],
+        &[
+            "control.console",
+            "control.start",
+            "control.stop",
+            "control.restart",
+            "control.kill",
+        ],
         None,
     )
     .await?;
@@ -540,7 +553,13 @@ async fn websocket_jwt_contains_intersected_granular_key_permissions_and_never_t
     let claims = token_claims(response.json()["attributes"]["token"].as_str().unwrap());
     assert_eq!(
         permissions_of(&claims),
-        ["control.console", "control.start", "control.stop", "control.restart", "control.kill"]
+        [
+            "control.console",
+            "control.start",
+            "control.stop",
+            "control.restart",
+            "control.kill"
+        ]
     );
 
     let reinstall = issue(&f.owner, &["control.console", "control.reinstall"], None).await?;
@@ -571,7 +590,13 @@ async fn websocket_jwt_never_grants_reinstall_to_a_subuser_even_with_a_full_cont
     share(
         &f.server,
         &subuser,
-        &["control.console", "control.start", "control.stop", "control.restart", "control.kill"],
+        &[
+            "control.console",
+            "control.start",
+            "control.stop",
+            "control.restart",
+            "control.kill",
+        ],
     )
     .await?;
     let key = issue(
@@ -596,7 +621,13 @@ async fn websocket_jwt_never_grants_reinstall_to_a_subuser_even_with_a_full_cont
     let claims = token_claims(response.json()["attributes"]["token"].as_str().unwrap());
     assert_eq!(
         permissions_of(&claims),
-        ["control.console", "control.start", "control.stop", "control.restart", "control.kill"]
+        [
+            "control.console",
+            "control.start",
+            "control.stop",
+            "control.restart",
+            "control.kill"
+        ]
     );
 
     Ok(())
@@ -813,7 +844,10 @@ async fn power_reports_daemon_failures_and_unavailable_servers(app: Application)
         .json(json!({ "signal": "stop" }))
         .await
         .assert_status(422)
-        .assert_json_path("errors.0.detail", "Power controls are not available for this server yet.");
+        .assert_json_path(
+            "errors.0.detail",
+            "Power controls are not available for this server yet.",
+        );
 
     Ok(())
 }
@@ -854,10 +888,34 @@ async fn client_file_endpoints_proxy_full_filesystem_lifecycle_via_daemon(app: A
             200,
             "file_write",
         ),
-        (Method::POST, "create-file", json!({ "path": "", "name": "notes.txt" }), 201, "file_entry"),
-        (Method::POST, "create-folder", json!({ "path": "", "name": "plugins" }), 201, "file_entry"),
-        (Method::PATCH, "rename", json!({ "path": "notes.txt", "name": "readme.txt" }), 200, "file_rename"),
-        (Method::POST, "move", json!({ "paths": ["readme.txt"], "destination": "plugins" }), 200, "file_move"),
+        (
+            Method::POST,
+            "create-file",
+            json!({ "path": "", "name": "notes.txt" }),
+            201,
+            "file_entry",
+        ),
+        (
+            Method::POST,
+            "create-folder",
+            json!({ "path": "", "name": "plugins" }),
+            201,
+            "file_entry",
+        ),
+        (
+            Method::PATCH,
+            "rename",
+            json!({ "path": "notes.txt", "name": "readme.txt" }),
+            200,
+            "file_rename",
+        ),
+        (
+            Method::POST,
+            "move",
+            json!({ "paths": ["readme.txt"], "destination": "plugins" }),
+            200,
+            "file_move",
+        ),
         (
             Method::POST,
             "copy",
@@ -886,7 +944,13 @@ async fn client_file_endpoints_proxy_full_filesystem_lifecycle_via_daemon(app: A
             200,
             "file_extract",
         ),
-        (Method::DELETE, "delete", json!({ "paths": ["plugins.tar.gz"] }), 200, "file_delete"),
+        (
+            Method::DELETE,
+            "delete",
+            json!({ "paths": ["plugins.tar.gz"] }),
+            200,
+            "file_delete",
+        ),
     ];
     for (method, path, body, status, object) in calls {
         app.request(method, format!("{base}/{path}"))
@@ -1051,8 +1115,7 @@ async fn optional_paths_default_to_the_root(app: Application) -> laravel::Result
         });
     }
     http.assert_sent(|request| {
-        request.url().ends_with("/files/extract")
-            && request.json::<Value>().is_ok_and(|body| body["destination"] == "")
+        request.url().ends_with("/files/extract") && request.json::<Value>().is_ok_and(|body| body["destination"] == "")
     });
     http.assert_sent(|request| request.url().contains("/files/upload?") && request.url().contains("path=&"));
 
@@ -1133,7 +1196,13 @@ async fn file_endpoints_validate_their_input(app: Application) -> laravel::Resul
             "path",
             "The path field must not be greater than 4096 characters.",
         ),
-        (Method::POST, "create-file", json!({}), "name", "Please enter a file name."),
+        (
+            Method::POST,
+            "create-file",
+            json!({}),
+            "name",
+            "Please enter a file name.",
+        ),
         (
             Method::POST,
             "create-file",
@@ -1283,7 +1352,11 @@ async fn file_endpoints_validate_their_input(app: Application) -> laravel::Resul
         ),
     ];
     for (method, path, body, field, detail) in cases {
-        let response = app.request(method, format!("{base}/{path}")).token(&f.token).json(body).await;
+        let response = app
+            .request(method, format!("{base}/{path}"))
+            .token(&f.token)
+            .json(body)
+            .await;
         response.assert_status(422);
         let errors = response.json()["errors"].clone();
         assert!(
@@ -1351,7 +1424,10 @@ async fn file_endpoints_deny_keys_and_users_without_the_permission_before_valida
         .token(&scoped)
         .await
         .assert_forbidden()
-        .assert_json_path("errors.0.detail", "This API key is not authorized to access this server.");
+        .assert_json_path(
+            "errors.0.detail",
+            "This API key is not authorized to access this server.",
+        );
     app.post(format!("{base}/create-file"))
         .token(&scoped)
         .json(json!({}))
@@ -1437,7 +1513,11 @@ async fn file_daemon_failures_become_unprocessable_responses(app: Application) -
         .with(
             &server_url(&f, "/files/upload*"),
             client::sequence()
-                .push(client::response().status(507).json(json!({ "message": "Disk quota exceeded." })))
+                .push(
+                    client::response()
+                        .status(507)
+                        .json(json!({ "message": "Disk quota exceeded." })),
+                )
                 .push(client::response().status(500))
                 .push(client::response().status(204)),
         );
@@ -1492,13 +1572,10 @@ async fn file_daemon_failures_become_unprocessable_responses(app: Application) -
         .await
         .assert_status(422)
         .assert_json_path("errors.0.detail", "The file could not be uploaded to the server.");
-    upload()
-        .await
-        .assert_created()
-        .assert_json_path(
-            "attributes",
-            json!({ "message": "File uploaded successfully.", "ok": true }),
-        );
+    upload().await.assert_created().assert_json_path(
+        "attributes",
+        json!({ "message": "File uploaded successfully.", "ok": true }),
+    );
 
     let mut node = f.node.clone();
     update!(node { daemon_uuid: None }).await?;
@@ -1506,7 +1583,10 @@ async fn file_daemon_failures_become_unprocessable_responses(app: Application) -
         .token(&f.token)
         .await
         .assert_status(422)
-        .assert_json_path("errors.0.detail", "The filesystem is not available for this server yet.");
+        .assert_json_path(
+            "errors.0.detail",
+            "The filesystem is not available for this server yet.",
+        );
 
     Ok(())
 }

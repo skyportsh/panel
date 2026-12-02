@@ -56,8 +56,8 @@ pub fn daemon_permissions(permissions: &[String]) -> Vec<String> {
 
     let mut allowed: Vec<String> = Vec::new();
     for permission in permissions {
-        let known = SERVER_USER_PERMISSIONS.contains(&permission.as_str())
-            || permission == PERMISSION_CONTROL_REINSTALL;
+        let known =
+            SERVER_USER_PERMISSIONS.contains(&permission.as_str()) || permission == PERMISSION_CONTROL_REINSTALL;
         if known && !allowed.contains(permission) {
             allowed.push(permission.clone());
         }

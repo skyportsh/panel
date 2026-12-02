@@ -130,10 +130,12 @@ pub async fn websocket(auth: ApiAuth, server: Server) -> laravel::Result<Respons
     authorize_server_access(&auth, &server, "control.console").await?;
     let permissions = effective_server_permissions(&auth, &server).await?;
 
-    Ok(match server_power::issue_websocket_token(&server, &permissions).await? {
-        Ok(credentials) => resource("websocket_credentials", credentials, StatusCode::OK, None),
-        Err(message) => error_response("DaemonUnavailable", StatusCode::UNPROCESSABLE_ENTITY, &message, None),
-    })
+    Ok(
+        match server_power::issue_websocket_token(&server, &permissions).await? {
+            Ok(credentials) => resource("websocket_credentials", credentials, StatusCode::OK, None),
+            Err(message) => error_response("DaemonUnavailable", StatusCode::UNPROCESSABLE_ENTITY, &message, None),
+        },
+    )
 }
 
 /// A string power signal, one of `ServerPowerState::actions()`.
