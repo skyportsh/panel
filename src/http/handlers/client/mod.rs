@@ -3,6 +3,7 @@
 //! user's `ServerUser` permissions through `services::server_access` first.
 
 pub mod allocations;
+pub mod backups;
 pub mod console;
 pub mod files;
 pub mod firewall;

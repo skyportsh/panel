@@ -18,7 +18,7 @@ pub const PERMISSION_CONTROL_REINSTALL: &str = "control.reinstall";
 /// PHP's `rawurlencode`: everything but letters, digits and `-_.~` is encoded.
 const RAW_URL: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
 
-fn rawurlencode(value: &str) -> String {
+pub fn rawurlencode(value: &str) -> String {
     utf8_percent_encode(value, RAW_URL).to_string()
 }
 
