@@ -105,7 +105,7 @@ export function useServerTransfer(
                 toast.error(transfer.error ?? 'The transfer failed.');
             }
 
-            router.reload({ only: ['servers'] });
+            router.reload({ only: ['servers', 'allocations'] });
         }
 
         wasActive.current = isActive;

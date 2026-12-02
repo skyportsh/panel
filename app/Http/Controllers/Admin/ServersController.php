@@ -402,11 +402,18 @@ class ServersController extends Controller
             'target_allocation_id' => ['required', 'integer', 'exists:allocations,id'],
         ]);
 
-        $this->serverTransferService->initiate(
+        $transfer = $this->serverTransferService->initiate(
             $server,
             (int) $validated['target_node_id'],
             (int) $validated['target_allocation_id'],
         );
+
+        if ($transfer->status === 'failed') {
+            return Redirect::back()->with(
+                'warning',
+                $transfer->error ?: 'Failed to initiate server transfer.',
+            );
+        }
 
         return Redirect::back()->with('success', 'Server transfer initiated.');
     }

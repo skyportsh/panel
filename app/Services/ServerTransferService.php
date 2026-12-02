@@ -99,10 +99,16 @@ class ServerTransferService
             return $transfer;
         });
 
+        if (! $this->isTransferStillActive($transfer)) {
+            return $transfer->fresh() ?? $transfer;
+        }
+
         $server->refresh()->loadMissing('node.credential');
 
         // Tell the source daemon to archive the server volume.
-        $this->notifySourceDaemon($server, $transfer);
+        if ($this->notifySourceDaemon($server, $transfer) && ! $this->isTransferStillActive($transfer)) {
+            $this->notifyNodeCancel($transfer, 'sourceNode');
+        }
 
         return $transfer->fresh() ?? $transfer;
     }
@@ -136,8 +142,7 @@ class ServerTransferService
 
         $transfer->refresh();
 
-        $this->notifyNodeCancel($transfer, 'sourceNode');
-        $this->notifyNodeCancel($transfer, 'targetNode');
+        $this->cancelNodes($transfer);
 
         return true;
     }
@@ -439,7 +444,7 @@ class ServerTransferService
         return $update;
     }
 
-    private function notifySourceDaemon(Server $server, ServerTransfer $transfer): void
+    private function notifySourceDaemon(Server $server, ServerTransfer $transfer): bool
     {
         $server->loadMissing('node.credential');
         $sourceNode = $server->node;
@@ -447,7 +452,7 @@ class ServerTransferService
         if (! $sourceNode) {
             $this->failActiveTransfer($transfer, 'Source node no longer exists.');
 
-            return;
+            return false;
         }
 
         try {
@@ -462,9 +467,15 @@ class ServerTransferService
                     'Could not reach the source daemon.',
                 );
                 $this->failActiveTransfer($transfer, $message);
+
+                return false;
             }
+
+            return true;
         } catch (Throwable) {
             $this->failActiveTransfer($transfer, 'Could not reach the source daemon.');
+
+            return false;
         }
     }
 
@@ -585,6 +596,10 @@ class ServerTransferService
         $serverPayload = $this->serverConfigurationService->payload($targetServer);
         $transferToken = bin2hex(random_bytes(32));
 
+        if (! $this->isTransferStillActive($transfer)) {
+            return;
+        }
+
         try {
             $prepareResponse = $this->postTransferAction($targetNode, $server->id, [
                 'action' => 'prepare',
@@ -610,6 +625,12 @@ class ServerTransferService
             return;
         }
 
+        if (! $this->isTransferStillActive($transfer)) {
+            $this->cancelNodes($transfer, ['targetNode', 'sourceNode']);
+
+            return;
+        }
+
         try {
             $receiveUrl = $targetNode->daemonUrl(
                 sprintf('/api/daemon/servers/%d/transfer/receive', $server->id),
@@ -628,17 +649,39 @@ class ServerTransferService
                     $transfer,
                     $this->extractDaemonErrorMessage($pushResponse, 'Source daemon rejected the transfer push.'),
                 );
+
+                return;
             }
         } catch (Throwable) {
             $this->abortOrchestration($transfer, 'Could not instruct the source daemon to push the transfer archive.');
+
+            return;
+        }
+
+        if (! $this->isTransferStillActive($transfer)) {
+            $this->cancelNodes($transfer);
+        }
+    }
+
+    private function isTransferStillActive(ServerTransfer $transfer): bool
+    {
+        return (bool) $transfer->fresh()?->isActive();
+    }
+
+    /**
+     * @param  list<string>  $relations
+     */
+    private function cancelNodes(ServerTransfer $transfer, array $relations = ['sourceNode', 'targetNode']): void
+    {
+        foreach ($relations as $relation) {
+            $this->notifyNodeCancel($transfer, $relation);
         }
     }
 
     private function abortOrchestration(ServerTransfer $transfer, string $error): void
     {
         $this->failActiveTransfer($transfer, $error);
-        $this->notifyNodeCancel($transfer, 'sourceNode');
-        $this->notifyNodeCancel($transfer, 'targetNode');
+        $this->cancelNodes($transfer);
     }
 
     private function failActiveTransfer(ServerTransfer $transfer, string $error): void

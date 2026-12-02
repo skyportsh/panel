@@ -825,3 +825,155 @@ test('admin transfer status reports the source cleanup state', function (array $
     'removed' => [['source_cleaned_at' => now(), 'source_cleanup_outcome' => 'removed'], 'removed', null],
     'kept' => [['source_cleaned_at' => now(), 'source_cleanup_outcome' => 'kept'], 'kept', null],
 ]);
+
+test('initiate cancels source daemon if transfer is cancelled while archive request is in flight', function () {
+    $recordedActions = [];
+
+    Http::fake(function (Request $request) use (&$recordedActions) {
+        $node = str_contains($request->url(), 'target-node.example.test') ? 'target' : 'source';
+        $action = (string) ($request['action'] ?? '');
+        $recordedActions[] = "{$node}:{$action}";
+
+        if ($action === 'archive') {
+            $inFlightTransfer = ServerTransfer::query()->findOrFail($request['transfer_id']);
+            app(ServerTransferService::class)->cancel($inFlightTransfer);
+        }
+
+        return Http::response(['ok' => true], 200);
+    });
+
+    $fixture = createTransferTestFixture();
+    $transfer = app(ServerTransferService::class)->initiate(
+        $fixture['server'],
+        $fixture['targetNode']->id,
+        $fixture['targetAllocation']->id,
+    );
+
+    expect($transfer->fresh()->status)->toBe('cancelled')
+        ->and($fixture['server']->fresh()->status)->toBe('offline')
+        ->and($recordedActions)->toBe([
+            'source:archive',
+            'source:cancel',
+            'target:cancel',
+            'source:cancel',
+        ]);
+});
+
+test('orchestration cancels target and source without calling push when cancelled during prepare', function () {
+    $fixture = createTransferTestFixture();
+    $fixture['server']->update(['status' => 'transferring']);
+
+    $transfer = ServerTransfer::factory()->create([
+        'server_id' => $fixture['server']->id,
+        'source_node_id' => $fixture['sourceNode']->id,
+        'target_node_id' => $fixture['targetNode']->id,
+        'target_allocation_id' => $fixture['targetAllocation']->id,
+        'status' => 'archiving',
+    ]);
+
+    $recordedActions = [];
+
+    Http::fake(function (Request $request) use (&$recordedActions, $transfer) {
+        $node = str_contains($request->url(), 'target-node.example.test') ? 'target' : 'source';
+        $action = (string) ($request['action'] ?? '');
+        $recordedActions[] = "{$node}:{$action}";
+
+        if ($action === 'prepare') {
+            app(ServerTransferService::class)->cancel($transfer->fresh());
+        }
+
+        return Http::response(['ok' => true], 200);
+    });
+
+    app(ServerTransferService::class)->handleProgress($transfer, [
+        'transfer_status' => 'transferring',
+        'transfer_progress' => 50,
+        'transfer_archive_size' => 100,
+        'transfer_archive_sha256' => str_repeat('ef', 32),
+    ]);
+
+    expect($transfer->fresh()->status)->toBe('cancelled')
+        ->and($fixture['server']->fresh()->status)->toBe('offline')
+        ->and($recordedActions)->toBe([
+            'target:prepare',
+            'source:cancel',
+            'target:cancel',
+            'target:cancel',
+            'source:cancel',
+        ]);
+
+    Http::assertNotSent(fn (Request $request) => ($request['action'] ?? null) === 'push');
+});
+
+test('orchestration cancels both daemons when cancelled while push request is in flight', function () {
+    $fixture = createTransferTestFixture();
+    $fixture['server']->update(['status' => 'transferring']);
+
+    $transfer = ServerTransfer::factory()->create([
+        'server_id' => $fixture['server']->id,
+        'source_node_id' => $fixture['sourceNode']->id,
+        'target_node_id' => $fixture['targetNode']->id,
+        'target_allocation_id' => $fixture['targetAllocation']->id,
+        'status' => 'archiving',
+    ]);
+
+    $recordedActions = [];
+
+    Http::fake(function (Request $request) use (&$recordedActions, $transfer) {
+        $node = str_contains($request->url(), 'target-node.example.test') ? 'target' : 'source';
+        $action = (string) ($request['action'] ?? '');
+        $recordedActions[] = "{$node}:{$action}";
+
+        if ($action === 'push') {
+            app(ServerTransferService::class)->cancel($transfer->fresh());
+        }
+
+        return Http::response(['ok' => true], 200);
+    });
+
+    app(ServerTransferService::class)->handleProgress($transfer, [
+        'transfer_status' => 'transferring',
+        'transfer_progress' => 50,
+        'transfer_archive_size' => 100,
+        'transfer_archive_sha256' => str_repeat('ab', 32),
+    ]);
+
+    expect($transfer->fresh()->status)->toBe('cancelled')
+        ->and($fixture['server']->fresh()->status)->toBe('offline')
+        ->and($recordedActions)->toBe([
+            'target:prepare',
+            'source:push',
+            'source:cancel',
+            'target:cancel',
+            'source:cancel',
+            'target:cancel',
+        ]);
+});
+
+test('admin transfer route flashes warning and not success when source daemon fails synchronously', function () {
+    Http::fake([
+        'http://source-node.example.test:2800/api/daemon/servers/*/transfer' => Http::response(
+            ['message' => 'Source daemon refused transfer.'],
+            500,
+        ),
+    ]);
+
+    $fixture = createTransferTestFixture();
+    $admin = User::factory()->create(['is_admin' => true]);
+
+    $response = $this->actingAs($admin)
+        ->from('/admin/servers')
+        ->post(route('admin.servers.transfer', $fixture['server']), [
+            'target_node_id' => $fixture['targetNode']->id,
+            'target_allocation_id' => $fixture['targetAllocation']->id,
+        ]);
+
+    $response->assertRedirect('/admin/servers')
+        ->assertSessionHas('warning', 'Source daemon refused transfer.')
+        ->assertSessionMissing('success');
+
+    $transfer = ServerTransfer::query()->where('server_id', $fixture['server']->id)->latest('id')->first();
+    expect($transfer)->not->toBeNull()
+        ->and($transfer->status)->toBe('failed')
+        ->and($fixture['server']->fresh()->status)->toBe('offline');
+});
