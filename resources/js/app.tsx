@@ -69,6 +69,12 @@ router.on('navigate', (event) => {
 });
 
 createInertiaApp({
+    // The Rust panel embeds the initial page in a <script type="application/json"> element.
+    defaults: {
+        future: {
+            useScriptElementForInitialPage: true,
+        },
+    },
     title: (title) => {
         const appName = resolveAppName();
 

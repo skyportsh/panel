@@ -1,12 +1,19 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { ArrowLeft, Home } from 'lucide-react';
 import { ThemeInjector } from '@/components/theme-injector';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { PlaceholderPattern } from '@/components/ui/placeholder-pattern';
 import { home } from '@/routes';
 
+/**
+ * The Rust panel renders errors through Inertia's error page, which passes
+ * `error: { status, message }` beside the shared props; the PHP panel passed
+ * `status`, `appName`, `path` and `method` directly.
+ */
 type Props = {
-    status: number;
+    status?: number;
+    error?: { status: number; message?: string } | null;
+    name?: string | null;
     appName?: string | null;
     path?: string | null;
     method?: string | null;
@@ -76,7 +83,12 @@ function goBack(): void {
     router.visit(home());
 }
 
-export default function ErrorPage({ status, appName, path, method }: Props) {
+export default function ErrorPage(props: Props) {
+    const page = usePage();
+    const status = props.status ?? props.error?.status ?? 500;
+    const appName = props.appName ?? props.name;
+    const path = props.path ?? page.url.split('?')[0];
+    const method = props.method;
     const meta = errorMeta[status] ?? fallbackMeta;
 
     return (

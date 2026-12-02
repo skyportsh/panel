@@ -60,23 +60,45 @@ impl RouteSpec {
     }
 
     pub fn answers(&self, method: &str) -> bool {
-        let method = if method.eq_ignore_ascii_case("HEAD") { "GET" } else { method };
-        self.methods.iter().any(|candidate| candidate.eq_ignore_ascii_case(method))
+        let method = if method.eq_ignore_ascii_case("HEAD") {
+            "GET"
+        } else {
+            method
+        };
+        self.methods
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(method))
     }
 }
 
 /// The PHP route answering `method` at the URI pattern `uri`.
 pub fn spec_for(method: &str, uri: &str) -> Option<&'static RouteSpec> {
-    manifest::ROUTES.iter().find(|spec| spec.uri == uri && spec.answers(method))
+    manifest::ROUTES
+        .iter()
+        .find(|spec| spec.uri == uri && spec.answers(method))
 }
 
 /// The PHP route name of the route that matched the request, if it has one.
 pub fn current_name(request: &laravel::http::Request) -> Option<&'static str> {
     let route = request.current_route()?;
-    spec_for(request.method().as_str(), route.uri()).map(|spec| spec.name).filter(|name| !name.is_empty())
+    spec_for(request.method().as_str(), route.uri())
+        .map(|spec| spec.name)
+        .filter(|name| !name.is_empty())
 }
 
 /// The route with a PHP name.
 pub fn named(name: &str) -> Option<&'static RouteSpec> {
     manifest::ROUTES.iter().find(|spec| spec.name == name)
+}
+
+/// The path of a PHP-named route with its parameters filled in order, such as
+/// `path("client.servers.console", &[&7])` → `/server/7/console`. Use it to link to routes that
+/// may not be ported yet; for ported routes `route!`/`redirect!` with the handler is preferred.
+pub fn path(name: &str, parameters: &[&dyn std::fmt::Display]) -> String {
+    let spec = named(name).unwrap_or_else(|| panic!("no route is named [{name}]"));
+    let mut path = spec.uri.to_owned();
+    for (parameter, value) in spec.parameters().iter().zip(parameters) {
+        path = path.replace(&format!("{{{parameter}}}"), &value.to_string());
+    }
+    path
 }
