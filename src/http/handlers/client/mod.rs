@@ -2,6 +2,7 @@
 //! `/api/client/servers/{server}` (the PHP panel's `Client` controllers). Every handler checks the
 //! user's `ServerUser` permissions through `services::server_access` first.
 
+pub mod allocations;
 pub mod console;
 pub mod files;
 pub mod firewall;

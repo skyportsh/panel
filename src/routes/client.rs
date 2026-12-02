@@ -5,13 +5,22 @@
 use laravel::http::middleware::{LimitBody, LimitUploads};
 use laravel::routing::Router;
 
-use crate::http::handlers::client::{self, console, files, firewall, interconnect, workflows};
+use crate::http::handlers::client::{self, allocations, console, files, firewall, interconnect, workflows};
 use crate::http::middleware::{ClientLimiter, throttle_client};
 
 pub fn routes(route: &mut Router) {
     route.middleware(client::redirect_missing_server).group(|route| {
         route.get("/server/{server}/console", console::show);
         route.get("/server/{server}/files", files::show);
+        let networking = "/server/{server}/networking/allocations";
+        route.get(networking, allocations::index);
+        route
+            .post(networking, allocations::store)
+            .middleware(throttle_client(ClientLimiter::Allocations));
+        route.patch(&format!("{networking}/primary"), allocations::update_primary);
+        route
+            .delete(&format!("{networking}/{{allocation}}"), allocations::destroy)
+            .middleware(throttle_client(ClientLimiter::Allocations));
         route.get("/server/{server}/networking/firewall", firewall::index);
         route.post("/server/{server}/networking/firewall", firewall::store);
         route.delete("/server/{server}/networking/firewall/{rule}", firewall::destroy);
