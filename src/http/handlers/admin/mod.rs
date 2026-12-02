@@ -4,6 +4,7 @@
 
 pub mod activity;
 pub mod api_keys;
+pub mod cargo;
 pub mod dashboard;
 pub mod database_hosts;
 pub mod locations;

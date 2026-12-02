@@ -1,0 +1,225 @@
+//! `/admin/cargo` and `/admin/depot` (`CargoController` and `DepotController`).
+
+use laravel::inertia::{self, props};
+use laravel::prelude::*;
+use laravel::routing::Params;
+use laravel::validation::InvalidInput;
+use serde_json::{Value, json};
+
+use super::{back_with_error, counted, search_term, success};
+use crate::models::Cargo;
+use crate::services::cargo_definitions::{self, CompiledCargo, DefinitionError};
+use crate::services::depot;
+use crate::support::time::iso8601_opt;
+
+#[laravel::query]
+pub struct CargoFilters {
+    search: Option<String>,
+}
+
+pub async fn index(Query(filters): Query<CargoFilters>) -> laravel::Result<Response> {
+    let search = search_term(filters.search.as_ref());
+
+    let cargo = Cargo::query()
+        .filter(search.map(|term| {
+            Cargo::name.contains(term)
+                | Cargo::author.contains(term)
+                | Cargo::description.contains(term)
+                | Cargo::slug.contains(term)
+        }))
+        .order_by(Cargo::updated_at.desc())
+        .order_by(Cargo::id.desc())
+        .paginate(10)
+        .await?
+        .with_query_string()
+        .map(|cargo: Cargo| -> Value { resource(&cargo) });
+
+    Ok(inertia::render(
+        "admin/cargo",
+        props! {
+            cargo => cargo,
+            filters => json!({ "search": filters.search.clone().unwrap_or_default() }),
+            depot => depot::payload().await?,
+        },
+    )
+    .into_response())
+}
+
+fn resource(cargo: &Cargo) -> Value {
+    let count = |key: &str| match cargo.definition.get(key) {
+        Some(Value::Array(items)) => items.len(),
+        Some(Value::Object(map)) => map.len(),
+        _ => 0,
+    };
+
+    json!({
+        "author": cargo.author,
+        "cargofile": cargo.cargofile,
+        "created_at": iso8601_opt(cargo.created_at.as_ref()),
+        "definition": cargo.definition,
+        "description": cargo.description,
+        "docker_images_count": count("docker_images"),
+        "id": cargo.id,
+        "name": cargo.name,
+        "requires_privileged": cargo.requires_privileged,
+        "slug": cargo.slug,
+        "source_type": cargo.source_type,
+        "updated_at": iso8601_opt(cargo.updated_at.as_ref()),
+        "variables_count": count("variables"),
+    })
+}
+
+/// A definition error as a validation error on `field`.
+fn definition_error(field: &str, error: DefinitionError) -> laravel::Error {
+    crate::http::handlers::invalid(field, &error.0)
+}
+
+/// `validateUniqueness`: the compiled name and slug must be free, apart from `ignore`'s own.
+async fn ensure_unique(cargo: &CompiledCargo, ignore: Option<i64>) -> laravel::Result<()> {
+    let taken = |column: laravel::model::Column<Cargo, String>, value: &str| {
+        Cargo::query()
+            .filter(column.eq(value.to_owned()))
+            .filter(ignore.map(|id| Cargo::id.ne(id)))
+            .exists()
+    };
+
+    let mut errors = InvalidInput::new();
+    if taken(Cargo::name, &cargo.name).await? {
+        errors.add("name", "That cargo name is already in use.");
+    }
+    if taken(Cargo::slug, &cargo.slug).await? {
+        errors.add("slug", "A cargo with that slug already exists.");
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.into())
+    }
+}
+
+/// `StoreCargoRequest`.
+#[laravel::input]
+#[validate(authenticated)]
+pub struct StoreCargo {
+    #[validate(
+        required.message("Please enter a cargo name."),
+        max_length(255),
+        unique(Cargo::name).message("That cargo name is already in use.")
+    )]
+    name: String,
+    #[validate(required.message("Please enter a cargo author."), max_length(255))]
+    author: String,
+    description: Option<String>,
+    #[validate(required.message("Please enter a startup command."))]
+    startup: String,
+}
+
+pub async fn store(Valid(input): Valid<StoreCargo>) -> laravel::Result<Redirect> {
+    let compiled = cargo_definitions::starter(&input.name, &input.author, input.description.as_deref(), &input.startup)
+        .and_then(|definition| cargo_definitions::compile(&definition))
+        .map_err(|error| definition_error("name", error))?;
+    ensure_unique(&compiled, None).await?;
+    compiled.create().await?;
+
+    Ok(success("Cargo created."))
+}
+
+/// `ImportCargoRequest`.
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ImportCargo {
+    #[validate(required.message("Paste a .cargofile or Pterodactyl egg export to import."))]
+    content: String,
+}
+
+/// Imports a `.cargofile` or Pterodactyl egg; whatever it says, the cargo isn't privileged.
+pub async fn import(Valid(input): Valid<ImportCargo>) -> laravel::Result<Redirect> {
+    let compiled =
+        cargo_definitions::parse_import(&input.content).map_err(|error| definition_error("content", error))?;
+    ensure_unique(&compiled, None).await?;
+    compiled.create().await?;
+
+    Ok(success("Cargo imported."))
+}
+
+/// `UpdateCargoRequest`.
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateCargo {
+    #[validate(required.message("Please provide a cargofile definition."))]
+    cargofile: String,
+    requires_privileged: Option<bool>,
+}
+
+/// Replaces the cargo from its edited cargofile. Only the explicit `requires_privileged` control
+/// changes the privileged flag; leaving it out keeps the stored value (25ad9e1).
+pub async fn update(mut cargo: Cargo, Valid(input): Valid<UpdateCargo>) -> laravel::Result<Redirect> {
+    let compiled =
+        cargo_definitions::parse_cargofile(&input.cargofile).map_err(|error| definition_error("cargofile", error))?;
+    ensure_unique(&compiled, Some(cargo.id)).await?;
+    let requires_privileged = input.requires_privileged.unwrap_or(cargo.requires_privileged);
+    compiled.update(&mut cargo, requires_privileged).await?;
+
+    Ok(success("Cargo updated."))
+}
+
+pub async fn destroy(cargo: Cargo) -> laravel::Result<Redirect> {
+    cargo.delete().await?;
+
+    Ok(success("Cargo deleted."))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct BulkDestroyCargo {
+    #[validate(required, each(exists(Cargo::id)))]
+    ids: Vec<i64>,
+}
+
+pub async fn bulk_destroy(Valid(input): Valid<BulkDestroyCargo>) -> laravel::Result<Redirect> {
+    let count = input.ids.len();
+    Cargo::query().filter(Cargo::id.is_in(&input.ids)).delete().await?;
+
+    Ok(success(format!("{} deleted.", counted(count, "cargo", "cargos"))))
+}
+
+/// Installs a depot entry as a cargo, unless a cargo with its slug exists.
+pub async fn install_from_depot(Params(key): Params<String>) -> laravel::Result<Redirect> {
+    let item = depot::find_or_fail(&key).map_err(|message| crate::http::handlers::invalid("key", &message))?;
+    let name = item["name"].as_str().unwrap_or_default();
+    let compiled = cargo_definitions::compile(&depot::build_definition(item))
+        .map_err(|error| definition_error("key", error))?;
+
+    if Cargo::query().filter(Cargo::slug.eq(compiled.slug.clone())).exists().await? {
+        return Ok(success(format!("{name} is already installed.")));
+    }
+    compiled.create().await?;
+
+    Ok(success(format!("{name} installed from depot.")))
+}
+
+/// Removes a depot entry's cargo, unless servers still use it.
+pub async fn remove_from_depot(Params(key): Params<String>) -> laravel::Result<Redirect> {
+    let item = depot::find_or_fail(&key).map_err(|message| crate::http::handlers::invalid("key", &message))?;
+    let name = item["name"].as_str().unwrap_or_default();
+
+    let Some(cargo) = Cargo::query()
+        .with_count(Cargo::servers)
+        .filter(Cargo::slug.eq(depot::slug(item)))
+        .first()
+        .await?
+    else {
+        return Ok(success(format!("{name} is not installed.")));
+    };
+
+    let servers = usize::try_from(cargo.servers.count()).unwrap_or(usize::MAX);
+    if servers > 0 {
+        return Ok(back_with_error(
+            "key",
+            format!("{name} is used by {}. Remove them first.", counted(servers, "server", "servers")),
+        ));
+    }
+    cargo.delete().await?;
+
+    Ok(success(format!("{name} removed.")))
+}
