@@ -21,7 +21,11 @@ pub struct DirectoryQuery {
     path: Option<String>,
 }
 
-pub async fn show(user: Authenticated<User>, server: Server, query: Query<DirectoryQuery>) -> laravel::Result<Response> {
+pub async fn show(
+    user: Authenticated<User>,
+    server: Server,
+    query: Query<DirectoryQuery>,
+) -> laravel::Result<Response> {
     server_access::authorize(&user, &server, Some("file.read")).await?;
 
     let cargo = Cargo::find_or_fail(server.cargo_id).await?;
@@ -63,7 +67,11 @@ pub struct ContentsQuery {
     path: Option<String>,
 }
 
-pub async fn contents(user: Authenticated<User>, server: Server, query: Query<ContentsQuery>) -> laravel::Result<Response> {
+pub async fn contents(
+    user: Authenticated<User>,
+    server: Server,
+    query: Query<ContentsQuery>,
+) -> laravel::Result<Response> {
     if !server_access::has_permission(&user, &server, "file.read").await? {
         return Err(laravel::abort_with(403, "This action is unauthorized."));
     }
@@ -72,7 +80,10 @@ pub async fn contents(user: Authenticated<User>, server: Server, query: Query<Co
         return Err(invalid("path", "Please choose a file to open."));
     };
     if path.chars().count() > 4096 {
-        return Err(invalid("path", "The path field must not be greater than 4096 characters."));
+        return Err(invalid(
+            "path",
+            "The path field must not be greater than 4096 characters.",
+        ));
     }
 
     Ok(respond(files::read_file(&server, &path).await?, StatusCode::OK))
@@ -91,11 +102,18 @@ pub struct StoreFile {
 }
 authorize_server_request!(StoreFile, permission = "file.create");
 
-pub async fn store_file(user: Authenticated<User>, server: Server, Valid(input): Valid<StoreFile>) -> laravel::Result<Response> {
+pub async fn store_file(
+    user: Authenticated<User>,
+    server: Server,
+    Valid(input): Valid<StoreFile>,
+) -> laravel::Result<Response> {
     server_access::authorize(&user, &server, Some("file.create")).await?;
     let path = input.path.unwrap_or_default();
 
-    Ok(respond(files::create_file(&server, &path, &input.name).await?, StatusCode::CREATED))
+    Ok(respond(
+        files::create_file(&server, &path, &input.name).await?,
+        StatusCode::CREATED,
+    ))
 }
 
 #[laravel::input]
@@ -119,7 +137,10 @@ pub async fn store_directory(
     server_access::authorize(&user, &server, Some("file.create")).await?;
     let path = input.path.unwrap_or_default();
 
-    Ok(respond(files::create_directory(&server, &path, &input.name).await?, StatusCode::CREATED))
+    Ok(respond(
+        files::create_directory(&server, &path, &input.name).await?,
+        StatusCode::CREATED,
+    ))
 }
 
 #[laravel::input]
@@ -138,7 +159,10 @@ pub async fn update_contents(
 ) -> laravel::Result<Response> {
     server_access::authorize(&user, &server, Some("file.update")).await?;
 
-    Ok(respond(files::write_file(&server, &input.path, &input.contents).await?, StatusCode::OK))
+    Ok(respond(
+        files::write_file(&server, &input.path, &input.contents).await?,
+        StatusCode::OK,
+    ))
 }
 
 #[laravel::input]
@@ -152,10 +176,17 @@ pub struct DestroyFiles {
 }
 authorize_server_request!(DestroyFiles, permission = "file.delete");
 
-pub async fn destroy(user: Authenticated<User>, server: Server, Valid(input): Valid<DestroyFiles>) -> laravel::Result<Response> {
+pub async fn destroy(
+    user: Authenticated<User>,
+    server: Server,
+    Valid(input): Valid<DestroyFiles>,
+) -> laravel::Result<Response> {
     server_access::authorize(&user, &server, Some("file.delete")).await?;
 
-    Ok(respond(files::delete_files(&server, &input.paths).await?, StatusCode::OK))
+    Ok(respond(
+        files::delete_files(&server, &input.paths).await?,
+        StatusCode::OK,
+    ))
 }
 
 #[laravel::input]
@@ -171,10 +202,17 @@ pub struct RenameFile {
 }
 authorize_server_request!(RenameFile, permission = "file.update");
 
-pub async fn rename(user: Authenticated<User>, server: Server, Valid(input): Valid<RenameFile>) -> laravel::Result<Response> {
+pub async fn rename(
+    user: Authenticated<User>,
+    server: Server,
+    Valid(input): Valid<RenameFile>,
+) -> laravel::Result<Response> {
     server_access::authorize(&user, &server, Some("file.update")).await?;
 
-    Ok(respond(files::rename_file(&server, &input.path, &input.name).await?, StatusCode::OK))
+    Ok(respond(
+        files::rename_file(&server, &input.path, &input.name).await?,
+        StatusCode::OK,
+    ))
 }
 
 #[laravel::input]
@@ -190,10 +228,17 @@ pub struct MoveFiles {
 }
 authorize_server_request!(MoveFiles, permission = "file.update");
 
-pub async fn r#move(user: Authenticated<User>, server: Server, Valid(input): Valid<MoveFiles>) -> laravel::Result<Response> {
+pub async fn r#move(
+    user: Authenticated<User>,
+    server: Server,
+    Valid(input): Valid<MoveFiles>,
+) -> laravel::Result<Response> {
     server_access::authorize(&user, &server, Some("file.update")).await?;
 
-    Ok(respond(files::move_files(&server, &input.paths, &input.destination).await?, StatusCode::OK))
+    Ok(respond(
+        files::move_files(&server, &input.paths, &input.destination).await?,
+        StatusCode::OK,
+    ))
 }
 
 #[laravel::input]
@@ -209,10 +254,17 @@ pub struct CopyFiles {
 }
 authorize_server_request!(CopyFiles, permission = "file.create");
 
-pub async fn copy(user: Authenticated<User>, server: Server, Valid(input): Valid<CopyFiles>) -> laravel::Result<Response> {
+pub async fn copy(
+    user: Authenticated<User>,
+    server: Server,
+    Valid(input): Valid<CopyFiles>,
+) -> laravel::Result<Response> {
     server_access::authorize(&user, &server, Some("file.create")).await?;
 
-    Ok(respond(files::copy_files(&server, &input.paths, &input.destination).await?, StatusCode::OK))
+    Ok(respond(
+        files::copy_files(&server, &input.paths, &input.destination).await?,
+        StatusCode::OK,
+    ))
 }
 
 #[laravel::input]
@@ -242,11 +294,17 @@ pub async fn update_permissions(
     Valid(input): Valid<UpdatePermissions>,
 ) -> laravel::Result<Response> {
     if !valid_mode(&input.permissions) {
-        return Err(invalid("permissions", "Please enter a valid permission mode such as 644 or 755."));
+        return Err(invalid(
+            "permissions",
+            "Please enter a valid permission mode such as 644 or 755.",
+        ));
     }
     server_access::authorize(&user, &server, Some("file.update")).await?;
 
-    Ok(respond(files::update_permissions(&server, &input.paths, &input.permissions).await?, StatusCode::OK))
+    Ok(respond(
+        files::update_permissions(&server, &input.paths, &input.permissions).await?,
+        StatusCode::OK,
+    ))
 }
 
 #[laravel::input]
@@ -268,11 +326,18 @@ pub struct ArchiveFiles {
 }
 authorize_server_request!(ArchiveFiles, permission = "file.create");
 
-pub async fn archive(user: Authenticated<User>, server: Server, Valid(input): Valid<ArchiveFiles>) -> laravel::Result<Response> {
+pub async fn archive(
+    user: Authenticated<User>,
+    server: Server,
+    Valid(input): Valid<ArchiveFiles>,
+) -> laravel::Result<Response> {
     server_access::authorize(&user, &server, Some("file.create")).await?;
     let path = input.path.unwrap_or_default();
 
-    Ok(respond(files::create_archive(&server, &input.paths, &path, &input.name).await?, StatusCode::OK))
+    Ok(respond(
+        files::create_archive(&server, &input.paths, &path, &input.name).await?,
+        StatusCode::OK,
+    ))
 }
 
 #[laravel::input]
@@ -284,11 +349,18 @@ pub struct ExtractArchive {
 }
 authorize_server_request!(ExtractArchive, permission = "file.create");
 
-pub async fn extract(user: Authenticated<User>, server: Server, Valid(input): Valid<ExtractArchive>) -> laravel::Result<Response> {
+pub async fn extract(
+    user: Authenticated<User>,
+    server: Server,
+    Valid(input): Valid<ExtractArchive>,
+) -> laravel::Result<Response> {
     server_access::authorize(&user, &server, Some("file.create")).await?;
     let destination = input.destination.unwrap_or_default();
 
-    Ok(respond(files::extract_archive(&server, &input.path, &destination).await?, StatusCode::OK))
+    Ok(respond(
+        files::extract_archive(&server, &input.path, &destination).await?,
+        StatusCode::OK,
+    ))
 }
 
 #[laravel::input]
@@ -305,10 +377,17 @@ pub struct UploadFile {
 authorize_server_request!(UploadFile, permission = "file.create");
 
 /// Uploads a file; it may replace an existing file only for users who may also update files.
-pub async fn upload(user: Authenticated<User>, server: Server, Valid(input): Valid<UploadFile>) -> laravel::Result<Response> {
+pub async fn upload(
+    user: Authenticated<User>,
+    server: Server,
+    Valid(input): Valid<UploadFile>,
+) -> laravel::Result<Response> {
     server_access::authorize(&user, &server, Some("file.create")).await?;
     let overwrite = server_access::has_permission(&user, &server, "file.update").await?;
     let path = input.path.unwrap_or_default();
 
-    Ok(respond(files::upload_file(&server, &path, &input.file, overwrite).await?, StatusCode::CREATED))
+    Ok(respond(
+        files::upload_file(&server, &path, &input.file, overwrite).await?,
+        StatusCode::CREATED,
+    ))
 }

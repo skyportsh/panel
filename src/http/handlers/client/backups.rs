@@ -60,11 +60,17 @@ pub struct StoreBackup {
 }
 authorize_server_request!(StoreBackup, permission = "backup.create");
 
-pub async fn store(user: Authenticated<User>, server: Server, Valid(input): Valid<StoreBackup>) -> laravel::Result<Response> {
+pub async fn store(
+    user: Authenticated<User>,
+    server: Server,
+    Valid(input): Valid<StoreBackup>,
+) -> laravel::Result<Response> {
     server_access::authorize(&user, &server, Some("backup.create")).await?;
     server_backups::create(&server, &input.name).await?;
 
-    Ok(Redirect::back().with("success", "Backup is being created.").into_response())
+    Ok(Redirect::back()
+        .with("success", "Backup is being created.")
+        .into_response())
 }
 
 async fn find(id: i64) -> laravel::Result<Backup> {

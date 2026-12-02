@@ -14,14 +14,18 @@ fn rule(source: &str, port: Option<i64>) -> Value {
 }
 
 async fn rules_for(fixture: &Fixture) -> laravel::Result<Vec<FirewallRule>> {
-    FirewallRule::query().filter(FirewallRule::server_id.eq(fixture.server.id)).order_by(FirewallRule::id).get().await
+    FirewallRule::query()
+        .filter(FirewallRule::server_id.eq(fixture.server.id))
+        .order_by(FirewallRule::id)
+        .get()
+        .await
 }
 
 #[laravel::test]
 async fn server_owner_can_view_the_firewall_page(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
 
-    app.get(&format!("/server/{}/networking/firewall", f.server.id))
+    app.get(format!("/server/{}/networking/firewall", f.server.id))
         .acting_as(&f.owner)
         .await
         .assert_ok()
@@ -39,7 +43,7 @@ async fn admin_can_view_the_firewall_page_for_any_server(app: Application) -> la
     let f = fixture().await?;
     let admin = app::testing::admin().await?;
 
-    app.get(&format!("/server/{}/networking/firewall", f.server.id))
+    app.get(format!("/server/{}/networking/firewall", f.server.id))
         .acting_as(&admin)
         .await
         .assert_ok();
@@ -52,7 +56,7 @@ async fn other_users_cannot_view_the_firewall_page(app: Application) -> laravel:
     let f = fixture().await?;
     let stranger = app::testing::user().await?;
 
-    app.get(&format!("/server/{}/networking/firewall", f.server.id))
+    app.get(format!("/server/{}/networking/firewall", f.server.id))
         .acting_as(&stranger)
         .await
         .assert_status(403);
@@ -65,7 +69,7 @@ async fn server_owner_can_create_a_firewall_rule(app: Application) -> laravel::R
     let f = fixture().await?;
     let _http = fake_daemon().with(SYNC_URL, ok());
 
-    app.post(&format!("/server/{}/networking/firewall", f.server.id))
+    app.post(format!("/server/{}/networking/firewall", f.server.id))
         .acting_as(&f.owner)
         .json(json!({
             "direction": "inbound", "action": "deny", "protocol": "tcp", "source": "0.0.0.0/0",
@@ -95,12 +99,24 @@ async fn server_owner_can_create_port_range_and_icmp_rules(app: Application) -> 
 
     app.post(&url)
         .acting_as(&f.owner)
-        .form([("direction", "outbound"), ("action", "allow"), ("protocol", "udp"), ("source", "10.0.0.0/8"), ("port_start", "8000"), ("port_end", "9000")])
+        .form([
+            ("direction", "outbound"),
+            ("action", "allow"),
+            ("protocol", "udp"),
+            ("source", "10.0.0.0/8"),
+            ("port_start", "8000"),
+            ("port_end", "9000"),
+        ])
         .await
         .assert_session_has("success", "Firewall rule created.");
     app.post(&url)
         .acting_as(&f.owner)
-        .form([("direction", "inbound"), ("action", "deny"), ("protocol", "icmp"), ("source", "0.0.0.0/0")])
+        .form([
+            ("direction", "inbound"),
+            ("action", "deny"),
+            ("protocol", "icmp"),
+            ("source", "0.0.0.0/0"),
+        ])
         .await
         .assert_session_has("success", "Firewall rule created.");
 
@@ -119,13 +135,31 @@ async fn rule_fields_are_validated(app: Application) -> laravel::Result<()> {
 
     for (body, field) in [
         (rule("0.0.0.0/0", None), "port_start"),
-        (json!({ "direction": "inbound", "action": "deny", "protocol": "tcp", "source": "0.0.0.0/0", "port_start": 9000, "port_end": 8000 }), "port_end"),
-        (json!({ "action": "deny", "protocol": "tcp", "source": "0.0.0.0/0", "port_start": 1 }), "direction"),
-        (json!({ "direction": "sideways", "action": "deny", "protocol": "tcp", "source": "0.0.0.0/0", "port_start": 1 }), "direction"),
-        (json!({ "direction": "inbound", "action": "maybe", "protocol": "tcp", "source": "0.0.0.0/0", "port_start": 1 }), "action"),
-        (json!({ "direction": "inbound", "action": "deny", "protocol": "gre", "source": "0.0.0.0/0", "port_start": 1 }), "protocol"),
+        (
+            json!({ "direction": "inbound", "action": "deny", "protocol": "tcp", "source": "0.0.0.0/0", "port_start": 9000, "port_end": 8000 }),
+            "port_end",
+        ),
+        (
+            json!({ "action": "deny", "protocol": "tcp", "source": "0.0.0.0/0", "port_start": 1 }),
+            "direction",
+        ),
+        (
+            json!({ "direction": "sideways", "action": "deny", "protocol": "tcp", "source": "0.0.0.0/0", "port_start": 1 }),
+            "direction",
+        ),
+        (
+            json!({ "direction": "inbound", "action": "maybe", "protocol": "tcp", "source": "0.0.0.0/0", "port_start": 1 }),
+            "action",
+        ),
+        (
+            json!({ "direction": "inbound", "action": "deny", "protocol": "gre", "source": "0.0.0.0/0", "port_start": 1 }),
+            "protocol",
+        ),
         (rule("0.0.0.0/0", Some(70000)), "port_start"),
-        (json!({ "direction": "inbound", "action": "deny", "protocol": "tcp", "port_start": 1 }), "source"),
+        (
+            json!({ "direction": "inbound", "action": "deny", "protocol": "tcp", "port_start": 1 }),
+            "source",
+        ),
         (rule(&"1".repeat(50), Some(1)), "source"),
     ] {
         app.post(&url)
@@ -139,7 +173,10 @@ async fn rule_fields_are_validated(app: Application) -> laravel::Result<()> {
         .acting_as(&f.owner)
         .json(rule("0.0.0.0/0", None))
         .await
-        .assert_json_path("errors.port_start.0", "A port or port range is required for TCP and UDP rules.");
+        .assert_json_path(
+            "errors.port_start.0",
+            "A port or port range is required for TCP and UDP rules.",
+        );
     app.post(&url)
         .acting_as(&f.owner)
         .json(json!({ "direction": "inbound", "action": "deny", "protocol": "tcp", "source": "0.0.0.0/0", "port_start": 9000, "port_end": 8000 }))
@@ -172,7 +209,13 @@ async fn firewall_source_must_be_a_valid_ip_address_or_cidr_range(app: Applicati
         let response = app.post(&url).acting_as(&f.owner).json(rule(source, Some(25565))).await;
         if valid {
             response.assert_status(302);
-            assert!(FirewallRule::query().filter(FirewallRule::source.eq(source)).exists().await?, "{source}");
+            assert!(
+                FirewallRule::query()
+                    .filter(FirewallRule::source.eq(source))
+                    .exists()
+                    .await?,
+                "{source}"
+            );
         } else {
             response.assert_status(422).assert_invalid(&["source"]);
         }
@@ -192,7 +235,7 @@ async fn firewall_rules_are_capped_per_server(app: Application) -> laravel::Resu
         .create()
         .await?;
 
-    app.post(&format!("/server/{}/networking/firewall", f.server.id))
+    app.post(format!("/server/{}/networking/firewall", f.server.id))
         .acting_as(&f.owner)
         .json(rule("203.0.113.5", Some(25565)))
         .await
@@ -208,16 +251,19 @@ async fn server_owner_can_delete_a_firewall_rule(app: Application) -> laravel::R
     let f = fixture().await?;
     let _http = fake_daemon().with(SYNC_URL, ok());
     let server_id = f.server.id;
-    let rule = FirewallRule::factory().state(move |rule, _| rule.server_id(server_id)).create().await?;
+    let rule = FirewallRule::factory()
+        .state(move |rule, _| rule.server_id(server_id))
+        .create()
+        .await?;
 
-    app.delete(&format!("/server/{}/networking/firewall/{}", f.server.id, rule.id))
+    app.delete(format!("/server/{}/networking/firewall/{}", f.server.id, rule.id))
         .acting_as(&f.owner)
         .await
         .assert_redirect()
         .assert_session_has("success", "Firewall rule deleted.");
     assert!(rules_for(&f).await?.is_empty());
 
-    app.delete(&format!("/server/{}/networking/firewall/{}", f.server.id, rule.id))
+    app.delete(format!("/server/{}/networking/firewall/{}", f.server.id, rule.id))
         .acting_as(&f.owner)
         .await
         .assert_status(404);
@@ -230,7 +276,7 @@ async fn cannot_delete_a_rule_belonging_to_another_server(app: Application) -> l
     let f = fixture().await?;
     let other = FirewallRule::factory().create().await?;
 
-    app.delete(&format!("/server/{}/networking/firewall/{}", f.server.id, other.id))
+    app.delete(format!("/server/{}/networking/firewall/{}", f.server.id, other.id))
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .await
@@ -245,15 +291,30 @@ async fn firewall_rules_are_listed_on_the_page(app: Application) -> laravel::Res
     let f = fixture().await?;
     let server_id = f.server.id;
     FirewallRule::factory()
-        .state(move |rule, _| rule.server_id(server_id).direction("inbound").action("deny").protocol("tcp").source("0.0.0.0/0").port_start(Some(22)).port_end(Some(22)))
+        .state(move |rule, _| {
+            rule.server_id(server_id)
+                .direction("inbound")
+                .action("deny")
+                .protocol("tcp")
+                .source("0.0.0.0/0")
+                .port_start(Some(22))
+                .port_end(Some(22))
+        })
         .create()
         .await?;
     FirewallRule::factory()
-        .state(move |rule, _| rule.server_id(server_id).direction("outbound").action("allow").protocol("udp").source("10.0.0.0/8").notes(Some("DNS".to_owned())))
+        .state(move |rule, _| {
+            rule.server_id(server_id)
+                .direction("outbound")
+                .action("allow")
+                .protocol("udp")
+                .source("10.0.0.0/8")
+                .notes(Some("DNS".to_owned()))
+        })
         .create()
         .await?;
 
-    app.get(&format!("/server/{}/networking/firewall", f.server.id))
+    app.get(format!("/server/{}/networking/firewall", f.server.id))
         .acting_as(&f.owner)
         .await
         .assert_ok()
@@ -267,11 +328,13 @@ async fn firewall_rules_are_listed_on_the_page(app: Application) -> laravel::Res
 }
 
 #[laravel::test]
-async fn creating_and_deleting_firewall_rules_pushes_server_config_to_the_daemon(app: Application) -> laravel::Result<()> {
+async fn creating_and_deleting_firewall_rules_pushes_server_config_to_the_daemon(
+    app: Application,
+) -> laravel::Result<()> {
     let f = fixture().await?;
     let http = fake_daemon().with(SYNC_URL, ok());
 
-    app.post(&format!("/server/{}/networking/firewall", f.server.id))
+    app.post(format!("/server/{}/networking/firewall", f.server.id))
         .acting_as(&f.owner)
         .json(rule("203.0.113.5", Some(25565)))
         .await
@@ -284,11 +347,13 @@ async fn creating_and_deleting_firewall_rules_pushes_server_config_to_the_daemon
     });
 
     let rule = rules_for(&f).await?.remove(0);
-    app.delete(&format!("/server/{}/networking/firewall/{}", f.server.id, rule.id))
+    app.delete(format!("/server/{}/networking/firewall/{}", f.server.id, rule.id))
         .acting_as(&f.owner)
         .await
         .assert_session_has("success", "Firewall rule deleted.");
-    http.assert_sent(|request| is_sync_of(request, &f.server) && request.data()["server"]["firewall_rules"] == json!([]));
+    http.assert_sent(|request| {
+        is_sync_of(request, &f.server) && request.data()["server"]["firewall_rules"] == json!([])
+    });
 
     Ok(())
 }
@@ -298,12 +363,15 @@ async fn failed_syncs_warn_that_the_daemon_needs_syncing(app: Application) -> la
     let f = fixture().await?;
     let _http = fake_daemon().with(SYNC_URL, client::response().status(500));
 
-    app.post(&format!("/server/{}/networking/firewall", f.server.id))
+    app.post(format!("/server/{}/networking/firewall", f.server.id))
         .acting_as(&f.owner)
         .json(rule("203.0.113.5", Some(25565)))
         .await
         .assert_session_has("success", "Firewall rule created.")
-        .assert_session_has("warning", "skyportd could not be updated automatically. This server will need to be synced later.");
+        .assert_session_has(
+            "warning",
+            "skyportd could not be updated automatically. This server will need to be synced later.",
+        );
 
     Ok(())
 }
@@ -316,18 +384,33 @@ async fn subuser_firewall_permissions_are_enforced(app: Application) -> laravel:
     let creator = subuser(&f, &["firewall.create"]).await?;
     let deleter = subuser(&f, &["firewall.delete"]).await?;
     let server_id = f.server.id;
-    let existing = FirewallRule::factory().state(move |rule, _| rule.server_id(server_id)).create().await?;
+    let existing = FirewallRule::factory()
+        .state(move |rule, _| rule.server_id(server_id))
+        .create()
+        .await?;
     let page = format!("/server/{}/networking/firewall", f.server.id);
     let delete = format!("{page}/{}", existing.id);
 
     app.get(&page).acting_as(&reader).await.assert_ok();
     app.get(&page).acting_as(&creator).await.assert_status(403);
-    app.post(&page).acting_as(&reader).json(rule("203.0.113.5", Some(1))).await.assert_status(403);
+    app.post(&page)
+        .acting_as(&reader)
+        .json(rule("203.0.113.5", Some(1)))
+        .await
+        .assert_status(403);
     // Authorization runs before validation: an invalid body is still a 403.
-    app.post(&page).acting_as(&reader).json(json!({})).await.assert_status(403);
+    app.post(&page)
+        .acting_as(&reader)
+        .json(json!({}))
+        .await
+        .assert_status(403);
     app.delete(&delete).acting_as(&creator).await.assert_status(403);
 
-    app.post(&page).acting_as(&creator).json(rule("203.0.113.5", Some(1))).await.assert_status(302);
+    app.post(&page)
+        .acting_as(&creator)
+        .json(rule("203.0.113.5", Some(1)))
+        .await
+        .assert_status(302);
     app.delete(&delete).acting_as(&deleter).await.assert_status(302);
     assert_eq!(rules_for(&f).await?.len(), 1);
 

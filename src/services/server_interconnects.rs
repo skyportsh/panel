@@ -48,7 +48,12 @@ async fn locked_server(id: i64) -> laravel::Result<Server> {
 }
 
 async fn is_member(interconnect: &Interconnect, server_id: i64) -> laravel::Result<bool> {
-    interconnect.servers().query().filter(Server::id.eq(server_id)).exists().await
+    interconnect
+        .servers()
+        .query()
+        .filter(Server::id.eq(server_id))
+        .exists()
+        .await
 }
 
 /// Deletes the interconnect when no server is left in it, and says whether it did.
@@ -90,14 +95,22 @@ pub async fn create(server: &Server, actor: &User, name: &str) -> laravel::Resul
             return Ok(None);
         }
 
-        let interconnect = create!(Interconnect { user_id: locked.user_id, node_id: locked.node_id, name: name }).await?;
+        let interconnect = create!(Interconnect {
+            user_id: locked.user_id,
+            node_id: locked.node_id,
+            name: name
+        })
+        .await?;
         interconnect.servers().attach(locked.id).await?;
         Ok(Some(interconnect))
     })
     .await?;
 
     let Some(interconnect) = created else {
-        return Err(invalid("name", "An interconnect with this name already exists on this node."));
+        return Err(invalid(
+            "name",
+            "An interconnect with this name already exists on this node.",
+        ));
     };
     sync_servers(&[server.id]).await?;
 
@@ -140,7 +153,12 @@ pub async fn leave(server: &Server, actor: &User, interconnect: Interconnect) ->
 
 /// Adds another of the owner's servers on the node to the interconnect. Returns whether it was
 /// already a member and its name.
-pub async fn add_server(server: &Server, actor: &User, interconnect: &Interconnect, target_id: i64) -> laravel::Result<(bool, String)> {
+pub async fn add_server(
+    server: &Server,
+    actor: &User,
+    interconnect: &Interconnect,
+    target_id: i64,
+) -> laravel::Result<(bool, String)> {
     authorize_owner_or_admin(actor, server)?;
     authorize_interconnect_access(server, interconnect)?;
 
@@ -179,7 +197,12 @@ pub async fn add_server(server: &Server, actor: &User, interconnect: &Interconne
 
 /// Takes another of the owner's servers out of the interconnect. Returns whether the
 /// interconnect was left empty and deleted.
-pub async fn remove_server(server: &Server, actor: &User, interconnect: Interconnect, target_id: i64) -> laravel::Result<bool> {
+pub async fn remove_server(
+    server: &Server,
+    actor: &User,
+    interconnect: Interconnect,
+    target_id: i64,
+) -> laravel::Result<bool> {
     authorize_owner_or_admin(actor, server)?;
     authorize_interconnect_access(server, &interconnect)?;
     let target = Server::find(target_id).await?.ok_or_else(|| laravel::abort(404))?;
@@ -197,7 +220,14 @@ pub async fn delete(server: &Server, actor: &User, interconnect: Interconnect) -
     authorize_owner_or_admin(actor, server)?;
     authorize_interconnect_access(server, &interconnect)?;
 
-    let members: Vec<i64> = interconnect.servers().query().get().await?.into_iter().map(|member| member.id).collect();
+    let members: Vec<i64> = interconnect
+        .servers()
+        .query()
+        .get()
+        .await?
+        .into_iter()
+        .map(|member| member.id)
+        .collect();
     interconnect.delete().await?;
     sync_servers(&members).await
 }

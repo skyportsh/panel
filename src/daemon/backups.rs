@@ -49,9 +49,13 @@ pub async fn download(server: &Server, backup: &Backup) -> laravel::Result<Resul
         return Ok(Err(UNREACHABLE));
     };
 
-    Ok(match request.timeout(300.seconds()).query(daemon.identity()).stream().await {
-        Ok(response) if response.successful() => Ok(response),
-        Ok(_) | Err(laravel::http::client::Error::Status(_)) => Err("Could not download the backup from the daemon."),
-        Err(_) => Err(UNREACHABLE),
-    })
+    Ok(
+        match request.timeout(300.seconds()).query(daemon.identity()).stream().await {
+            Ok(response) if response.successful() => Ok(response),
+            Ok(_) | Err(laravel::http::client::Error::Status(_)) => {
+                Err("Could not download the backup from the daemon.")
+            }
+            Err(_) => Err(UNREACHABLE),
+        },
+    )
 }

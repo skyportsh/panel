@@ -23,8 +23,18 @@ pub type Provisioned<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Sen
 
 pub trait DatabaseProvisioner: Send + Sync {
     fn test_connection<'a>(&'a self, host: &'a DatabaseHost) -> Provisioned<'a>;
-    fn create_database<'a>(&'a self, host: &'a DatabaseHost, database: &'a ServerDatabase, password: &'a str) -> Provisioned<'a>;
-    fn rotate_password<'a>(&'a self, host: &'a DatabaseHost, database: &'a ServerDatabase, password: &'a str) -> Provisioned<'a>;
+    fn create_database<'a>(
+        &'a self,
+        host: &'a DatabaseHost,
+        database: &'a ServerDatabase,
+        password: &'a str,
+    ) -> Provisioned<'a>;
+    fn rotate_password<'a>(
+        &'a self,
+        host: &'a DatabaseHost,
+        database: &'a ServerDatabase,
+        password: &'a str,
+    ) -> Provisioned<'a>;
     fn drop_database<'a>(&'a self, host: &'a DatabaseHost, database: &'a ServerDatabase) -> Provisioned<'a>;
 }
 
@@ -57,7 +67,10 @@ pub fn valid_username(username: &str) -> bool {
 
 /// A MySQL account host: `%`, `localhost`, or letters, digits, `.`, `_`, `%` and `-`.
 pub fn valid_remote(remote: &str) -> bool {
-    !remote.is_empty() && remote.len() <= 255 && !remote.contains("..") && matches(r"\A(?:%|localhost|[A-Za-z0-9._%-]+)\z", remote)
+    !remote.is_empty()
+        && remote.len() <= 255
+        && !remote.contains("..")
+        && matches(r"\A(?:%|localhost|[A-Za-z0-9._%-]+)\z", remote)
 }
 
 pub fn valid_password(password: &str) -> bool {
@@ -73,7 +86,9 @@ fn sanitize(message: &str, secrets: &[&str]) -> String {
     secrets
         .iter()
         .filter(|secret| !secret.is_empty())
-        .fold(message.to_owned(), |message, secret| message.replace(secret, "********"))
+        .fold(message.to_owned(), |message, secret| {
+            message.replace(secret, "********")
+        })
 }
 
 /// The SQL string literal of a value the validators above already restricted.
@@ -89,7 +104,10 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 impl MysqlProvisioner {
     fn connect(host: &DatabaseHost) -> Result<laravel::db::AnyConnection, String> {
         check(is_valid_fqdn(&host.host), "The database host address is invalid.")?;
-        check((1..=65535).contains(&host.port), "The database host port must be between 1 and 65535.")?;
+        check(
+            (1..=65535).contains(&host.port),
+            "The database host port must be between 1 and 65535.",
+        )?;
 
         let password = host.password.clone().into_inner();
         let url = format!(
@@ -115,7 +133,8 @@ impl MysqlProvisioner {
         secrets.push(&password);
 
         for (index, statement) in statements.iter().enumerate() {
-            let result = tokio::time::timeout(TIMEOUT, connection.query(AssertSqlSafe(statement.clone())).unprepared()).await;
+            let result =
+                tokio::time::timeout(TIMEOUT, connection.query(AssertSqlSafe(statement.clone())).unprepared()).await;
             match result {
                 Ok(Ok(_)) => {}
                 Ok(Err(error)) => return Err((index, sanitize(&error.to_string(), &secrets))),
@@ -130,17 +149,39 @@ impl MysqlProvisioner {
 
 impl DatabaseProvisioner for MysqlProvisioner {
     fn test_connection<'a>(&'a self, host: &'a DatabaseHost) -> Provisioned<'a> {
-        Box::pin(async move { Self::run(host, &["SELECT 1".to_owned()], &[]).await.map(drop).map_err(|(_, message)| message) })
+        Box::pin(async move {
+            Self::run(host, &["SELECT 1".to_owned()], &[])
+                .await
+                .map(drop)
+                .map_err(|(_, message)| message)
+        })
     }
 
-    fn create_database<'a>(&'a self, host: &'a DatabaseHost, database: &'a ServerDatabase, password: &'a str) -> Provisioned<'a> {
+    fn create_database<'a>(
+        &'a self,
+        host: &'a DatabaseHost,
+        database: &'a ServerDatabase,
+        password: &'a str,
+    ) -> Provisioned<'a> {
         Box::pin(async move {
-            check(valid_database_name(&database.database), "The database name contains invalid characters.")?;
-            check(valid_username(&database.username), "The database username contains invalid characters.")?;
-            check(valid_remote(&database.remote), "The allowed connection host is invalid.")?;
+            check(
+                valid_database_name(&database.database),
+                "The database name contains invalid characters.",
+            )?;
+            check(
+                valid_username(&database.username),
+                "The database username contains invalid characters.",
+            )?;
+            check(
+                valid_remote(&database.remote),
+                "The allowed connection host is invalid.",
+            )?;
             check(valid_password(password), "The database password format is invalid.")?;
 
-            let (db, account) = (format!("`{}`", database.database), format!("{}@{}", quote(&database.username), quote(&database.remote)));
+            let (db, account) = (
+                format!("`{}`", database.database),
+                format!("{}@{}", quote(&database.username), quote(&database.remote)),
+            );
             let statements = [
                 format!("CREATE DATABASE {db}"),
                 format!("CREATE USER {account} IDENTIFIED BY {}", quote(password)),
@@ -167,32 +208,67 @@ impl DatabaseProvisioner for MysqlProvisioner {
         })
     }
 
-    fn rotate_password<'a>(&'a self, host: &'a DatabaseHost, database: &'a ServerDatabase, password: &'a str) -> Provisioned<'a> {
+    fn rotate_password<'a>(
+        &'a self,
+        host: &'a DatabaseHost,
+        database: &'a ServerDatabase,
+        password: &'a str,
+    ) -> Provisioned<'a> {
         Box::pin(async move {
-            check(valid_username(&database.username), "The database username contains invalid characters.")?;
-            check(valid_remote(&database.remote), "The allowed connection host is invalid.")?;
+            check(
+                valid_username(&database.username),
+                "The database username contains invalid characters.",
+            )?;
+            check(
+                valid_remote(&database.remote),
+                "The allowed connection host is invalid.",
+            )?;
             check(valid_password(password), "The database password format is invalid.")?;
 
             let statements = [
-                format!("ALTER USER {}@{} IDENTIFIED BY {}", quote(&database.username), quote(&database.remote), quote(password)),
+                format!(
+                    "ALTER USER {}@{} IDENTIFIED BY {}",
+                    quote(&database.username),
+                    quote(&database.remote),
+                    quote(password)
+                ),
                 "FLUSH PRIVILEGES".to_owned(),
             ];
-            Self::run(host, &statements, &[password]).await.map(drop).map_err(|(_, message)| message)
+            Self::run(host, &statements, &[password])
+                .await
+                .map(drop)
+                .map_err(|(_, message)| message)
         })
     }
 
     fn drop_database<'a>(&'a self, host: &'a DatabaseHost, database: &'a ServerDatabase) -> Provisioned<'a> {
         Box::pin(async move {
-            check(valid_database_name(&database.database), "The database name contains invalid characters.")?;
-            check(valid_username(&database.username), "The database username contains invalid characters.")?;
-            check(valid_remote(&database.remote), "The allowed connection host is invalid.")?;
+            check(
+                valid_database_name(&database.database),
+                "The database name contains invalid characters.",
+            )?;
+            check(
+                valid_username(&database.username),
+                "The database username contains invalid characters.",
+            )?;
+            check(
+                valid_remote(&database.remote),
+                "The allowed connection host is invalid.",
+            )?;
 
             let statements = [
-                format!("DROP USER IF EXISTS {}@{}", quote(&database.username), quote(&database.remote)),
+                format!(
+                    "DROP USER IF EXISTS {}@{}",
+                    quote(&database.username),
+                    quote(&database.remote)
+                ),
                 format!("DROP DATABASE IF EXISTS `{}`", database.database),
                 "FLUSH PRIVILEGES".to_owned(),
             ];
-            Self::run(host, &statements, &[]).await.map(drop).map_err(|(_, message)| message)
+            Self::run(host, &statements, &[])
+                .await
+                .map(drop)
+                .map_err(|(_, message)| message)
         })
     }
 }
@@ -227,23 +303,41 @@ impl FakeDatabaseProvisioner {
 
     /// Makes every later `operation` (`create`, `rotate`, `drop`, `test`) fail with `message`.
     pub fn fail(&self, operation: &'static str, message: &str) {
-        self.failures.lock().unwrap_or_else(PoisonError::into_inner).push((operation, message.to_owned()));
+        self.failures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((operation, message.to_owned()));
     }
 
     pub fn calls(&self) -> Vec<ProvisionerCall> {
         self.calls.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    fn record(&self, operation: &'static str, host: &DatabaseHost, database: Option<&ServerDatabase>, password: Option<&str>) -> Result<(), String> {
-        self.calls.lock().unwrap_or_else(PoisonError::into_inner).push(ProvisionerCall {
-            operation,
-            host_id: host.id,
-            database: database.map(|database| database.database.clone()),
-            username: database.map(|database| database.username.clone()),
-            remote: database.map(|database| database.remote.clone()),
-            password: password.map(str::to_owned),
-        });
-        match self.failures.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|(failing, _)| *failing == operation) {
+    fn record(
+        &self,
+        operation: &'static str,
+        host: &DatabaseHost,
+        database: Option<&ServerDatabase>,
+        password: Option<&str>,
+    ) -> Result<(), String> {
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(ProvisionerCall {
+                operation,
+                host_id: host.id,
+                database: database.map(|database| database.database.clone()),
+                username: database.map(|database| database.username.clone()),
+                remote: database.map(|database| database.remote.clone()),
+                password: password.map(str::to_owned),
+            });
+        match self
+            .failures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(failing, _)| *failing == operation)
+        {
             Some((_, message)) => Err(message.clone()),
             None => Ok(()),
         }
@@ -255,11 +349,21 @@ impl DatabaseProvisioner for FakeDatabaseProvisioner {
         Box::pin(async move { self.record("test", host, None, None) })
     }
 
-    fn create_database<'a>(&'a self, host: &'a DatabaseHost, database: &'a ServerDatabase, password: &'a str) -> Provisioned<'a> {
+    fn create_database<'a>(
+        &'a self,
+        host: &'a DatabaseHost,
+        database: &'a ServerDatabase,
+        password: &'a str,
+    ) -> Provisioned<'a> {
         Box::pin(async move { self.record("create", host, Some(database), Some(password)) })
     }
 
-    fn rotate_password<'a>(&'a self, host: &'a DatabaseHost, database: &'a ServerDatabase, password: &'a str) -> Provisioned<'a> {
+    fn rotate_password<'a>(
+        &'a self,
+        host: &'a DatabaseHost,
+        database: &'a ServerDatabase,
+        password: &'a str,
+    ) -> Provisioned<'a> {
         Box::pin(async move { self.record("rotate", host, Some(database), Some(password)) })
     }
 
@@ -303,7 +407,10 @@ mod tests {
 
     #[test]
     fn secrets_are_removed_from_messages() {
-        assert_eq!(sanitize("denied for root:hunter2", &["hunter2", ""]), "denied for root:********");
+        assert_eq!(
+            sanitize("denied for root:hunter2", &["hunter2", ""]),
+            "denied for root:********"
+        );
         assert_eq!(quote("it's"), "'it''s'");
     }
 }

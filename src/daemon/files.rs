@@ -61,7 +61,13 @@ pub async fn read_file(server: &Server, path: &str) -> FilesResult {
 }
 
 pub async fn write_file(server: &Server, path: &str, contents: &str) -> FilesResult {
-    call(server, Method::PUT, "/files/contents", json!({ "path": path, "contents": contents })).await
+    call(
+        server,
+        Method::PUT,
+        "/files/contents",
+        json!({ "path": path, "contents": contents }),
+    )
+    .await
 }
 
 pub async fn create_file(server: &Server, path: &str, name: &str) -> FilesResult {
@@ -69,7 +75,13 @@ pub async fn create_file(server: &Server, path: &str, name: &str) -> FilesResult
 }
 
 pub async fn create_directory(server: &Server, path: &str, name: &str) -> FilesResult {
-    call(server, Method::POST, "/files/directories", json!({ "path": path, "name": name })).await
+    call(
+        server,
+        Method::POST,
+        "/files/directories",
+        json!({ "path": path, "name": name }),
+    )
+    .await
 }
 
 pub async fn delete_files(server: &Server, paths: &[String]) -> FilesResult {
@@ -77,27 +89,63 @@ pub async fn delete_files(server: &Server, paths: &[String]) -> FilesResult {
 }
 
 pub async fn rename_file(server: &Server, path: &str, name: &str) -> FilesResult {
-    call(server, Method::PATCH, "/files/rename", json!({ "path": path, "name": name })).await
+    call(
+        server,
+        Method::PATCH,
+        "/files/rename",
+        json!({ "path": path, "name": name }),
+    )
+    .await
 }
 
 pub async fn move_files(server: &Server, paths: &[String], destination: &str) -> FilesResult {
-    call(server, Method::POST, "/files/move", json!({ "paths": paths, "destination": destination })).await
+    call(
+        server,
+        Method::POST,
+        "/files/move",
+        json!({ "paths": paths, "destination": destination }),
+    )
+    .await
 }
 
 pub async fn copy_files(server: &Server, paths: &[String], destination: &str) -> FilesResult {
-    call(server, Method::POST, "/files/copy", json!({ "paths": paths, "destination": destination })).await
+    call(
+        server,
+        Method::POST,
+        "/files/copy",
+        json!({ "paths": paths, "destination": destination }),
+    )
+    .await
 }
 
 pub async fn update_permissions(server: &Server, paths: &[String], permissions: &str) -> FilesResult {
-    call(server, Method::PATCH, "/files/permissions", json!({ "paths": paths, "permissions": permissions })).await
+    call(
+        server,
+        Method::PATCH,
+        "/files/permissions",
+        json!({ "paths": paths, "permissions": permissions }),
+    )
+    .await
 }
 
 pub async fn create_archive(server: &Server, paths: &[String], path: &str, name: &str) -> FilesResult {
-    call(server, Method::POST, "/files/archive", json!({ "paths": paths, "path": path, "name": name })).await
+    call(
+        server,
+        Method::POST,
+        "/files/archive",
+        json!({ "paths": paths, "path": path, "name": name }),
+    )
+    .await
 }
 
 pub async fn extract_archive(server: &Server, path: &str, destination: &str) -> FilesResult {
-    call(server, Method::POST, "/files/extract", json!({ "path": path, "destination": destination })).await
+    call(
+        server,
+        Method::POST,
+        "/files/extract",
+        json!({ "path": path, "destination": destination }),
+    )
+    .await
 }
 
 /// Streams an uploaded file to `path` as the request body; `overwrite` lets it replace an
@@ -113,7 +161,10 @@ pub async fn upload_file(server: &Server, path: &str, file: &UploadedFile, overw
     };
 
     let name = if file.client_name().is_empty() {
-        file.path().file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+        file.path()
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
     } else {
         file.client_name().to_owned()
     };

@@ -25,10 +25,17 @@ pub async fn fixture() -> laravel::Result<Fixture> {
 
 pub async fn fixture_with_status(status: &str) -> laravel::Result<Fixture> {
     let mut node = enrolled_node().await?;
-    update!(node { fqdn: NODE_FQDN, daemon_port: 2800, use_ssl: true }).await?;
+    update!(node {
+        fqdn: NODE_FQDN,
+        daemon_port: 2800,
+        use_ssl: true
+    })
+    .await?;
     let cargo = Cargo::factory()
         .state(|cargo, _| {
-            cargo.name("Paper").docker_images(Some(json!({ "Java 17": "ghcr.io/java:17", "Java 21": "ghcr.io/java:21" })))
+            cargo.name("Paper").docker_images(Some(
+                json!({ "Java 17": "ghcr.io/java:17", "Java 21": "ghcr.io/java:21" }),
+            ))
         })
         .create()
         .await?;
@@ -58,9 +65,18 @@ pub async fn fixture_with_status(status: &str) -> laravel::Result<Fixture> {
         .create()
         .await?;
     let mut allocation = allocation;
-    update!(allocation { server_id: Some(server.id) }).await?;
+    update!(allocation {
+        server_id: Some(server.id)
+    })
+    .await?;
 
-    Ok(Fixture { node, cargo, allocation, owner, server })
+    Ok(Fixture {
+        node,
+        cargo,
+        allocation,
+        owner,
+        server,
+    })
 }
 
 /// Gives `user` access to `server` as a subuser with `permissions`.
@@ -99,5 +115,6 @@ pub const SYNC_URL: &str = "node.example.com:2800/api/daemon/servers/sync";
 
 /// Whether a faked request was a configuration sync of the fixture's server.
 pub fn is_sync_of(request: &laravel::http::client::Request, server: &Server) -> bool {
-    request.url() == "https://node.example.com:2800/api/daemon/servers/sync" && request.data()["server"]["id"] == server.id
+    request.url() == "https://node.example.com:2800/api/daemon/servers/sync"
+        && request.data()["server"]["id"] == server.id
 }

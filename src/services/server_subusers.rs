@@ -73,7 +73,12 @@ fn audit(server: &Server, details: serde_json::Value, action: Option<&str>) {
 /// Gives `email` access to the server with `permissions`. An account with that verified address
 /// is linked now; otherwise the invitation waits until one is. Returns the error to show on
 /// `email` when the address is the actor's own, the owner's, or already listed.
-pub async fn add(server: &Server, actor: &User, email: &str, permissions: &[String]) -> laravel::Result<Result<ServerUser, &'static str>> {
+pub async fn add(
+    server: &Server,
+    actor: &User,
+    email: &str,
+    permissions: &[String],
+) -> laravel::Result<Result<ServerUser, &'static str>> {
     let email = normalize_email(email);
     let permissions = unique(permissions);
 
@@ -101,11 +106,18 @@ pub async fn add(server: &Server, actor: &User, email: &str, permissions: &[Stri
             Some(user) => ServerUser::email.eq(email.as_str()) | ServerUser::user_id.eq(user.id),
             None => ServerUser::email.eq(email.as_str()),
         };
-        if ServerUser::query().filter(ServerUser::server_id.eq(locked.id) & listed).exists().await? {
+        if ServerUser::query()
+            .filter(ServerUser::server_id.eq(locked.id) & listed)
+            .exists()
+            .await?
+        {
             return Ok(("duplicate_rejected", target, None));
         }
 
-        let linked = target.as_ref().filter(|user| user.has_verified_email()).map(|user| user.id);
+        let linked = target
+            .as_ref()
+            .filter(|user| user.has_verified_email())
+            .map(|user| user.id);
         let subuser = create!(ServerUser {
             server_id: locked.id,
             user_id: linked,
@@ -158,7 +170,10 @@ pub async fn update(server: &Server, subuser: &ServerUser, permissions: &[String
             return Err(laravel::abort_with(422, FOREIGN_SUBUSER));
         }
         let previous = locked.expanded_permissions();
-        update!(locked { permissions: json!(permissions) }).await?;
+        update!(locked {
+            permissions: json!(permissions)
+        })
+        .await?;
         Ok((locked, previous))
     })
     .await?;

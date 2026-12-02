@@ -5,7 +5,9 @@
 use laravel::http::middleware::{LimitBody, LimitUploads};
 use laravel::routing::Router;
 
-use crate::http::handlers::client::{self, allocations, backups, console, databases, files, firewall, interconnect, settings, users, workflows};
+use crate::http::handlers::client::{
+    self, allocations, backups, console, databases, files, firewall, interconnect, settings, users, workflows,
+};
 use crate::http::middleware::{ClientLimiter, throttle_client};
 
 pub fn routes(route: &mut Router) {
@@ -29,8 +31,14 @@ pub fn routes(route: &mut Router) {
         route.post(interconnects, interconnect::store);
         route.post(&format!("{interconnects}/{{interconnect}}/join"), interconnect::join);
         route.post(&format!("{interconnects}/{{interconnect}}/leave"), interconnect::leave);
-        route.post(&format!("{interconnects}/{{interconnect}}/add-server"), interconnect::add_server);
-        route.post(&format!("{interconnects}/{{interconnect}}/remove-server"), interconnect::remove_server);
+        route.post(
+            &format!("{interconnects}/{{interconnect}}/add-server"),
+            interconnect::add_server,
+        );
+        route.post(
+            &format!("{interconnects}/{{interconnect}}/remove-server"),
+            interconnect::remove_server,
+        );
         route.delete(&format!("{interconnects}/{{interconnect}}"), interconnect::destroy);
         let backup_pages = "/server/{server}/backups";
         route.get(backup_pages, backups::index);
@@ -43,7 +51,10 @@ pub fn routes(route: &mut Router) {
         route
             .post(database_pages, databases::store)
             .middleware(throttle_client(ClientLimiter::Databases));
-        route.post(&format!("{database_pages}/{{database}}/rotate-password"), databases::rotate_password);
+        route.post(
+            &format!("{database_pages}/{{database}}/rotate-password"),
+            databases::rotate_password,
+        );
         route
             .delete(&format!("{database_pages}/{{database}}"), databases::destroy)
             .middleware(throttle_client(ClientLimiter::Databases));

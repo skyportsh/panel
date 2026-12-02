@@ -52,9 +52,15 @@ pub async fn create(server: &Server, input: NewDatabase) -> laravel::Result<Serv
         if locked.database_limit <= 0 {
             return Ok(Err(("database", "Databases are disabled for this server.".to_owned())));
         }
-        let count = ServerDatabase::query().filter(ServerDatabase::server_id.eq(locked.id)).count().await?;
+        let count = ServerDatabase::query()
+            .filter(ServerDatabase::server_id.eq(locked.id))
+            .count()
+            .await?;
         if i64::try_from(count).unwrap_or(i64::MAX) >= locked.database_limit {
-            return Ok(Err(("database", format!("You have reached the database limit of {}.", locked.database_limit))));
+            return Ok(Err((
+                "database",
+                format!("You have reached the database limit of {}.", locked.database_limit),
+            )));
         }
 
         let host = DatabaseHost::query()
@@ -64,9 +70,15 @@ pub async fn create(server: &Server, input: NewDatabase) -> laravel::Result<Serv
             .await?
             .filter(|host| host.node_id.is_none_or(|node| node == locked.node_id));
         let Some(host) = host else {
-            return Ok(Err(("database_host_id", "The selected database host is not available for this server.".to_owned())));
+            return Ok(Err((
+                "database_host_id",
+                "The selected database host is not available for this server.".to_owned(),
+            )));
         };
-        let on_host = ServerDatabase::query().filter(ServerDatabase::database_host_id.eq(host.id)).count().await?;
+        let on_host = ServerDatabase::query()
+            .filter(ServerDatabase::database_host_id.eq(host.id))
+            .count()
+            .await?;
         if !has_capacity(&host, on_host) {
             return Ok(Err((
                 "database_host_id",
@@ -76,14 +88,20 @@ pub async fn create(server: &Server, input: NewDatabase) -> laravel::Result<Serv
 
         let full_name = format!("s{}_{}", locked.id, input.database);
         if full_name.len() > 64 {
-            return Ok(Err(("database", "The prefixed database name exceeds the 64-character limit.".to_owned())));
+            return Ok(Err((
+                "database",
+                "The prefixed database name exceeds the 64-character limit.".to_owned(),
+            )));
         }
         let exists = ServerDatabase::query()
             .filter(ServerDatabase::database_host_id.eq(host.id) & ServerDatabase::database.eq(full_name.as_str()))
             .exists()
             .await?;
         if exists {
-            return Ok(Err(("database", "A database with that name already exists on the selected host.".to_owned())));
+            return Ok(Err((
+                "database",
+                "A database with that name already exists on the selected host.".to_owned(),
+            )));
         }
 
         let username = unique_username(locked.id, host.id).await?;
@@ -105,7 +123,10 @@ pub async fn create(server: &Server, input: NewDatabase) -> laravel::Result<Serv
     if let Err(error) = provisioner().await?.create_database(&host, &database, &password).await {
         tracing::warn!(server_id = server.id, database_host_id = host.id, database = %database.database, %error, "Failed to provision server database on remote host.");
         database.delete().await?;
-        return Err(invalid("database", "Could not create the database on the host. Please contact an administrator."));
+        return Err(invalid(
+            "database",
+            "Could not create the database on the host. Please contact an administrator.",
+        ));
     }
 
     Ok(database)
@@ -121,13 +142,19 @@ pub async fn rotate_password(server: &Server, database: &ServerDatabase) -> lara
         return Err(laravel::abort_with(422, FOREIGN_DATABASE));
     }
     let Some(host) = host_of(database).await? else {
-        return Err(invalid("database", "The database host for this database could not be found."));
+        return Err(invalid(
+            "database",
+            "The database host for this database could not be found.",
+        ));
     };
 
     let password = generate_password();
     if let Err(error) = provisioner().await?.rotate_password(&host, database, &password).await {
         tracing::warn!(server_id = server.id, server_database_id = database.id, %error, "Failed to rotate server database password on remote host.");
-        return Err(invalid("database", "Could not rotate the database password. Please contact an administrator."));
+        return Err(invalid(
+            "database",
+            "Could not rotate the database password. Please contact an administrator.",
+        ));
     }
 
     db::transaction(async |_tx| {
@@ -140,7 +167,10 @@ pub async fn rotate_password(server: &Server, database: &ServerDatabase) -> lara
         if locked.server_id != server.id {
             return Err(laravel::abort_with(422, FOREIGN_DATABASE));
         }
-        update!(locked { password: password.as_str() }).await?;
+        update!(locked {
+            password: password.as_str()
+        })
+        .await?;
         Ok(())
     })
     .await
@@ -156,7 +186,10 @@ pub async fn delete(server: &Server, database: &ServerDatabase) -> laravel::Resu
         && let Err(error) = provisioner().await?.drop_database(&host, database).await
     {
         tracing::warn!(server_id = server.id, server_database_id = database.id, %error, "Failed to drop server database from remote host.");
-        return Err(invalid("database", "Could not remove the database from the host. Please contact an administrator."));
+        return Err(invalid(
+            "database",
+            "Could not remove the database from the host. Please contact an administrator.",
+        ));
     }
 
     db::transaction(async |_tx| {

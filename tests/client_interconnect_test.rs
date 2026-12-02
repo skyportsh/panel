@@ -10,10 +10,19 @@ use serde_json::json;
 
 /// Another server of `owner` named `name` on `node_id`.
 async fn server_on(node_id: i64, owner: &User, name: &str) -> laravel::Result<Server> {
-    let allocation = Allocation::factory().state(move |allocation, _| allocation.node_id(node_id)).create().await?;
+    let allocation = Allocation::factory()
+        .state(move |allocation, _| allocation.node_id(node_id))
+        .create()
+        .await?;
     let (owner_id, name, allocation_id) = (owner.id, name.to_owned(), allocation.id);
     Server::factory()
-        .state(move |server, _| server.node_id(node_id).user_id(owner_id).allocation_id(Some(allocation_id)).name(name.clone()))
+        .state(move |server, _| {
+            server
+                .node_id(node_id)
+                .user_id(owner_id)
+                .allocation_id(Some(allocation_id))
+                .name(name.clone())
+        })
         .create()
         .await
 }
@@ -56,7 +65,7 @@ async fn server_owner_can_view_the_interconnect_page(app: Application) -> larave
         .create()
         .await?;
 
-    app.get(&url(&f, ""))
+    app.get(url(&f, ""))
         .acting_as(&f.owner)
         .await
         .assert_ok()
@@ -72,7 +81,10 @@ async fn server_owner_can_view_the_interconnect_page(app: Application) -> larave
         .equals("interconnects.0.is_member", false)
         .equals("interconnects.1.id", shared.id)
         .equals("interconnects.1.is_member", true)
-        .equals("interconnects.1.servers.1", json!({ "id": beta.id, "name": "Beta", "status": beta.status }));
+        .equals(
+            "interconnects.1.servers.1",
+            json!({ "id": beta.id, "name": "Beta", "status": beta.status }),
+        );
 
     Ok(())
 }
@@ -82,7 +94,7 @@ async fn other_users_cannot_view_the_interconnect_page(app: Application) -> lara
     let f = fixture().await?;
     let stranger = app::testing::user().await?;
 
-    app.get(&url(&f, "")).acting_as(&stranger).await.assert_status(403);
+    app.get(url(&f, "")).acting_as(&stranger).await.assert_status(403);
 
     Ok(())
 }
@@ -92,20 +104,26 @@ async fn server_owner_can_create_an_interconnect(app: Application) -> laravel::R
     let f = fixture().await?;
     let http = fake_daemon().with(SYNC_URL, ok());
 
-    app.post(&url(&f, ""))
+    app.post(url(&f, ""))
         .acting_as(&f.owner)
         .json(json!({ "name": "my-network" }))
         .await
         .assert_redirect()
         .assert_session_has("success", "Interconnect created.");
 
-    let interconnect = Interconnect::first_where(Interconnect::user_id.eq(f.owner.id)).await?.expect("created");
+    let interconnect = Interconnect::first_where(Interconnect::user_id.eq(f.owner.id))
+        .await?
+        .expect("created");
     assert_eq!(interconnect.name, "my-network");
     assert_eq!(interconnect.node_id, f.node.id);
     let members = interconnect.servers().query().get().await?;
-    assert_eq!(members.iter().map(|member| member.id).collect::<Vec<_>>(), vec![f.server.id]);
+    assert_eq!(
+        members.iter().map(|member| member.id).collect::<Vec<_>>(),
+        vec![f.server.id]
+    );
     http.assert_sent(|request| {
-        is_sync_of(request, &f.server) && request.data()["server"]["interconnects"] == json!([{ "id": interconnect.id, "name": "my-network" }])
+        is_sync_of(request, &f.server)
+            && request.data()["server"]["interconnects"] == json!([{ "id": interconnect.id, "name": "my-network" }])
     });
 
     Ok(())
@@ -116,12 +134,15 @@ async fn cannot_create_duplicate_interconnect_name_on_same_node(app: Application
     let f = fixture().await?;
     network(&f, "my-network", &[]).await?;
 
-    app.post(&url(&f, ""))
+    app.post(url(&f, ""))
         .acting_as(&f.owner)
         .json(json!({ "name": "my-network" }))
         .await
         .assert_status(422)
-        .assert_json_path("errors.name.0", "An interconnect with this name already exists on this node.");
+        .assert_json_path(
+            "errors.name.0",
+            "An interconnect with this name already exists on this node.",
+        );
     assert_eq!(Interconnect::query().count().await?, 1);
 
     Ok(())
@@ -132,17 +153,24 @@ async fn interconnect_name_must_be_alphanumeric_with_dashes_and_underscores(app:
     let f = fixture().await?;
 
     for (name, message) in [
-        ("invalid name!", "The name may only contain letters, numbers, dashes, and underscores."),
+        (
+            "invalid name!",
+            "The name may only contain letters, numbers, dashes, and underscores.",
+        ),
         ("", "Please enter a network name."),
     ] {
-        app.post(&url(&f, ""))
+        app.post(url(&f, ""))
             .acting_as(&f.owner)
             .json(json!({ "name": name }))
             .await
             .assert_status(422)
             .assert_json_path("errors.name.0", message);
     }
-    app.post(&url(&f, "")).acting_as(&f.owner).json(json!({ "name": "a".repeat(65) })).await.assert_invalid(&["name"]);
+    app.post(url(&f, ""))
+        .acting_as(&f.owner)
+        .json(json!({ "name": "a".repeat(65) }))
+        .await
+        .assert_invalid(&["name"]);
 
     Ok(())
 }
@@ -154,7 +182,7 @@ async fn server_owner_can_join_an_existing_interconnect(app: Application) -> lar
     let beta = beta(&f).await?;
     let shared = network(&f, "shared-net", &[beta.id]).await?;
 
-    app.post(&url(&f, &format!("/{}/join", shared.id)))
+    app.post(url(&f, &format!("/{}/join", shared.id)))
         .acting_as(&f.owner)
         .await
         .assert_redirect()
@@ -162,7 +190,7 @@ async fn server_owner_can_join_an_existing_interconnect(app: Application) -> lar
     assert_eq!(member_count(&shared).await?, 2);
     http.assert_sent_count(1);
 
-    app.post(&url(&f, &format!("/{}/join", shared.id)))
+    app.post(url(&f, &format!("/{}/join", shared.id)))
         .acting_as(&f.owner)
         .await
         .assert_session_has("success", "Already a member.");
@@ -175,17 +203,26 @@ async fn server_owner_can_join_an_existing_interconnect(app: Application) -> lar
 async fn cannot_join_another_owners_interconnect(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     let node_id = f.node.id;
-    let foreign = Interconnect::factory().state(move |interconnect, _| interconnect.node_id(node_id)).create().await?;
+    let foreign = Interconnect::factory()
+        .state(move |interconnect, _| interconnect.node_id(node_id))
+        .create()
+        .await?;
 
     for path in ["join", "leave"] {
-        app.post(&url(&f, &format!("/{}/{path}", foreign.id)))
+        app.post(url(&f, &format!("/{}/{path}", foreign.id)))
             .acting_as(&f.owner)
             .header("accept", "application/json")
             .await
             .assert_status(422)
-            .assert_json_path("message", "This interconnect does not belong to this server's owner on this node.");
+            .assert_json_path(
+                "message",
+                "This interconnect does not belong to this server's owner on this node.",
+            );
     }
-    app.post(&url(&f, "/999999/join")).acting_as(&f.owner).await.assert_status(404);
+    app.post(url(&f, "/999999/join"))
+        .acting_as(&f.owner)
+        .await
+        .assert_status(404);
     assert_eq!(member_count(&foreign).await?, 0);
 
     Ok(())
@@ -198,7 +235,7 @@ async fn server_owner_can_leave_an_interconnect(app: Application) -> laravel::Re
     let beta = beta(&f).await?;
     let shared = network(&f, "shared-net", &[f.server.id, beta.id]).await?;
 
-    app.post(&url(&f, &format!("/{}/leave", shared.id)))
+    app.post(url(&f, &format!("/{}/leave", shared.id)))
         .acting_as(&f.owner)
         .await
         .assert_redirect()
@@ -214,7 +251,7 @@ async fn leaving_the_last_server_deletes_the_interconnect(app: Application) -> l
     let _http = fake_daemon().with(SYNC_URL, ok());
     let solo = network(&f, "solo-net", &[f.server.id]).await?;
 
-    app.post(&url(&f, &format!("/{}/leave", solo.id)))
+    app.post(url(&f, &format!("/{}/leave", solo.id)))
         .acting_as(&f.owner)
         .await
         .assert_session_has("success", "Left and deleted empty interconnect.");
@@ -245,8 +282,18 @@ async fn server_owner_can_add_another_server_to_an_interconnect(app: Application
         .json(json!({ "server_id": beta.id }))
         .await
         .assert_session_has("success", "Server is already a member.");
-    app.post(&add).acting_as(&f.owner).json(json!({ "server_id": 999_999 })).await.assert_status(422).assert_invalid(&["server_id"]);
-    app.post(&add).acting_as(&f.owner).json(json!({})).await.assert_status(422).assert_invalid(&["server_id"]);
+    app.post(&add)
+        .acting_as(&f.owner)
+        .json(json!({ "server_id": 999_999 }))
+        .await
+        .assert_status(422)
+        .assert_invalid(&["server_id"]);
+    app.post(&add)
+        .acting_as(&f.owner)
+        .json(json!({}))
+        .await
+        .assert_status(422)
+        .assert_invalid(&["server_id"]);
 
     Ok(())
 }
@@ -262,13 +309,21 @@ async fn cannot_add_or_remove_servers_of_other_nodes_or_owners(app: Application)
     let shared = network(&f, "shared-net", &[f.server.id]).await?;
     shared.servers().attach(foreign.id).await?;
 
-    for (path, target) in [("add-server", elsewhere.id), ("remove-server", elsewhere.id), ("remove-server", foreign.id), ("add-server", foreign.id)] {
-        app.post(&url(&f, &format!("/{}/{path}", shared.id)))
+    for (path, target) in [
+        ("add-server", elsewhere.id),
+        ("remove-server", elsewhere.id),
+        ("remove-server", foreign.id),
+        ("add-server", foreign.id),
+    ] {
+        app.post(url(&f, &format!("/{}/{path}", shared.id)))
             .acting_as(&f.owner)
             .json(json!({ "server_id": target }))
             .await
             .assert_status(422)
-            .assert_json_path("message", "The server must belong to the same owner and be on the same node.");
+            .assert_json_path(
+                "message",
+                "The server must belong to the same owner and be on the same node.",
+            );
     }
     assert_eq!(member_count(&shared).await?, 2);
 
@@ -309,7 +364,7 @@ async fn server_owner_can_delete_an_interconnect(app: Application) -> laravel::R
     let beta = beta(&f).await?;
     let doomed = network(&f, "delete-me", &[f.server.id, beta.id]).await?;
 
-    app.delete(&url(&f, &format!("/{}", doomed.id)))
+    app.delete(url(&f, &format!("/{}", doomed.id)))
         .acting_as(&f.owner)
         .await
         .assert_redirect()
@@ -328,7 +383,7 @@ async fn admin_can_view_and_manage_interconnects_for_any_server(app: Application
     beta(&f).await?;
     let admin = app::testing::admin().await?;
 
-    app.get(&url(&f, ""))
+    app.get(url(&f, ""))
         .acting_as(&admin)
         .await
         .assert_ok()
@@ -336,13 +391,15 @@ async fn admin_can_view_and_manage_interconnects_for_any_server(app: Application
         .equals("isOwner", false)
         .equals("canManage", true)
         .has_count("eligibleServers", 2);
-    app.post(&url(&f, ""))
+    app.post(url(&f, ""))
         .acting_as(&admin)
         .json(json!({ "name": "admin-net" }))
         .await
         .assert_redirect()
         .assert_session_has("success", "Interconnect created.");
-    let created = Interconnect::first_where(Interconnect::name.eq("admin-net")).await?.expect("created");
+    let created = Interconnect::first_where(Interconnect::name.eq("admin-net"))
+        .await?
+        .expect("created");
     assert_eq!(created.user_id, f.owner.id);
 
     Ok(())
@@ -356,7 +413,7 @@ async fn subusers_cannot_manage_interconnects(app: Application) -> laravel::Resu
     let subuser = subuser(&f, &["settings"]).await?;
     let shared = network(&f, "shared-net", &[f.server.id, beta.id]).await?;
 
-    app.get(&url(&f, ""))
+    app.get(url(&f, ""))
         .acting_as(&subuser)
         .await
         .assert_ok()
@@ -365,27 +422,45 @@ async fn subusers_cannot_manage_interconnects(app: Application) -> laravel::Resu
         .equals("isOwner", false)
         .has_count("eligibleServers", 0);
 
-    app.post(&url(&f, "")).acting_as(&subuser).json(json!({ "name": "subuser-net" })).await.assert_status(403);
-    app.post(&url(&f, "")).acting_as(&subuser).json(json!({ "name": "bad name!" })).await.assert_status(403);
+    app.post(url(&f, ""))
+        .acting_as(&subuser)
+        .json(json!({ "name": "subuser-net" }))
+        .await
+        .assert_status(403);
+    app.post(url(&f, ""))
+        .acting_as(&subuser)
+        .json(json!({ "name": "bad name!" }))
+        .await
+        .assert_status(403);
     for path in ["join", "leave"] {
-        app.post(&url(&f, &format!("/{}/{path}", shared.id)))
+        app.post(url(&f, &format!("/{}/{path}", shared.id)))
             .acting_as(&subuser)
             .header("accept", "application/json")
             .await
             .assert_status(403)
-            .assert_json_path("message", "Only the server owner or an administrator can manage interconnects.");
+            .assert_json_path(
+                "message",
+                "Only the server owner or an administrator can manage interconnects.",
+            );
     }
     for path in ["add-server", "remove-server"] {
-        app.post(&url(&f, &format!("/{}/{path}", shared.id)))
+        app.post(url(&f, &format!("/{}/{path}", shared.id)))
             .acting_as(&subuser)
             .json(json!({ "server_id": beta.id }))
             .await
             .assert_status(403);
     }
-    app.delete(&url(&f, &format!("/{}", shared.id))).acting_as(&subuser).await.assert_status(403);
+    app.delete(url(&f, &format!("/{}", shared.id)))
+        .acting_as(&subuser)
+        .await
+        .assert_status(403);
 
     assert_eq!(member_count(&shared).await?, 2);
-    assert!(Interconnect::first_where(Interconnect::name.eq("subuser-net")).await?.is_none());
+    assert!(
+        Interconnect::first_where(Interconnect::name.eq("subuser-net"))
+            .await?
+            .is_none()
+    );
     http.assert_nothing_sent();
 
     Ok(())
@@ -396,7 +471,7 @@ async fn subusers_without_settings_read_cannot_view_the_page(app: Application) -
     let f = fixture().await?;
     let subuser = subuser(&f, &["console"]).await?;
 
-    app.get(&url(&f, "")).acting_as(&subuser).await.assert_status(403);
+    app.get(url(&f, "")).acting_as(&subuser).await.assert_status(403);
 
     Ok(())
 }

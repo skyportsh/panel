@@ -2,8 +2,8 @@
 
 mod client_support;
 
-use client_support::*;
 use app::testing::fake_daemon;
+use client_support::*;
 use laravel::http::Method;
 use laravel::http::client::{self, Attachment};
 use laravel::model::update;
@@ -26,7 +26,7 @@ async fn server_owner_can_view_the_files_page(app: Application) -> laravel::Resu
     let f = fixture().await?;
     let http = fake_daemon().with(&server_url(&f, "/files*"), listing());
 
-    app.get(&format!("/server/{}/files?path=/plugins/", f.server.id))
+    app.get(format!("/server/{}/files?path=/plugins/", f.server.id))
         .acting_as(&f.owner)
         .await
         .assert_ok()
@@ -54,10 +54,12 @@ async fn files_page_shows_daemon_errors_without_crashing(app: Application) -> la
     let f = fixture().await?;
     let _http = fake_daemon().with(
         &server_url(&f, "/files*"),
-        client::response().status(503).json(json!({ "message": "The daemon is offline." })),
+        client::response()
+            .status(503)
+            .json(json!({ "message": "The daemon is offline." })),
     );
 
-    app.get(&format!("/server/{}/files", f.server.id))
+    app.get(format!("/server/{}/files", f.server.id))
         .acting_as(&f.owner)
         .await
         .assert_ok()
@@ -71,14 +73,16 @@ async fn files_page_shows_daemon_errors_without_crashing(app: Application) -> la
 #[laravel::test]
 async fn files_page_explains_unavailable_filesystems(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
-    let _http = fake_daemon()
-        .with(&server_url(&f, "/files*"), client::sequence().push(client::failed_connection()).push(json!([1])));
+    let _http = fake_daemon().with(
+        &server_url(&f, "/files*"),
+        client::sequence().push(client::failed_connection()).push(json!([1])),
+    );
 
     for message in [
         "The daemon could not complete the filesystem request.",
         "The daemon returned an invalid filesystem response.",
     ] {
-        app.get(&format!("/server/{}/files", f.server.id))
+        app.get(format!("/server/{}/files", f.server.id))
             .acting_as(&f.owner)
             .await
             .assert_ok()
@@ -87,15 +91,22 @@ async fn files_page_explains_unavailable_filesystems(app: Application) -> larave
     }
 
     let mut node = f.node.clone();
-    update!(node { daemon_uuid: None::<String> }).await?;
-    app.get(&format!("/server/{}/files", f.server.id))
+    update!(node {
+        daemon_uuid: None::<String>
+    })
+    .await?;
+    app.get(format!("/server/{}/files", f.server.id))
         .acting_as(&f.owner)
         .await
         .assert_inertia()
         .equals("directoryError", "The filesystem is not available for this server yet.");
 
-    update!(node { daemon_uuid: Some(NODE_UUID.to_owned()), fqdn: "0.0.0.0" }).await?;
-    app.get(&format!("/server/{}/files", f.server.id))
+    update!(node {
+        daemon_uuid: Some(NODE_UUID.to_owned()),
+        fqdn: "0.0.0.0"
+    })
+    .await?;
+    app.get(format!("/server/{}/files", f.server.id))
         .acting_as(&f.owner)
         .await
         .assert_inertia()
@@ -113,7 +124,7 @@ async fn server_owner_can_open_and_save_a_file(app: Application) -> laravel::Res
     );
     let url = format!("/api/client/servers/{}/files/contents", f.server.id);
 
-    app.get(&format!("{url}?path=server.properties"))
+    app.get(format!("{url}?path=server.properties"))
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .await
@@ -133,7 +144,7 @@ async fn server_owner_can_open_and_save_a_file(app: Application) -> laravel::Res
         .await
         .assert_status(422)
         .assert_invalid(&["path"]);
-    app.get(&format!("{url}?path={}", "a".repeat(4097)))
+    app.get(format!("{url}?path={}", "a".repeat(4097)))
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .await
@@ -153,8 +164,14 @@ async fn server_owner_can_open_and_save_a_file(app: Application) -> laravel::Res
 async fn server_owner_can_create_files_and_directories(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     let http = fake_daemon()
-        .with(&server_url(&f, "/files/directories"), json!({ "message": "Directory created.", "ok": true }))
-        .with(&server_url(&f, "/files"), json!({ "message": "File created.", "ok": true }));
+        .with(
+            &server_url(&f, "/files/directories"),
+            json!({ "message": "Directory created.", "ok": true }),
+        )
+        .with(
+            &server_url(&f, "/files"),
+            json!({ "message": "File created.", "ok": true }),
+        );
     let api = format!("/api/client/servers/{}/files", f.server.id);
 
     app.post(&api)
@@ -163,13 +180,17 @@ async fn server_owner_can_create_files_and_directories(app: Application) -> lara
         .await
         .assert_status(201)
         .assert_json_path("message", "File created.");
-    app.post(&format!("{api}/directories"))
+    app.post(format!("{api}/directories"))
         .acting_as(&f.owner)
         .json(json!({ "name": "worlds" }))
         .await
         .assert_status(201)
         .assert_json_path("message", "Directory created.");
-    http.assert_sent(|request| request.url().ends_with("/files") && request.data()["name"] == "config.yml" && request.data()["path"] == "plugins");
+    http.assert_sent(|request| {
+        request.url().ends_with("/files")
+            && request.data()["name"] == "config.yml"
+            && request.data()["path"] == "plugins"
+    });
     http.assert_sent(|request| request.url().ends_with("/files/directories") && request.data()["path"] == "");
 
     app.post(&api)
@@ -178,7 +199,7 @@ async fn server_owner_can_create_files_and_directories(app: Application) -> lara
         .await
         .assert_status(422)
         .assert_invalid(&["name"]);
-    app.post(&format!("{api}/directories"))
+    app.post(format!("{api}/directories"))
         .acting_as(&f.owner)
         .json(json!({ "name": "a\\b" }))
         .await
@@ -191,7 +212,10 @@ async fn server_owner_can_create_files_and_directories(app: Application) -> lara
 #[laravel::test]
 async fn server_owner_can_delete_files(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
-    let http = fake_daemon().with(&server_url(&f, "/files"), json!({ "message": "Deleted 2 items.", "ok": true }));
+    let http = fake_daemon().with(
+        &server_url(&f, "/files"),
+        json!({ "message": "Deleted 2 items.", "ok": true }),
+    );
     let api = format!("/api/client/servers/{}/files", f.server.id);
 
     app.delete(&api)
@@ -200,7 +224,9 @@ async fn server_owner_can_delete_files(app: Application) -> laravel::Result<()> 
         .await
         .assert_ok()
         .assert_json_path("message", "Deleted 2 items.");
-    http.assert_sent(|request| request.method() == Method::DELETE && request.data()["paths"] == json!(["a.txt", "logs"]));
+    http.assert_sent(|request| {
+        request.method() == Method::DELETE && request.data()["paths"] == json!(["a.txt", "logs"])
+    });
 
     app.delete(&api)
         .acting_as(&f.owner)
@@ -213,58 +239,80 @@ async fn server_owner_can_delete_files(app: Application) -> laravel::Result<()> 
 }
 
 #[laravel::test]
-async fn server_owner_can_rename_move_copy_chmod_archive_extract_and_upload_files(app: Application) -> laravel::Result<()> {
+async fn server_owner_can_rename_move_copy_chmod_archive_extract_and_upload_files(
+    app: Application,
+) -> laravel::Result<()> {
     let f = fixture().await?;
     let http = fake_daemon()
-        .with(&server_url(&f, "/files/rename"), json!({ "message": "Item renamed successfully.", "ok": true }))
-        .with(&server_url(&f, "/files/move"), json!({ "message": "Moved 1 item.", "ok": true }))
-        .with(&server_url(&f, "/files/copy"), json!({ "message": "Copied 1 item.", "ok": true }))
-        .with(&server_url(&f, "/files/permissions"), json!({ "message": "Permissions updated successfully.", "ok": true }))
-        .with(&server_url(&f, "/files/archive"), json!({ "message": "Archive created successfully.", "ok": true }))
-        .with(&server_url(&f, "/files/extract"), json!({ "message": "Archive extracted successfully.", "ok": true }))
+        .with(
+            &server_url(&f, "/files/rename"),
+            json!({ "message": "Item renamed successfully.", "ok": true }),
+        )
+        .with(
+            &server_url(&f, "/files/move"),
+            json!({ "message": "Moved 1 item.", "ok": true }),
+        )
+        .with(
+            &server_url(&f, "/files/copy"),
+            json!({ "message": "Copied 1 item.", "ok": true }),
+        )
+        .with(
+            &server_url(&f, "/files/permissions"),
+            json!({ "message": "Permissions updated successfully.", "ok": true }),
+        )
+        .with(
+            &server_url(&f, "/files/archive"),
+            json!({ "message": "Archive created successfully.", "ok": true }),
+        )
+        .with(
+            &server_url(&f, "/files/extract"),
+            json!({ "message": "Archive extracted successfully.", "ok": true }),
+        )
         .with(
             &server_url(&f, "/files/upload*"),
-            client::response().status(201).json(json!({ "message": "File uploaded successfully.", "ok": true })),
+            client::response()
+                .status(201)
+                .json(json!({ "message": "File uploaded successfully.", "ok": true })),
         );
     let api = format!("/api/client/servers/{}/files", f.server.id);
 
-    app.patch(&format!("{api}/rename"))
+    app.patch(format!("{api}/rename"))
         .acting_as(&f.owner)
         .json(json!({ "name": "paper.jar", "path": "server.jar" }))
         .await
         .assert_ok()
         .assert_json_path("message", "Item renamed successfully.");
-    app.post(&format!("{api}/move"))
+    app.post(format!("{api}/move"))
         .acting_as(&f.owner)
         .json(json!({ "destination": "plugins", "paths": ["paper.jar"] }))
         .await
         .assert_ok()
         .assert_json_path("message", "Moved 1 item.");
-    app.post(&format!("{api}/copy"))
+    app.post(format!("{api}/copy"))
         .acting_as(&f.owner)
         .json(json!({ "destination": "plugins/backups", "paths": ["paper.jar"] }))
         .await
         .assert_ok()
         .assert_json_path("message", "Copied 1 item.");
-    app.patch(&format!("{api}/permissions"))
+    app.patch(format!("{api}/permissions"))
         .acting_as(&f.owner)
         .json(json!({ "paths": ["paper.jar"], "permissions": "0755" }))
         .await
         .assert_ok()
         .assert_json_path("message", "Permissions updated successfully.");
-    app.post(&format!("{api}/archive"))
+    app.post(format!("{api}/archive"))
         .acting_as(&f.owner)
         .json(json!({ "name": "plugins.zip", "path": "", "paths": ["plugins"] }))
         .await
         .assert_ok()
         .assert_json_path("message", "Archive created successfully.");
-    app.post(&format!("{api}/extract"))
+    app.post(format!("{api}/extract"))
         .acting_as(&f.owner)
         .json(json!({ "destination": "plugins", "path": "plugins.zip" }))
         .await
         .assert_ok()
         .assert_json_path("message", "Archive extracted successfully.");
-    app.post(&format!("{api}/upload"))
+    app.post(format!("{api}/upload"))
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .attach("file", Attachment::from_data(vec![7_u8; 64], "plugin.jar"))
@@ -281,7 +329,9 @@ async fn server_owner_can_rename_move_copy_chmod_archive_extract_and_upload_file
             && request.url().contains("overwrite=true")
             && request.body() == [7_u8; 64]
     });
-    http.assert_sent(|request| request.url().ends_with("/files/permissions") && request.data()["permissions"] == "0755");
+    http.assert_sent(|request| {
+        request.url().ends_with("/files/permissions") && request.data()["permissions"] == "0755"
+    });
     http.assert_sent(|request| request.url().ends_with("/files/extract") && request.data()["destination"] == "plugins");
 
     Ok(())
@@ -298,15 +348,25 @@ async fn file_inputs_are_validated(app: Application) -> laravel::Result<()> {
         ("PATCH", "/rename", json!({ "name": "y" }), "path"),
         ("POST", "/move", json!({ "paths": ["a"] }), "destination"),
         ("POST", "/copy", json!({ "destination": "b" }), "paths"),
-        ("PATCH", "/permissions", json!({ "paths": ["a"], "permissions": "999" }), "permissions"),
-        ("PATCH", "/permissions", json!({ "paths": ["a"], "permissions": "7777" }), "permissions"),
+        (
+            "PATCH",
+            "/permissions",
+            json!({ "paths": ["a"], "permissions": "999" }),
+            "permissions",
+        ),
+        (
+            "PATCH",
+            "/permissions",
+            json!({ "paths": ["a"], "permissions": "7777" }),
+            "permissions",
+        ),
         ("PATCH", "/permissions", json!({ "paths": ["a"] }), "permissions"),
         ("POST", "/archive", json!({ "paths": ["a"], "name": "a/b.zip" }), "name"),
         ("POST", "/extract", json!({ "destination": "b" }), "path"),
     ] {
         let request = match method {
-            "PATCH" => app.patch(&format!("{api}{path}")),
-            _ => app.post(&format!("{api}{path}")),
+            "PATCH" => app.patch(format!("{api}{path}")),
+            _ => app.post(format!("{api}{path}")),
         };
         request
             .acting_as(&f.owner)
@@ -315,7 +375,7 @@ async fn file_inputs_are_validated(app: Application) -> laravel::Result<()> {
             .assert_status(422)
             .assert_invalid(&[field]);
     }
-    app.post(&format!("{api}/upload"))
+    app.post(format!("{api}/upload"))
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .form([("path", "plugins")])
@@ -333,25 +393,30 @@ async fn daemon_failures_become_unprocessable_responses(app: Application) -> lar
     let _http = fake_daemon()
         .with(
             &server_url(&f, "/files/rename"),
-            client::response().status(404).json(json!({ "message": "The file does not exist." })),
+            client::response()
+                .status(404)
+                .json(json!({ "message": "The file does not exist." })),
         )
-        .with(&server_url(&f, "/files/upload*"), client::response().status(507).json(json!({ "message": "" })))
+        .with(
+            &server_url(&f, "/files/upload*"),
+            client::response().status(507).json(json!({ "message": "" })),
+        )
         .with(&server_url(&f, "/files/copy"), client::failed_connection());
     let api = format!("/api/client/servers/{}/files", f.server.id);
 
-    app.patch(&format!("{api}/rename"))
+    app.patch(format!("{api}/rename"))
         .acting_as(&f.owner)
         .json(json!({ "name": "b", "path": "a" }))
         .await
         .assert_status(422)
         .assert_json(json!({ "message": "The file does not exist." }));
-    app.post(&format!("{api}/copy"))
+    app.post(format!("{api}/copy"))
         .acting_as(&f.owner)
         .json(json!({ "destination": "b", "paths": ["a"] }))
         .await
         .assert_status(422)
         .assert_json(json!({ "message": "The daemon could not complete the filesystem request." }));
-    app.post(&format!("{api}/upload"))
+    app.post(format!("{api}/upload"))
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .attach("file", Attachment::from_data(vec![1_u8; 4], "a.txt"))
@@ -360,16 +425,23 @@ async fn daemon_failures_become_unprocessable_responses(app: Application) -> lar
         .assert_json(json!({ "message": "The file could not be uploaded to the server." }));
 
     let mut node = f.node.clone();
-    update!(node { daemon_uuid: None::<String> }).await?;
-    app.post(&format!("{api}/upload"))
+    update!(node {
+        daemon_uuid: None::<String>
+    })
+    .await?;
+    app.post(format!("{api}/upload"))
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .attach("file", Attachment::from_data(vec![1_u8; 4], "a.txt"))
         .await
         .assert_status(422)
         .assert_json(json!({ "message": "The filesystem is not available for this server yet." }));
-    update!(node { daemon_uuid: Some(NODE_UUID.to_owned()), daemon_port: 0 }).await?;
-    app.post(&format!("{api}/upload"))
+    update!(node {
+        daemon_uuid: Some(NODE_UUID.to_owned()),
+        daemon_port: 0
+    })
+    .await?;
+    app.post(format!("{api}/upload"))
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .attach("file", Attachment::from_data(vec![1_u8; 4], "a.txt"))
@@ -385,7 +457,7 @@ async fn uploads_without_a_daemon_body_report_success(app: Application) -> larav
     let f = fixture().await?;
     let _http = fake_daemon().with(&server_url(&f, "/files/upload*"), 204);
 
-    app.post(&format!("/api/client/servers/{}/files/upload", f.server.id))
+    app.post(format!("/api/client/servers/{}/files/upload", f.server.id))
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .attach("file", Attachment::from_data(vec![1_u8; 4], "a.txt"))
@@ -402,16 +474,16 @@ async fn other_users_cannot_access_the_files_page(app: Application) -> laravel::
     let stranger = app::testing::user().await?;
     let http = fake_daemon();
 
-    app.get(&format!("/server/{}/files", f.server.id))
+    app.get(format!("/server/{}/files", f.server.id))
         .acting_as(&stranger)
         .await
         .assert_status(403);
-    app.get(&format!("/api/client/servers/{}/files/contents?path=a", f.server.id))
+    app.get(format!("/api/client/servers/{}/files/contents?path=a", f.server.id))
         .acting_as(&stranger)
         .header("accept", "application/json")
         .await
         .assert_status(403);
-    app.post(&format!("/api/client/servers/{}/files", f.server.id))
+    app.post(format!("/api/client/servers/{}/files", f.server.id))
         .acting_as(&stranger)
         .json(json!({}))
         .await
@@ -432,13 +504,29 @@ async fn granular_file_permissions_isolate_read_create_update_and_delete(app: Ap
     let deleter = subuser(&f, &["file.delete"]).await?;
     let legacy = subuser(&f, &["files"]).await?;
 
-    let page = |user| app.get(&format!("/server/{}/files", f.server.id)).acting_as(user);
-    let contents = |user| app.get(&format!("{api}/contents?path=a")).acting_as(user).header("accept", "application/json");
+    let page = |user| app.get(format!("/server/{}/files", f.server.id)).acting_as(user);
+    let contents = |user| {
+        app.get(format!("{api}/contents?path=a"))
+            .acting_as(user)
+            .header("accept", "application/json")
+    };
     let create = |user| app.post(&api).acting_as(user).json(json!({ "name": "a" }));
-    let save = |user| app.put(&format!("{api}/contents")).acting_as(user).json(json!({ "path": "a", "contents": "x" }));
+    let save = |user| {
+        app.put(format!("{api}/contents"))
+            .acting_as(user)
+            .json(json!({ "path": "a", "contents": "x" }))
+    };
     let delete = |user| app.delete(&api).acting_as(user).json(json!({ "paths": ["a"] }));
-    let copy = |user| app.post(&format!("{api}/copy")).acting_as(user).json(json!({ "paths": ["a"], "destination": "b" }));
-    let rename = |user| app.patch(&format!("{api}/rename")).acting_as(user).json(json!({ "path": "a", "name": "b" }));
+    let copy = |user| {
+        app.post(format!("{api}/copy"))
+            .acting_as(user)
+            .json(json!({ "paths": ["a"], "destination": "b" }))
+    };
+    let rename = |user| {
+        app.patch(format!("{api}/rename"))
+            .acting_as(user)
+            .json(json!({ "path": "a", "name": "b" }))
+    };
 
     page(&reader).await.assert_ok();
     contents(&reader).await.assert_ok();
@@ -517,7 +605,10 @@ async fn web_archive_route_is_throttled_per_user(app: Application) -> laravel::R
     // Reads never count against the mutation limiter.
     let _http = fake_daemon().with(&server_url(&f, "/files*"), listing());
     for _ in 0..3 {
-        app.get(&format!("/server/{}/files", f.server.id)).acting_as(&f.owner).await.assert_ok();
+        app.get(format!("/server/{}/files", f.server.id))
+            .acting_as(&f.owner)
+            .await
+            .assert_ok();
     }
 
     Ok(())

@@ -75,16 +75,19 @@ pub async fn update_primary(
 ) -> laravel::Result<Response> {
     server_access::authorize(&user, &server, Some("allocation.update")).await?;
 
-    Ok(match server_allocations::set_primary(&server, input.allocation_id).await? {
-        PrimaryChange::Unchanged => Redirect::back().with("success", "Primary allocation unchanged."),
-        PrimaryChange::Updated { synced: true } => {
-            Redirect::back().with("success", "Primary allocation updated. skyportd saved the new server state.")
+    Ok(
+        match server_allocations::set_primary(&server, input.allocation_id).await? {
+            PrimaryChange::Unchanged => Redirect::back().with("success", "Primary allocation unchanged."),
+            PrimaryChange::Updated { synced: true } => Redirect::back().with(
+                "success",
+                "Primary allocation updated. skyportd saved the new server state.",
+            ),
+            PrimaryChange::Updated { synced: false } => Redirect::back()
+                .with("success", "Primary allocation updated.")
+                .with("warning", SYNC_WARNING),
         }
-        PrimaryChange::Updated { synced: false } => Redirect::back()
-            .with("success", "Primary allocation updated.")
-            .with("warning", SYNC_WARNING),
-    }
-    .into_response())
+        .into_response(),
+    )
 }
 
 pub async fn destroy(

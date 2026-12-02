@@ -40,7 +40,11 @@ pub async fn index(user: Authenticated<User>, server: Server) -> laravel::Result
         })
         .collect();
 
-    Ok(inertia::render("server/workflows", props! { server => server_summary(&server), workflows => workflows }).into_response())
+    Ok(inertia::render(
+        "server/workflows",
+        props! { server => server_summary(&server), workflows => workflows },
+    )
+    .into_response())
 }
 
 #[laravel::input]
@@ -50,7 +54,11 @@ pub struct StoreWorkflow {
 }
 authorize_server_request!(StoreWorkflow, owner_or_admin);
 
-pub async fn store(user: Authenticated<User>, server: Server, Valid(input): Valid<StoreWorkflow>) -> laravel::Result<Response> {
+pub async fn store(
+    user: Authenticated<User>,
+    server: Server,
+    Valid(input): Valid<StoreWorkflow>,
+) -> laravel::Result<Response> {
     server_access::authorize_owner_or_admin(&user, &server, OWNER_ONLY)?;
 
     create!(Workflow {
@@ -126,7 +134,13 @@ pub async fn update(
         None => workflow.nodes.clone(),
     };
     let edges = input.edges.map_or_else(|| workflow.edges.clone(), Value::Array);
-    update!(workflow { name: name, enabled: enabled, nodes: nodes, edges: edges }).await?;
+    update!(workflow {
+        name: name,
+        enabled: enabled,
+        nodes: nodes,
+        edges: edges
+    })
+    .await?;
 
     Ok(Redirect::back().with("success", "Workflow saved.").into_response())
 }

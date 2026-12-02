@@ -32,7 +32,13 @@ pub async fn allocations_for(server: &Server) -> laravel::Result<Vec<Allocation>
             .collect()
     };
     allocations.retain(|allocation| !taken.contains(&allocation.id));
-    allocations.sort_by_key(|allocation| (Some(allocation.id) != server.allocation_id, allocation.port, allocation.id));
+    allocations.sort_by_key(|allocation| {
+        (
+            Some(allocation.id) != server.allocation_id,
+            allocation.port,
+            allocation.id,
+        )
+    });
 
     Ok(allocations)
 }
@@ -48,8 +54,14 @@ pub fn resolve_variables(cargo: &Cargo, values: Option<&Value>) -> Value {
             .iter()
             .map(|variable| {
                 let mut variable = variable.clone();
-                let key = variable.get("env_variable").and_then(Value::as_str).unwrap_or_default().to_owned();
-                if let Some(value) = values.and_then(|values| values.get(&key)).filter(|value| !value.is_null())
+                let key = variable
+                    .get("env_variable")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                if let Some(value) = values
+                    .and_then(|values| values.get(&key))
+                    .filter(|value| !value.is_null())
                     && let Value::Object(fields) = &mut variable
                 {
                     fields.insert("default_value".into(), Value::String(php_string(value)));
@@ -198,4 +210,3 @@ pub fn node_online(node: &Node) -> bool {
         .as_ref()
         .is_some_and(|seen| !seen.plus(2.minutes()).is_past())
 }
-

@@ -79,10 +79,12 @@ mod tests {
         assert_eq!(resolve(Some(&images), None).as_deref(), Some("java:21"));
         assert_eq!(label_for(Some(&images), None).as_deref(), Some("Java 21"));
 
-        let plain = json!({ "Default": "a", "Alt": "b" });
+        // serde_json keeps object keys sorted, so "A Default" comes first.
+        let plain = json!({ "A Default": "a", "B Alt": "b" });
         assert_eq!(resolve(Some(&plain), None).as_deref(), Some("a"));
-        assert_eq!(label_for(Some(&plain), Some("b")).as_deref(), Some("Alt"));
-        assert_eq!(resolve(Some(&json!(["x", "y"])), None).as_deref(), Some("x"));
+        assert_eq!(label_for(Some(&plain), Some("b")).as_deref(), Some("B Alt"));
+        // List indices count as versions, as in PHP, so the last image wins.
+        assert_eq!(resolve(Some(&json!(["x", "y"])), None).as_deref(), Some("y"));
         assert_eq!(resolve(None, Some("x")), None);
         assert_eq!(label_for(None, None), None);
         assert_eq!(resolve(Some(&json!({})), None), None);

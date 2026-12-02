@@ -30,7 +30,11 @@ pub fn sftp_host(node: &Node, allocation: Option<&Allocation>, prefer_allocation
         return bind_ip.to_owned();
     }
 
-    if alias.is_empty() { node.fqdn.clone() } else { alias.to_owned() }
+    if alias.is_empty() {
+        node.fqdn.clone()
+    } else {
+        alias.to_owned()
+    }
 }
 
 pub async fn show(user: Authenticated<User>, server: Server) -> laravel::Result<Response> {
@@ -96,7 +100,11 @@ pub struct UpdateGeneral {
 }
 authorize_server_request!(UpdateGeneral, permission = "settings.rename");
 
-pub async fn update_general(user: Authenticated<User>, server: Server, Valid(input): Valid<UpdateGeneral>) -> laravel::Result<Response> {
+pub async fn update_general(
+    user: Authenticated<User>,
+    server: Server,
+    Valid(input): Valid<UpdateGeneral>,
+) -> laravel::Result<Response> {
     server_access::authorize(&user, &server, Some("settings.rename")).await?;
 
     let mut updated = server.clone();
@@ -117,17 +125,27 @@ pub struct UpdateStartup {
 }
 authorize_server_request!(UpdateStartup, permission = "settings.startup");
 
-pub async fn update_startup(user: Authenticated<User>, server: Server, Valid(input): Valid<UpdateStartup>) -> laravel::Result<Response> {
+pub async fn update_startup(
+    user: Authenticated<User>,
+    server: Server,
+    Valid(input): Valid<UpdateStartup>,
+) -> laravel::Result<Response> {
     server_access::authorize(&user, &server, Some("settings.startup")).await?;
 
     let cargo = Cargo::find_or_fail(server.cargo_id).await?;
     let allowed = cargo_runtime_image::images(cargo.docker_images.as_ref());
     if !allowed.iter().any(|(_, image)| *image == input.docker_image) {
-        return Err(invalid("docker_image", "Please choose a valid Docker image for this cargo."));
+        return Err(invalid(
+            "docker_image",
+            "Please choose a valid Docker image for this cargo.",
+        ));
     }
 
     let mut updated = server.clone();
-    update!(updated { docker_image: Some(input.docker_image) }).await?;
+    update!(updated {
+        docker_image: Some(input.docker_image)
+    })
+    .await?;
 
     let success = if matches!(updated.status.as_str(), "offline" | "install_failed" | "pending") {
         "Startup settings updated. The new Docker image is queued for the next restart."

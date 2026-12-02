@@ -16,7 +16,7 @@ use serde_json::json;
 async fn server_owner_can_view_the_console_page(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
 
-    app.get(&format!("/server/{}/console", f.server.id))
+    app.get(format!("/server/{}/console", f.server.id))
         .acting_as(&f.owner)
         .await
         .assert_ok()
@@ -47,7 +47,7 @@ async fn server_owner_can_view_the_console_page(app: Application) -> laravel::Re
 async fn removed_server_filesystem_page_is_not_found(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
 
-    app.get(&format!("/server/{}/filesystem", f.server.id))
+    app.get(format!("/server/{}/filesystem", f.server.id))
         .acting_as(&f.owner)
         .await
         .assert_status(404);
@@ -60,9 +60,13 @@ async fn admin_can_view_the_console_page_for_any_server(app: Application) -> lar
     let f = fixture().await?;
     let admin = app::testing::admin().await?;
     let mut node = f.node.clone();
-    update!(node { status: "online", last_seen_at: Some(laravel::now().timestamp()) }).await?;
+    update!(node {
+        status: "online",
+        last_seen_at: Some(laravel::now().timestamp())
+    })
+    .await?;
 
-    app.get(&format!("/server/{}/console", f.server.id))
+    app.get(format!("/server/{}/console", f.server.id))
         .acting_as(&admin)
         .await
         .assert_ok()
@@ -75,11 +79,13 @@ async fn admin_can_view_the_console_page_for_any_server(app: Application) -> lar
 }
 
 #[laravel::test]
-async fn console_page_still_renders_when_the_primary_allocation_has_been_removed(app: Application) -> laravel::Result<()> {
+async fn console_page_still_renders_when_the_primary_allocation_has_been_removed(
+    app: Application,
+) -> laravel::Result<()> {
     let f = fixture().await?;
     Allocation::find_or_fail(f.allocation.id).await?.delete().await?;
 
-    app.get(&format!("/server/{}/console", f.server.id))
+    app.get(format!("/server/{}/console", f.server.id))
         .acting_as(&f.owner)
         .await
         .assert_ok()
@@ -90,21 +96,23 @@ async fn console_page_still_renders_when_the_primary_allocation_has_been_removed
 }
 
 #[laravel::test]
-async fn other_users_and_subusers_without_console_cannot_view_the_console_page(app: Application) -> laravel::Result<()> {
+async fn other_users_and_subusers_without_console_cannot_view_the_console_page(
+    app: Application,
+) -> laravel::Result<()> {
     let f = fixture().await?;
     let stranger = app::testing::user().await?;
     let subuser = subuser(&f, &["file.read"]).await?;
     let console_user = subuser_with(&f, &["control.console"]).await?;
 
-    app.get(&format!("/server/{}/console", f.server.id))
+    app.get(format!("/server/{}/console", f.server.id))
         .acting_as(&stranger)
         .await
         .assert_status(403);
-    app.get(&format!("/server/{}/console", f.server.id))
+    app.get(format!("/server/{}/console", f.server.id))
         .acting_as(&subuser)
         .await
         .assert_status(403);
-    app.get(&format!("/server/{}/console", f.server.id))
+    app.get(format!("/server/{}/console", f.server.id))
         .acting_as(&console_user)
         .await
         .assert_ok();
@@ -121,7 +129,7 @@ async fn server_owner_can_send_an_allowed_power_action(app: Application) -> lara
     let f = fixture().await?;
     let http = fake_daemon().with(&server_url(&f, "/power"), ok());
 
-    app.post(&format!("/api/client/servers/{}/power", f.server.id))
+    app.post(format!("/api/client/servers/{}/power", f.server.id))
         .acting_as(&f.owner)
         .json(json!({ "signal": "start" }))
         .await
@@ -147,7 +155,7 @@ async fn server_owner_can_request_a_reinstall_and_stop_and_restart(app: Applicat
     let http = fake_daemon().with(&server_url(&f, "/power"), ok());
 
     for signal in ["reinstall", "stop", "restart"] {
-        app.post(&format!("/api/client/servers/{}/power", f.server.id))
+        app.post(format!("/api/client/servers/{}/power", f.server.id))
             .acting_as(&f.owner)
             .json(json!({ "signal": signal }))
             .await
@@ -164,7 +172,7 @@ async fn unsupported_power_actions_are_rejected_by_validation(app: Application) 
     let f = fixture().await?;
     let http = fake_daemon();
 
-    app.post(&format!("/api/client/servers/{}/power", f.server.id))
+    app.post(format!("/api/client/servers/{}/power", f.server.id))
         .acting_as(&f.owner)
         .json(json!({ "signal": "explode" }))
         .await
@@ -179,10 +187,13 @@ async fn unsupported_power_actions_are_rejected_by_validation(app: Application) 
 async fn power_actions_require_daemon_callback_configuration(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     let mut node = f.node.clone();
-    update!(node { daemon_uuid: None::<String> }).await?;
+    update!(node {
+        daemon_uuid: None::<String>
+    })
+    .await?;
     let http = fake_daemon();
 
-    app.post(&format!("/api/client/servers/{}/power", f.server.id))
+    app.post(format!("/api/client/servers/{}/power", f.server.id))
         .acting_as(&f.owner)
         .json(json!({ "signal": "start" }))
         .await
@@ -200,7 +211,9 @@ async fn power_failures_report_the_daemon_message(app: Application) -> laravel::
 
     let _http = fake_daemon().with(
         &server_url(&f, "/power"),
-        client::response().status(409).json(json!({ "message": "Already starting." })),
+        client::response()
+            .status(409)
+            .json(json!({ "message": "Already starting." })),
     );
     app.post(&url)
         .acting_as(&f.owner)
@@ -228,7 +241,10 @@ async fn power_failures_report_the_daemon_message(app: Application) -> laravel::
         .assert_json(json!({ "message": "Failed to contact the daemon for this server." }));
 
     let mut node = f.node.clone();
-    update!(node { fqdn: "169.254.169.254" }).await?;
+    update!(node {
+        fqdn: "169.254.169.254"
+    })
+    .await?;
     app.post(&url)
         .acting_as(&f.owner)
         .json(json!({ "signal": "start" }))
@@ -273,7 +289,7 @@ async fn server_owner_can_fetch_websocket_credentials(app: Application) -> larav
     let f = fixture().await?;
 
     let response = app
-        .get(&format!("/api/client/servers/{}/websocket", f.server.id))
+        .get(format!("/api/client/servers/{}/websocket", f.server.id))
         .acting_as(&f.owner)
         .await;
     response.assert_ok();
@@ -314,7 +330,7 @@ async fn subusers_get_granular_websocket_permissions(app: Application) -> larave
     let admin = app::testing::admin().await?;
 
     let response = app
-        .get(&format!("/api/client/servers/{}/websocket", f.server.id))
+        .get(format!("/api/client/servers/{}/websocket", f.server.id))
         .acting_as(&legacy)
         .await;
     response.assert_ok();
@@ -323,15 +339,22 @@ async fn subusers_get_granular_websocket_permissions(app: Application) -> larave
         serde_json::from_slice(&hex::decode(token.split_once('.').unwrap().0).unwrap()).unwrap();
     assert_eq!(
         payload["permissions"],
-        json!(["control.console", "control.start", "control.stop", "control.restart", "control.kill", "file.read"])
+        json!([
+            "control.console",
+            "control.start",
+            "control.stop",
+            "control.restart",
+            "control.kill",
+            "file.read"
+        ])
     );
 
-    app.get(&format!("/api/client/servers/{}/websocket", f.server.id))
+    app.get(format!("/api/client/servers/{}/websocket", f.server.id))
         .acting_as(&without_console)
         .await
         .assert_status(403);
     let response = app
-        .get(&format!("/api/client/servers/{}/websocket", f.server.id))
+        .get(format!("/api/client/servers/{}/websocket", f.server.id))
         .acting_as(&admin)
         .await;
     response.assert_ok();
@@ -343,16 +366,23 @@ async fn subusers_get_granular_websocket_permissions(app: Application) -> larave
 async fn websocket_credentials_need_an_enrolled_node(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     let mut node = f.node.clone();
-    update!(node { daemon_uuid: None::<String> }).await?;
+    update!(node {
+        daemon_uuid: None::<String>
+    })
+    .await?;
 
-    app.get(&format!("/api/client/servers/{}/websocket", f.server.id))
+    app.get(format!("/api/client/servers/{}/websocket", f.server.id))
         .acting_as(&f.owner)
         .await
         .assert_status(422)
         .assert_json(json!({ "message": "The websocket is not available for this server yet." }));
 
-    update!(node { daemon_uuid: Some(NODE_UUID.to_owned()), fqdn: "metadata" }).await?;
-    app.get(&format!("/api/client/servers/{}/websocket", f.server.id))
+    update!(node {
+        daemon_uuid: Some(NODE_UUID.to_owned()),
+        fqdn: "metadata"
+    })
+    .await?;
+    app.get(format!("/api/client/servers/{}/websocket", f.server.id))
         .acting_as(&f.owner)
         .await
         .assert_status(422)
@@ -380,14 +410,16 @@ async fn start_transfer(f: &Fixture, status: &str, progress: i64) -> laravel::Re
 }
 
 #[laravel::test]
-async fn power_and_websockets_are_refused_while_the_server_is_being_transferred(app: Application) -> laravel::Result<()> {
+async fn power_and_websockets_are_refused_while_the_server_is_being_transferred(
+    app: Application,
+) -> laravel::Result<()> {
     let f = fixture().await?;
     start_transfer(&f, "transferring", 40).await?;
     let http = fake_daemon();
     let starter = subuser(&f, &["control.console", "control.start"]).await?;
 
     for signal in ["start", "reinstall"] {
-        app.post(&format!("/api/client/servers/{}/power", f.server.id))
+        app.post(format!("/api/client/servers/{}/power", f.server.id))
             .acting_as(&f.owner)
             .json(json!({ "signal": signal }))
             .await
@@ -396,13 +428,13 @@ async fn power_and_websockets_are_refused_while_the_server_is_being_transferred(
                 "message": "This server is being transferred to another node. Power actions are unavailable until the transfer completes."
             }));
     }
-    app.post(&format!("/api/client/servers/{}/power", f.server.id))
+    app.post(format!("/api/client/servers/{}/power", f.server.id))
         .acting_as(&starter)
         .json(json!({ "signal": "start" }))
         .await
         .assert_status(422);
     for user in [&f.owner, &starter] {
-        app.get(&format!("/api/client/servers/{}/websocket", f.server.id))
+        app.get(format!("/api/client/servers/{}/websocket", f.server.id))
             .acting_as(user)
             .await
             .assert_status(422)
@@ -412,7 +444,7 @@ async fn power_and_websockets_are_refused_while_the_server_is_being_transferred(
     }
     http.assert_nothing_sent();
 
-    app.get(&format!("/server/{}/console", f.server.id))
+    app.get(format!("/server/{}/console", f.server.id))
         .acting_as(&starter)
         .await
         .assert_ok()
@@ -424,7 +456,9 @@ async fn power_and_websockets_are_refused_while_the_server_is_being_transferred(
 }
 
 #[laravel::test]
-async fn transfer_status_endpoint_reports_progress_and_releases_the_lock_when_done(app: Application) -> laravel::Result<()> {
+async fn transfer_status_endpoint_reports_progress_and_releases_the_lock_when_done(
+    app: Application,
+) -> laravel::Result<()> {
     let f = fixture().await?;
     let mut transfer = start_transfer(&f, "extracting", 75).await?;
     let url = format!("/api/client/servers/{}/transfer", f.server.id);
@@ -453,12 +487,25 @@ async fn transfer_status_endpoint_reports_progress_and_releases_the_lock_when_do
 }
 
 #[laravel::test]
-async fn refreshing_a_deleted_server_page_redirects_home_and_prunes_recent_servers(app: Application) -> laravel::Result<()> {
+async fn refreshing_a_deleted_server_page_redirects_home_and_prunes_recent_servers(
+    app: Application,
+) -> laravel::Result<()> {
     let f = fixture().await?;
     let missing = f.server.id + 1000;
 
-    for subpath in ["console", "files", "backups", "databases", "networking/allocations", "networking/firewall", "networking/interconnect", "settings", "users", "workflows"] {
-        app.get(&format!("/server/{missing}/{subpath}"))
+    for subpath in [
+        "console",
+        "files",
+        "backups",
+        "databases",
+        "networking/allocations",
+        "networking/firewall",
+        "networking/interconnect",
+        "settings",
+        "users",
+        "workflows",
+    ] {
+        app.get(format!("/server/{missing}/{subpath}"))
             .acting_as(&f.owner)
             .with_session(json!({ "recent_server_ids": [missing, f.server.id] }))
             .await
@@ -467,7 +514,7 @@ async fn refreshing_a_deleted_server_page_redirects_home_and_prunes_recent_serve
             .assert_session_has("recent_server_ids", json!([f.server.id]));
     }
 
-    app.delete(&format!("/server/{missing}/workflows/1"))
+    app.delete(format!("/server/{missing}/workflows/1"))
         .acting_as(&f.owner)
         .await
         .assert_status(303)
@@ -481,12 +528,14 @@ async fn deleted_servers_still_404_for_guests_and_json(app: Application) -> lara
     let f = fixture().await?;
     let missing = f.server.id + 1000;
 
-    app.get(&format!("/server/{missing}/console")).await.assert_redirect_to("/login");
-    app.get(&format!("/api/client/servers/{missing}/transfer"))
+    app.get(format!("/server/{missing}/console"))
+        .await
+        .assert_redirect_to("/login");
+    app.get(format!("/api/client/servers/{missing}/transfer"))
         .acting_as(&f.owner)
         .await
         .assert_status(404);
-    app.get(&format!("/server/{missing}/console"))
+    app.get(format!("/server/{missing}/console"))
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .await
@@ -505,13 +554,13 @@ async fn web_power_route_is_throttled_per_user(app: Application) -> laravel::Res
     let _http = fake_daemon().with(&server_url(&f, "/power"), ok());
 
     for _ in 0..30 {
-        app.post(&format!("/api/client/servers/{}/power", f.server.id))
+        app.post(format!("/api/client/servers/{}/power", f.server.id))
             .acting_as(&f.owner)
             .json(json!({ "signal": "start" }))
             .await
             .assert_ok();
     }
-    app.post(&format!("/api/client/servers/{}/power", f.server.id))
+    app.post(format!("/api/client/servers/{}/power", f.server.id))
         .acting_as(&f.owner)
         .json(json!({ "signal": "start" }))
         .await

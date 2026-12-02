@@ -24,7 +24,10 @@ async fn row(f: &Fixture, email: &str) -> laravel::Result<Option<ServerUser>> {
 
 async fn user_with_email(email: &str) -> laravel::Result<User> {
     let email = email.to_owned();
-    User::factory().state(move |user, _| user.email(email.clone())).create().await
+    User::factory()
+        .state(move |user, _| user.email(email.clone()))
+        .create()
+        .await
 }
 
 #[laravel::test]
@@ -32,7 +35,7 @@ async fn server_owner_can_view_the_users_page_with_granular_permission_groups(ap
     let f = fixture().await?;
     let groups = ServerUser::permission_groups().as_array().map_or(0, Vec::len);
 
-    app.get(&url(&f, ""))
+    app.get(url(&f, ""))
         .acting_as(&f.owner)
         .await
         .assert_ok()
@@ -54,19 +57,21 @@ async fn other_users_cannot_view_the_users_page(app: Application) -> laravel::Re
     let stranger = app::testing::user().await?;
     let console = subuser(&f, &["console"]).await?;
 
-    app.get(&url(&f, "")).acting_as(&stranger).await.assert_status(403);
-    app.get(&url(&f, "")).acting_as(&console).await.assert_status(403);
+    app.get(url(&f, "")).acting_as(&stranger).await.assert_status(403);
+    app.get(url(&f, "")).acting_as(&console).await.assert_status(403);
 
     Ok(())
 }
 
 #[laravel::test]
-async fn subuser_with_user_read_permission_can_view_the_users_page_without_user_identity_leakage(app: Application) -> laravel::Result<()> {
+async fn subuser_with_user_read_permission_can_view_the_users_page_without_user_identity_leakage(
+    app: Application,
+) -> laravel::Result<()> {
     let f = fixture().await?;
     let member = user_with_email("subuser@example.com").await?;
     share(&f.server, &member, &["control.console", "user.read"]).await?;
 
-    let response = app.get(&url(&f, "")).acting_as(&member).await;
+    let response = app.get(url(&f, "")).acting_as(&member).await;
     response
         .assert_ok()
         .assert_inertia()
@@ -77,7 +82,7 @@ async fn subuser_with_user_read_permission_can_view_the_users_page_without_user_
         .equals("subusers.0.permissions", json!(["control.console", "user.read"]))
         .missing("subusers.0.user")
         .missing("subusers.0.user_id");
-    let owner_view = app.get(&url(&f, "")).acting_as(&f.owner).await;
+    let owner_view = app.get(url(&f, "")).acting_as(&f.owner).await;
     assert!(!owner_view.text().contains(&member.name));
 
     Ok(())
@@ -89,20 +94,24 @@ async fn server_owner_can_add_an_existing_subuser_with_granular_permissions(app:
     let member = user_with_email("new@example.com").await?;
 
     let response = app
-        .post(&url(&f, ""))
+        .post(url(&f, ""))
         .acting_as(&f.owner)
-        .json(invite("  NEW@example.com ", &["control.console", "file.read", "file.read", ""]))
+        .json(invite(
+            "  NEW@example.com ",
+            &["control.console", "file.read", "file.read", ""],
+        ))
         .await;
-    response
-        .assert_redirect()
-        .assert_session_has(
-            "success",
-            "Subuser permissions saved. If an account matches this email address, access has been granted.",
-        );
+    response.assert_redirect().assert_session_has(
+        "success",
+        "Subuser permissions saved. If an account matches this email address, access has been granted.",
+    );
 
     let added = row(&f, "new@example.com").await?.expect("added");
     assert_eq!(added.user_id, Some(member.id));
-    assert_eq!(added.permission_list(), vec!["control.console".to_owned(), "file.read".to_owned()]);
+    assert_eq!(
+        added.permission_list(),
+        vec!["control.console".to_owned(), "file.read".to_owned()]
+    );
 
     Ok(())
 }
@@ -113,7 +122,7 @@ async fn adding_an_unknown_email_does_not_reveal_whether_the_user_exists(app: Ap
     let existing = user_with_email("existing-person@example.com").await?;
 
     for email in ["existing-person@example.com", "nonexistent@example.com"] {
-        app.post(&url(&f, ""))
+        app.post(url(&f, ""))
             .acting_as(&f.owner)
             .json(invite(email, &["control.console"]))
             .await
@@ -123,10 +132,16 @@ async fn adding_an_unknown_email_does_not_reveal_whether_the_user_exists(app: Ap
                 "Subuser permissions saved. If an account matches this email address, access has been granted.",
             );
     }
-    assert_eq!(row(&f, "nonexistent@example.com").await?.expect("pending").user_id, None);
-    assert_eq!(row(&f, "existing-person@example.com").await?.expect("linked").user_id, Some(existing.id));
+    assert_eq!(
+        row(&f, "nonexistent@example.com").await?.expect("pending").user_id,
+        None
+    );
+    assert_eq!(
+        row(&f, "existing-person@example.com").await?.expect("linked").user_id,
+        Some(existing.id)
+    );
 
-    app.get(&url(&f, ""))
+    app.get(url(&f, ""))
         .acting_as(&f.owner)
         .await
         .assert_inertia()
@@ -143,9 +158,13 @@ async fn adding_an_unknown_email_does_not_reveal_whether_the_user_exists(app: Ap
 async fn invitations_to_unverified_accounts_stay_pending_until_verified(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     let email = "victim@example.com".to_owned();
-    let squatter = User::factory().unverified().state(move |user, _| user.email(email.clone())).create().await?;
+    let squatter = User::factory()
+        .unverified()
+        .state(move |user, _| user.email(email.clone()))
+        .create()
+        .await?;
 
-    app.post(&url(&f, ""))
+    app.post(url(&f, ""))
         .acting_as(&f.owner)
         .json(invite("victim@example.com", &["control.console"]))
         .await
@@ -154,13 +173,22 @@ async fn invitations_to_unverified_accounts_stay_pending_until_verified(app: App
             "Subuser permissions saved. If an account matches this email address, access has been granted.",
         );
     assert_eq!(row(&f, "victim@example.com").await?.expect("pending").user_id, None);
-    app.get(&format!("/server/{}/console", f.server.id)).acting_as(&squatter).await.assert_status(403);
+    app.get(format!("/server/{}/console", f.server.id))
+        .acting_as(&squatter)
+        .await
+        .assert_status(403);
     assert_eq!(server_subusers::link_pending_invitations(&squatter).await?, 0);
 
     let mut verified = squatter.clone();
-    update!(verified { email_verified_at: Some(laravel::now().timestamp()) }).await?;
+    update!(verified {
+        email_verified_at: Some(laravel::now().timestamp())
+    })
+    .await?;
     assert_eq!(server_subusers::link_pending_invitations(&verified).await?, 1);
-    assert_eq!(row(&f, "victim@example.com").await?.expect("linked").user_id, Some(squatter.id));
+    assert_eq!(
+        row(&f, "victim@example.com").await?.expect("linked").user_id,
+        Some(squatter.id)
+    );
 
     Ok(())
 }
@@ -170,42 +198,51 @@ async fn cannot_add_yourself_the_owner_or_the_same_email_twice(app: Application)
     let f = fixture().await?;
     let admin = app::testing::admin().await?;
 
-    app.post(&url(&f, ""))
+    app.post(url(&f, ""))
         .acting_as(&f.owner)
         .json(invite(&f.owner.email.to_uppercase(), &["control.console"]))
         .await
         .assert_status(422)
         .assert_json_path("errors.email.0", "You cannot add yourself as a subuser.");
-    app.post(&url(&f, ""))
+    app.post(url(&f, ""))
         .acting_as(&admin)
         .json(invite(&f.owner.email, &["control.console"]))
         .await
         .assert_status(422)
         .assert_json_path("errors.email.0", "You cannot add the server owner as a subuser.");
-    app.post(&url(&f, ""))
+    app.post(url(&f, ""))
         .acting_as(&f.owner)
         .json(invite("duplicate@example.com", &["control.console"]))
         .await
         .assert_status(302);
-    app.post(&url(&f, ""))
+    app.post(url(&f, ""))
         .acting_as(&f.owner)
         .json(invite("duplicate@example.com", &["file.read"]))
         .await
         .assert_status(422)
-        .assert_json_path("errors.email.0", "This email address has already been added to this server.");
+        .assert_json_path(
+            "errors.email.0",
+            "This email address has already been added to this server.",
+        );
 
     Ok(())
 }
 
 #[laravel::test]
-async fn server_owner_can_update_permissions_and_remove_both_linked_and_unlinked_subusers(app: Application) -> laravel::Result<()> {
+async fn server_owner_can_update_permissions_and_remove_both_linked_and_unlinked_subusers(
+    app: Application,
+) -> laravel::Result<()> {
     let f = fixture().await?;
     let linked = subuser(&f, &["control.console"]).await?;
 
-    app.post(&url(&f, "")).acting_as(&f.owner).json(invite("ghost@example.com", &["control.console"])).await.assert_redirect();
+    app.post(url(&f, ""))
+        .acting_as(&f.owner)
+        .json(invite("ghost@example.com", &["control.console"]))
+        .await
+        .assert_redirect();
     let ghost = row(&f, "ghost@example.com").await?.expect("pending");
 
-    app.patch(&url(&f, &format!("/{}", ghost.id)))
+    app.patch(url(&f, &format!("/{}", ghost.id)))
         .acting_as(&f.owner)
         .json(json!({ "permissions": ["control.console", "file.read", "control.start", "file.read"] }))
         .await
@@ -213,19 +250,28 @@ async fn server_owner_can_update_permissions_and_remove_both_linked_and_unlinked
         .assert_session_has("success", "Permissions updated.");
     assert_eq!(
         ServerUser::find_or_fail(ghost.id).await?.permission_list(),
-        vec!["control.console".to_owned(), "file.read".to_owned(), "control.start".to_owned()]
+        vec![
+            "control.console".to_owned(),
+            "file.read".to_owned(),
+            "control.start".to_owned()
+        ]
     );
 
-    let linked_row = ServerUser::first_where(ServerUser::user_id.eq(linked.id)).await?.expect("linked");
+    let linked_row = ServerUser::first_where(ServerUser::user_id.eq(linked.id))
+        .await?
+        .expect("linked");
     for id in [ghost.id, linked_row.id] {
-        app.delete(&url(&f, &format!("/{id}")))
+        app.delete(url(&f, &format!("/{id}")))
             .acting_as(&f.owner)
             .await
             .assert_redirect()
             .assert_session_has("success", "User removed from this server.");
         assert!(ServerUser::find(id).await?.is_none());
     }
-    app.delete(&url(&f, "/999999")).acting_as(&f.owner).await.assert_status(404);
+    app.delete(url(&f, "/999999"))
+        .acting_as(&f.owner)
+        .await
+        .assert_status(404);
 
     Ok(())
 }
@@ -235,13 +281,13 @@ async fn subusers_of_other_servers_cannot_be_changed(app: Application) -> larave
     let f = fixture().await?;
     let elsewhere = ServerUser::factory().create().await?;
 
-    app.patch(&url(&f, &format!("/{}", elsewhere.id)))
+    app.patch(url(&f, &format!("/{}", elsewhere.id)))
         .acting_as(&f.owner)
         .json(json!({ "permissions": ["file.read"] }))
         .await
         .assert_status(422)
         .assert_json_path("message", "This user does not belong to this server.");
-    app.delete(&url(&f, &format!("/{}", elsewhere.id)))
+    app.delete(url(&f, &format!("/{}", elsewhere.id)))
         .acting_as(&f.owner)
         .header("accept", "application/json")
         .await
@@ -257,13 +303,16 @@ async fn admin_can_add_subusers_to_any_server(app: Application) -> laravel::Resu
     let admin = app::testing::admin().await?;
     let member = user_with_email("admin-added@example.com").await?;
 
-    app.post(&url(&f, ""))
+    app.post(url(&f, ""))
         .acting_as(&admin)
         .json(invite("admin-added@example.com", &["control.console"]))
         .await
         .assert_redirect();
-    assert_eq!(row(&f, "admin-added@example.com").await?.expect("added").user_id, Some(member.id));
-    app.get(&url(&f, ""))
+    assert_eq!(
+        row(&f, "admin-added@example.com").await?.expect("added").user_id,
+        Some(member.id)
+    );
+    app.get(url(&f, ""))
         .acting_as(&admin)
         .await
         .assert_inertia()
@@ -278,13 +327,33 @@ async fn must_select_at_least_one_valid_granular_permission(app: Application) ->
     let f = fixture().await?;
 
     for (body, field, message) in [
-        (invite("a@example.com", &[]), "permissions", "Please select at least one permission."),
-        (invite("a@example.com", &["", ""]), "permissions", "Please select at least one permission."),
-        (invite("a@example.com", &["invalid.permission"]), "permissions.0", "One or more selected permissions are invalid."),
-        (invite("not-an-email", &["file.read"]), "email", "Please enter a valid email address."),
-        (json!({ "permissions": ["file.read"] }), "email", "Please enter an email address."),
+        (
+            invite("a@example.com", &[]),
+            "permissions",
+            "Please select at least one permission.",
+        ),
+        (
+            invite("a@example.com", &["", ""]),
+            "permissions",
+            "Please select at least one permission.",
+        ),
+        (
+            invite("a@example.com", &["invalid.permission"]),
+            "permissions.0",
+            "One or more selected permissions are invalid.",
+        ),
+        (
+            invite("not-an-email", &["file.read"]),
+            "email",
+            "Please enter a valid email address.",
+        ),
+        (
+            json!({ "permissions": ["file.read"] }),
+            "email",
+            "Please enter an email address.",
+        ),
     ] {
-        app.post(&url(&f, ""))
+        app.post(url(&f, ""))
             .acting_as(&f.owner)
             .json(body)
             .await
@@ -292,8 +361,10 @@ async fn must_select_at_least_one_valid_granular_permission(app: Application) ->
             .assert_json(json!({ "message": message, "errors": { field: [message] } }));
     }
     let member = subuser(&f, &["file.read"]).await?;
-    let row = ServerUser::first_where(ServerUser::user_id.eq(member.id)).await?.expect("row");
-    app.patch(&url(&f, &format!("/{}", row.id)))
+    let row = ServerUser::first_where(ServerUser::user_id.eq(member.id))
+        .await?
+        .expect("row");
+    app.patch(url(&f, &format!("/{}", row.id)))
         .acting_as(&f.owner)
         .json(json!({ "permissions": [] }))
         .await
@@ -307,14 +378,32 @@ async fn must_select_at_least_one_valid_granular_permission(app: Application) ->
 async fn subuser_with_user_read_permission_cannot_manage_subusers(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     let member = subuser(&f, &["user.read", "settings.read"]).await?;
-    let own = ServerUser::first_where(ServerUser::user_id.eq(member.id)).await?.expect("row");
+    let own = ServerUser::first_where(ServerUser::user_id.eq(member.id))
+        .await?
+        .expect("row");
     let target = user_with_email("target@example.com").await?;
     let item = url(&f, &format!("/{}", own.id));
 
-    app.post(&url(&f, "")).acting_as(&member).json(invite("target@example.com", &["control.console"])).await.assert_status(403);
-    app.post(&url(&f, "")).acting_as(&member).json(invite("not-an-email", &["invalid.permission"])).await.assert_status(403);
-    app.patch(&item).acting_as(&member).json(json!({ "permissions": ["control.console"] })).await.assert_status(403);
-    app.patch(&item).acting_as(&member).json(json!({ "permissions": ["invalid.permission"] })).await.assert_status(403);
+    app.post(url(&f, ""))
+        .acting_as(&member)
+        .json(invite("target@example.com", &["control.console"]))
+        .await
+        .assert_status(403);
+    app.post(url(&f, ""))
+        .acting_as(&member)
+        .json(invite("not-an-email", &["invalid.permission"]))
+        .await
+        .assert_status(403);
+    app.patch(&item)
+        .acting_as(&member)
+        .json(json!({ "permissions": ["control.console"] }))
+        .await
+        .assert_status(403);
+    app.patch(&item)
+        .acting_as(&member)
+        .json(json!({ "permissions": ["invalid.permission"] }))
+        .await
+        .assert_status(403);
     app.delete(&item)
         .acting_as(&member)
         .header("accept", "application/json")
@@ -322,8 +411,15 @@ async fn subuser_with_user_read_permission_cannot_manage_subusers(app: Applicati
         .assert_status(403)
         .assert_json_path("message", "Only the server owner or an admin can manage users.");
 
-    assert!(ServerUser::first_where(ServerUser::user_id.eq(target.id)).await?.is_none());
-    assert_eq!(ServerUser::find_or_fail(own.id).await?.permission_list(), vec!["user.read".to_owned(), "settings.read".to_owned()]);
+    assert!(
+        ServerUser::first_where(ServerUser::user_id.eq(target.id))
+            .await?
+            .is_none()
+    );
+    assert_eq!(
+        ServerUser::find_or_fail(own.id).await?.permission_list(),
+        vec!["user.read".to_owned(), "settings.read".to_owned()]
+    );
 
     Ok(())
 }
@@ -333,19 +429,26 @@ async fn subuser_additions_updates_and_removals_are_logged_for_admins(app: Appli
     let f = fixture().await?;
     user_with_email("logged@example.com").await?;
 
-    app.post(&url(&f, "")).acting_as(&f.owner).json(invite("logged@example.com", &["control.console"])).await.assert_redirect();
-    app.post(&url(&f, ""))
+    app.post(url(&f, ""))
+        .acting_as(&f.owner)
+        .json(invite("logged@example.com", &["control.console"]))
+        .await
+        .assert_redirect();
+    app.post(url(&f, ""))
         .acting_as(&f.owner)
         .json(invite("logged@example.com", &["control.console"]))
         .await
         .assert_invalid(&["email"]);
     let added = row(&f, "logged@example.com").await?.expect("added");
-    app.patch(&url(&f, &format!("/{}", added.id)))
+    app.patch(url(&f, &format!("/{}", added.id)))
         .acting_as(&f.owner)
         .json(json!({ "permissions": ["control.console", "file.read"] }))
         .await
         .assert_redirect();
-    app.delete(&url(&f, &format!("/{}", added.id))).acting_as(&f.owner).await.assert_redirect();
+    app.delete(url(&f, &format!("/{}", added.id)))
+        .acting_as(&f.owner)
+        .await
+        .assert_redirect();
 
     let logs = UserActivity::query()
         .filter(UserActivity::user_id.eq(f.owner.id))
@@ -364,7 +467,10 @@ async fn subuser_additions_updates_and_removals_are_logged_for_admins(app: Appli
     assert_eq!(context[2]["previous_permissions"], json!(["control.console"]));
     assert_eq!(context[2]["permissions"], json!(["control.console", "file.read"]));
     assert_eq!(logs[3].action, "Removed server subuser");
-    assert_eq!(context[3]["removed_permissions"], json!(["control.console", "file.read"]));
+    assert_eq!(
+        context[3]["removed_permissions"],
+        json!(["control.console", "file.read"])
+    );
     assert_eq!(context[3]["outcome"], "removed");
 
     Ok(())

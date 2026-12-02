@@ -44,7 +44,10 @@ pub async fn create(server: &Server, name: &str) -> laravel::Result<Backup> {
             .count()
             .await?;
         if i64::try_from(active).unwrap_or(i64::MAX) >= locked.backup_limit {
-            return Ok(Err(format!("You have reached the backup limit of {}.", locked.backup_limit)));
+            return Ok(Err(format!(
+                "You have reached the backup limit of {}.",
+                locked.backup_limit
+            )));
         }
 
         let backup = create!(Backup {
@@ -98,7 +101,10 @@ pub async fn delete(server: &Server, backup_id: i64) -> laravel::Result<()> {
             .as_ref()
             .is_some_and(|updated| updated.plus(STALE_IN_PROGRESS_MINUTES.minutes()).is_past());
         if in_progress && !stale {
-            return Err(laravel::abort_with(422, "Cannot delete a backup while it is being created or restored."));
+            return Err(laravel::abort_with(
+                422,
+                "Cannot delete a backup while it is being created or restored.",
+            ));
         }
         backup.clone().delete().await?;
         Ok(backup)

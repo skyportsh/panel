@@ -33,10 +33,14 @@ pub async fn dispatch(server: &Server, signal: &str) -> laravel::Result<Result<S
 
     match daemon::server::power(server, signal).await {
         Ok(()) => {}
-        Err(DaemonError::NotConfigured) => return Ok(Err("Power controls are not available for this server yet.".into())),
+        Err(DaemonError::NotConfigured) => {
+            return Ok(Err("Power controls are not available for this server yet.".into()));
+        }
         Err(DaemonError::InvalidUrl(message)) => return Ok(Err(message.to_owned())),
         Err(DaemonError::Other(error)) => return Err(error),
-        Err(error @ DaemonError::Rejected(_)) => return Ok(Err(error.message_or("The daemon rejected the power action."))),
+        Err(error @ DaemonError::Rejected(_)) => {
+            return Ok(Err(error.message_or("The daemon rejected the power action.")));
+        }
         Err(_) => return Ok(Err("Failed to contact the daemon for this server.".into())),
     }
 
@@ -90,7 +94,8 @@ pub async fn issue_websocket_token(server: &Server, permissions: &[String]) -> l
     });
     let payload_hex = hex::encode(serde_json::to_string(&payload)?.replace('/', "\\/"));
 
-    let mut mac = Hmac::<Sha256>::new_from_slice(daemon.token().as_bytes()).map_err(|error| laravel::Error::msg(error.to_string()))?;
+    let mut mac = Hmac::<Sha256>::new_from_slice(daemon.token().as_bytes())
+        .map_err(|error| laravel::Error::msg(error.to_string()))?;
     mac.update(payload_hex.as_bytes());
     let signature = hex::encode(mac.finalize().into_bytes());
 
@@ -121,7 +126,13 @@ mod tests {
         let strings = |values: &[&str]| values.iter().map(|value| (*value).to_owned()).collect::<Vec<_>>();
         assert_eq!(daemon_permissions(&strings(&["file.read", "*"])), ["*"]);
         assert_eq!(
-            daemon_permissions(&strings(&["power", "control.start", "control.start", "control.reinstall", "bogus"])),
+            daemon_permissions(&strings(&[
+                "power",
+                "control.start",
+                "control.start",
+                "control.reinstall",
+                "bogus"
+            ])),
             ["control.start", "control.reinstall"]
         );
         assert!(daemon_permissions(&[]).is_empty());

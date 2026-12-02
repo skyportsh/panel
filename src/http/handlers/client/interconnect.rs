@@ -76,11 +76,17 @@ pub struct StoreInterconnect {
 }
 authorize_server_request!(StoreInterconnect, owner_or_admin);
 
-pub async fn store(user: Authenticated<User>, server: Server, Valid(input): Valid<StoreInterconnect>) -> laravel::Result<Response> {
+pub async fn store(
+    user: Authenticated<User>,
+    server: Server,
+    Valid(input): Valid<StoreInterconnect>,
+) -> laravel::Result<Response> {
     server_access::authorize_owner_or_admin(&user, &server, OWNER_ONLY)?;
     server_interconnects::create(&server, &user, &input.name).await?;
 
-    Ok(Redirect::back().with("success", "Interconnect created.").into_response())
+    Ok(Redirect::back()
+        .with("success", "Interconnect created.")
+        .into_response())
 }
 
 async fn find(id: i64) -> laravel::Result<Interconnect> {
@@ -137,7 +143,8 @@ pub async fn add_server(
     let interconnect = find(interconnect).await?;
     server_access::authorize_owner_or_admin(&user, &server, OWNER_ONLY)?;
 
-    let (already_member, name) = server_interconnects::add_server(&server, &user, &interconnect, input.server_id).await?;
+    let (already_member, name) =
+        server_interconnects::add_server(&server, &user, &interconnect, input.server_id).await?;
     let message = if already_member {
         "Server is already a member.".to_owned()
     } else {
@@ -174,5 +181,7 @@ pub async fn destroy(
     server_access::authorize_owner_or_admin(&user, &server, OWNER_ONLY)?;
     server_interconnects::delete(&server, &user, interconnect).await?;
 
-    Ok(Redirect::back().with("success", "Interconnect deleted.").into_response())
+    Ok(Redirect::back()
+        .with("success", "Interconnect deleted.")
+        .into_response())
 }

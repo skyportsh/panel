@@ -73,7 +73,10 @@ async fn claim_next_available(server: &Server) -> laravel::Result<Option<Allocat
         .map(|server| server.allocation_id)
         .collect();
     let reserved: Vec<i64> = ServerTransfer::query()
-        .filter(ServerTransfer::target_allocation_id.is_in(ids) & ServerTransfer::status.is_in(ServerTransfer::ACTIVE_STATUSES))
+        .filter(
+            ServerTransfer::target_allocation_id.is_in(ids)
+                & ServerTransfer::status.is_in(ServerTransfer::ACTIVE_STATUSES),
+        )
         .get()
         .await?
         .into_iter()
@@ -87,7 +90,10 @@ async fn claim_next_available(server: &Server) -> laravel::Result<Option<Allocat
     let Some(mut chosen) = free.choose(&mut rand::thread_rng()).cloned() else {
         return Ok(None);
     };
-    laravel::model::update!(chosen { server_id: Some(server.id) }).await?;
+    laravel::model::update!(chosen {
+        server_id: Some(server.id)
+    })
+    .await?;
 
     Ok(Some(chosen))
 }
@@ -117,12 +123,15 @@ pub async fn claim(server: &Server) -> laravel::Result<Allocation> {
 
         let mut extras = Allocation::server_id.eq(locked.id);
         if let Some(primary) = locked.allocation_id {
-            extras = extras & Allocation::id.ne(primary);
+            extras &= Allocation::id.ne(primary);
         }
         let extra_count = i64::try_from(Allocation::query().filter(extras).count().await?).unwrap_or(i64::MAX);
         let limit = locked.allocation_limit.unwrap_or_else(|| settings.allocations_limit());
         if extra_count >= limit {
-            return Err(laravel::abort_with(422, "You have reached the maximum number of extra allocations."));
+            return Err(laravel::abort_with(
+                422,
+                "You have reached the maximum number of extra allocations.",
+            ));
         }
 
         claim_next_available(&locked).await
@@ -130,7 +139,10 @@ pub async fn claim(server: &Server) -> laravel::Result<Allocation> {
     .await?;
 
     let Some(allocation) = claimed else {
-        return Err(invalid("allocation", "No available allocations on this node. Ask an administrator to add more."));
+        return Err(invalid(
+            "allocation",
+            "No available allocations on this node. Ask an administrator to add more.",
+        ));
     };
     sync(server).await?;
 
@@ -159,7 +171,10 @@ pub async fn set_primary(server: &Server, allocation_id: i64) -> laravel::Result
 
         if locked.allocation_id == Some(allocation_id) {
             if allocation.server_id != Some(locked.id) {
-                laravel::model::update!(allocation { server_id: Some(locked.id) }).await?;
+                laravel::model::update!(allocation {
+                    server_id: Some(locked.id)
+                })
+                .await?;
             }
             return Ok(true);
         }
@@ -168,15 +183,23 @@ pub async fn set_primary(server: &Server, allocation_id: i64) -> laravel::Result
             && !primary_of_another(old, locked.id).await?
         {
             Allocation::query()
-                .filter(Allocation::id.eq(old) & (Allocation::server_id.is_null() | Allocation::server_id.eq(locked.id)))
+                .filter(
+                    Allocation::id.eq(old) & (Allocation::server_id.is_null() | Allocation::server_id.eq(locked.id)),
+                )
                 .update()
                 .server_id(Some(locked.id))
                 .await?;
         }
         let mut locked = locked;
-        laravel::model::update!(locked { allocation_id: Some(allocation_id) }).await?;
+        laravel::model::update!(locked {
+            allocation_id: Some(allocation_id)
+        })
+        .await?;
         if allocation.server_id != Some(locked.id) {
-            laravel::model::update!(allocation { server_id: Some(locked.id) }).await?;
+            laravel::model::update!(allocation {
+                server_id: Some(locked.id)
+            })
+            .await?;
         }
 
         Ok(false)
@@ -188,7 +211,9 @@ pub async fn set_primary(server: &Server, allocation_id: i64) -> laravel::Result
     }
     let fresh = Server::find_or_fail(server.id).await?;
 
-    Ok(PrimaryChange::Updated { synced: daemon::server::push(&fresh, None).await? })
+    Ok(PrimaryChange::Updated {
+        synced: daemon::server::push(&fresh, None).await?,
+    })
 }
 
 /// Gives an extra allocation (never the primary) back to the node.

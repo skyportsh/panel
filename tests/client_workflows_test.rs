@@ -9,7 +9,10 @@ use serde_json::json;
 
 async fn workflow_for(fixture: &Fixture) -> laravel::Result<Workflow> {
     let server_id = fixture.server.id;
-    Workflow::factory().state(move |workflow, _| workflow.server_id(server_id)).create().await
+    Workflow::factory()
+        .state(move |workflow, _| workflow.server_id(server_id))
+        .create()
+        .await
 }
 
 #[laravel::test]
@@ -17,7 +20,7 @@ async fn server_owner_can_view_workflows_page(app: Application) -> laravel::Resu
     let f = fixture().await?;
     let workflow = workflow_for(&f).await?;
 
-    app.get(&format!("/server/{}/workflows", f.server.id))
+    app.get(format!("/server/{}/workflows", f.server.id))
         .acting_as(&f.owner)
         .await
         .assert_ok()
@@ -37,7 +40,10 @@ async fn administrator_can_view_workflows_page(app: Application) -> laravel::Res
     let f = fixture().await?;
     let admin = app::testing::admin().await?;
 
-    app.get(&format!("/server/{}/workflows", f.server.id)).acting_as(&admin).await.assert_ok();
+    app.get(format!("/server/{}/workflows", f.server.id))
+        .acting_as(&admin)
+        .await
+        .assert_ok();
 
     Ok(())
 }
@@ -55,14 +61,33 @@ async fn subuser_with_settings_permission_cannot_access_workflows(app: Applicati
         .await
         .assert_status(403)
         .assert_inertia()
-        .equals("error.message", "Only the server owner or an administrator can manage workflows.");
-    app.post(&base).acting_as(&subuser).json(json!({ "name": "Exploit Workflow" })).await.assert_status(403);
-    app.patch(&item).acting_as(&subuser).json(json!({ "name": "Updated" })).await.assert_status(403);
+        .equals(
+            "error.message",
+            "Only the server owner or an administrator can manage workflows.",
+        );
+    app.post(&base)
+        .acting_as(&subuser)
+        .json(json!({ "name": "Exploit Workflow" }))
+        .await
+        .assert_status(403);
+    app.patch(&item)
+        .acting_as(&subuser)
+        .json(json!({ "name": "Updated" }))
+        .await
+        .assert_status(403);
     app.delete(&item).acting_as(&subuser).await.assert_status(403);
 
     // Invalid payloads must still 403: authorization runs before validation.
-    app.post(&base).acting_as(&subuser).json(json!({})).await.assert_status(403);
-    app.patch(&item).acting_as(&subuser).json(json!({ "nodes": "not-an-array" })).await.assert_status(403);
+    app.post(&base)
+        .acting_as(&subuser)
+        .json(json!({}))
+        .await
+        .assert_status(403);
+    app.patch(&item)
+        .acting_as(&subuser)
+        .json(json!({ "nodes": "not-an-array" }))
+        .await
+        .assert_status(403);
 
     assert_eq!(Workflow::find(workflow.id).await?.map(|w| w.name), Some(workflow.name));
 
@@ -74,8 +99,11 @@ async fn subuser_with_console_permission_cannot_access_workflows(app: Applicatio
     let f = fixture().await?;
     let subuser = subuser(&f, &["console", "settings"]).await?;
 
-    app.get(&format!("/server/{}/workflows", f.server.id)).acting_as(&subuser).await.assert_status(403);
-    app.post(&format!("/server/{}/workflows", f.server.id))
+    app.get(format!("/server/{}/workflows", f.server.id))
+        .acting_as(&subuser)
+        .await
+        .assert_status(403);
+    app.post(format!("/server/{}/workflows", f.server.id))
         .acting_as(&subuser)
         .json(json!({ "name": "Exploit Workflow" }))
         .await
@@ -102,7 +130,11 @@ async fn server_owner_and_admins_can_create_workflows(app: Application) -> larav
         .await
         .assert_session_has("success", "Workflow created.");
 
-    let workflows = Workflow::query().filter(Workflow::server_id.eq(f.server.id)).order_by(Workflow::id).get().await?;
+    let workflows = Workflow::query()
+        .filter(Workflow::server_id.eq(f.server.id))
+        .order_by(Workflow::id)
+        .get()
+        .await?;
     assert_eq!(workflows.len(), 2);
     assert_eq!(workflows[0].name, "Auto Restart");
     assert!(workflows[0].enabled);
@@ -129,7 +161,7 @@ async fn server_owner_can_update_workflow_nodes_and_edges(app: Application) -> l
     let f = fixture().await?;
     let workflow = workflow_for(&f).await?;
 
-    app.patch(&format!("/server/{}/workflows/{}", f.server.id, workflow.id))
+    app.patch(format!("/server/{}/workflows/{}", f.server.id, workflow.id))
         .acting_as(&f.owner)
         .json(json!({
             "nodes": [{ "id": "trigger-1", "type": "trigger", "kind": "schedule", "config": { "interval": "10" } }],
@@ -153,7 +185,7 @@ async fn server_owner_can_toggle_workflow_enabled_state(app: Application) -> lar
     let f = fixture().await?;
     let workflow = workflow_for(&f).await?;
 
-    app.patch(&format!("/server/{}/workflows/{}", f.server.id, workflow.id))
+    app.patch(format!("/server/{}/workflows/{}", f.server.id, workflow.id))
         .acting_as(&f.owner)
         .json(json!({ "enabled": false, "name": "Renamed" }))
         .await
@@ -176,12 +208,26 @@ async fn workflow_updates_are_validated(app: Application) -> laravel::Result<()>
     for (body, field) in [
         (json!({ "nodes": [node("x", "loop", "1")] }), "nodes.0.type"),
         (json!({ "nodes": [{ "id": "n", "type": "action" }] }), "nodes.0.kind"),
-        (json!({ "nodes": [node("x", "action", &"v".repeat(5001))] }), "nodes.0.config.a"),
-        (json!({ "nodes": (0..101).map(|_| node("x", "action", "1")).collect::<Vec<_>>() }), "nodes"),
-        (json!({ "edges": (0..201).map(|i| json!({ "id": i })).collect::<Vec<_>>() }), "edges"),
+        (
+            json!({ "nodes": [node("x", "action", &"v".repeat(5001))] }),
+            "nodes.0.config.a",
+        ),
+        (
+            json!({ "nodes": (0..101).map(|_| node("x", "action", "1")).collect::<Vec<_>>() }),
+            "nodes",
+        ),
+        (
+            json!({ "edges": (0..201).map(|i| json!({ "id": i })).collect::<Vec<_>>() }),
+            "edges",
+        ),
         (json!({ "name": "a".repeat(256) }), "name"),
     ] {
-        app.patch(&url).acting_as(&f.owner).json(body).await.assert_status(422).assert_invalid(&[field]);
+        app.patch(&url)
+            .acting_as(&f.owner)
+            .json(body)
+            .await
+            .assert_status(422)
+            .assert_invalid(&[field]);
     }
     app.patch(&url)
         .acting_as(&f.owner)
@@ -197,14 +243,14 @@ async fn server_owner_can_delete_a_workflow(app: Application) -> laravel::Result
     let f = fixture().await?;
     let workflow = workflow_for(&f).await?;
 
-    app.delete(&format!("/server/{}/workflows/{}", f.server.id, workflow.id))
+    app.delete(format!("/server/{}/workflows/{}", f.server.id, workflow.id))
         .acting_as(&f.owner)
         .await
         .assert_redirect()
         .assert_session_has("success", "Workflow deleted.");
     assert!(Workflow::find(workflow.id).await?.is_none());
 
-    app.delete(&format!("/server/{}/workflows/{}", f.server.id, workflow.id))
+    app.delete(format!("/server/{}/workflows/{}", f.server.id, workflow.id))
         .acting_as(&f.owner)
         .await
         .assert_status(404);
@@ -218,7 +264,11 @@ async fn workflows_of_other_servers_cannot_be_changed(app: Application) -> larav
     let other = Workflow::factory().create().await?;
     let url = format!("/server/{}/workflows/{}", f.server.id, other.id);
 
-    app.patch(&url).acting_as(&f.owner).json(json!({ "enabled": false })).await.assert_status(422);
+    app.patch(&url)
+        .acting_as(&f.owner)
+        .json(json!({ "enabled": false }))
+        .await
+        .assert_status(422);
     app.delete(&url).acting_as(&f.owner).await.assert_status(422);
     assert!(Workflow::find_or_fail(other.id).await?.enabled);
 
@@ -230,7 +280,10 @@ async fn other_users_cannot_access_workflows(app: Application) -> laravel::Resul
     let f = fixture().await?;
     let stranger = app::testing::user().await?;
 
-    app.get(&format!("/server/{}/workflows", f.server.id)).acting_as(&stranger).await.assert_status(403);
+    app.get(format!("/server/{}/workflows", f.server.id))
+        .acting_as(&stranger)
+        .await
+        .assert_status(403);
 
     Ok(())
 }

@@ -92,10 +92,17 @@ pub struct StoreRule {
 }
 authorize_server_request!(StoreRule, permission = "firewall.create");
 
-pub async fn store(user: Authenticated<User>, server: Server, Valid(input): Valid<StoreRule>) -> laravel::Result<Response> {
+pub async fn store(
+    user: Authenticated<User>,
+    server: Server,
+    Valid(input): Valid<StoreRule>,
+) -> laravel::Result<Response> {
     server_access::authorize(&user, &server, Some("firewall.create")).await?;
 
-    let count = FirewallRule::query().filter(FirewallRule::server_id.eq(server.id)).count().await?;
+    let count = FirewallRule::query()
+        .filter(FirewallRule::server_id.eq(server.id))
+        .count()
+        .await?;
     if count >= MAX_RULES_PER_SERVER {
         return Err(invalid(
             "rules",

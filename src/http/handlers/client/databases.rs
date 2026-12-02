@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 use crate::authorize_server_request;
 use crate::models::{DatabaseHost, Server, ServerDatabase, User};
-use crate::services::server_databases::{self, NewDatabase, has_capacity};
 use crate::services::server_access;
+use crate::services::server_databases::{self, NewDatabase, has_capacity};
 use crate::support::time::iso8601;
 
 pub async fn index(user: Authenticated<User>, server: Server) -> laravel::Result<Response> {
@@ -24,7 +24,8 @@ pub async fn index(user: Authenticated<User>, server: Server) -> laravel::Result
         .order_by(DatabaseHost::id)
         .get()
         .await?;
-    let host_entry = |host: &DatabaseHost| json!({ "id": host.id, "name": host.name, "host": host.host, "port": host.port });
+    let host_entry =
+        |host: &DatabaseHost| json!({ "id": host.id, "name": host.name, "host": host.host, "port": host.port });
 
     let mut databases = ServerDatabase::query()
         .filter(ServerDatabase::server_id.eq(server.id))
@@ -52,7 +53,10 @@ pub async fn index(user: Authenticated<User>, server: Server) -> laravel::Result
 
     let mut host_entries: Vec<Value> = Vec::with_capacity(hosts.len());
     for host in &hosts {
-        let count = ServerDatabase::query().filter(ServerDatabase::database_host_id.eq(host.id)).count().await?;
+        let count = ServerDatabase::query()
+            .filter(ServerDatabase::database_host_id.eq(host.id))
+            .count()
+            .await?;
         host_entries.push(json!({
             "id": host.id,
             "name": host.name,
@@ -88,9 +92,9 @@ pub struct NoConsecutiveDots;
 impl ValidationRule for NoConsecutiveDots {
     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
         match field.value.and_then(|value| value.as_str()) {
-            Some(value) if value.contains("..") => {
-                Err(RuleError::invalid("The allowed connections host cannot contain consecutive dots."))
-            }
+            Some(value) if value.contains("..") => Err(RuleError::invalid(
+                "The allowed connections host cannot contain consecutive dots.",
+            )),
             _ => Ok(()),
         }
     }
@@ -118,11 +122,18 @@ pub struct StoreDatabase {
 }
 authorize_server_request!(StoreDatabase, permission = "database.create");
 
-pub async fn store(user: Authenticated<User>, server: Server, Valid(input): Valid<StoreDatabase>) -> laravel::Result<Response> {
+pub async fn store(
+    user: Authenticated<User>,
+    server: Server,
+    Valid(input): Valid<StoreDatabase>,
+) -> laravel::Result<Response> {
     server_access::authorize(&user, &server, Some("database.create")).await?;
 
     // PHP's `prepareForValidation`: a blank remote means anywhere (`%`).
-    let remote = input.remote.map(|remote| remote.trim().to_owned()).filter(|remote| !remote.is_empty());
+    let remote = input
+        .remote
+        .map(|remote| remote.trim().to_owned())
+        .filter(|remote| !remote.is_empty());
     server_databases::create(
         &server,
         NewDatabase {
@@ -149,7 +160,9 @@ pub async fn rotate_password(
     server_access::authorize(&user, &server, Some("database.update")).await?;
     server_databases::rotate_password(&server, &database).await?;
 
-    Ok(Redirect::back().with("success", "Database password rotated.").into_response())
+    Ok(Redirect::back()
+        .with("success", "Database password rotated.")
+        .into_response())
 }
 
 pub async fn destroy(

@@ -60,7 +60,9 @@ pub struct KnownPermission;
 impl ValidationRule for KnownPermission {
     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
         match field.value.and_then(|value| value.as_str()) {
-            Some(permission) if permission.is_empty() || ServerUser::available_permissions().contains(&permission) => Ok(()),
+            Some(permission) if permission.is_empty() || ServerUser::available_permissions().contains(&permission) => {
+                Ok(())
+            }
             _ => Err(RuleError::invalid("One or more selected permissions are invalid.")),
         }
     }
@@ -68,7 +70,11 @@ impl ValidationRule for KnownPermission {
 
 /// The selected permissions without blanks, or the "select at least one" error.
 fn selected(permissions: Vec<Option<String>>) -> laravel::Result<Vec<String>> {
-    let permissions: Vec<String> = permissions.into_iter().flatten().filter(|permission| !permission.is_empty()).collect();
+    let permissions: Vec<String> = permissions
+        .into_iter()
+        .flatten()
+        .filter(|permission| !permission.is_empty())
+        .collect();
     if permissions.is_empty() {
         return Err(invalid("permissions", "Please select at least one permission."));
     }
@@ -93,7 +99,11 @@ pub struct StoreUser {
 }
 authorize_server_request!(StoreUser, owner_or_admin);
 
-pub async fn store(user: Authenticated<User>, server: Server, Valid(input): Valid<StoreUser>) -> laravel::Result<Response> {
+pub async fn store(
+    user: Authenticated<User>,
+    server: Server,
+    Valid(input): Valid<StoreUser>,
+) -> laravel::Result<Response> {
     server_access::authorize(&user, &server, Some("user.read")).await?;
     server_access::authorize_owner_or_admin(&user, &server, OWNER_ONLY)?;
     let permissions = selected(input.permissions)?;
@@ -149,5 +159,7 @@ pub async fn destroy(
     server_access::authorize_owner_or_admin(&user, &server, OWNER_ONLY)?;
     server_subusers::remove(&server, subuser).await?;
 
-    Ok(Redirect::back().with("success", "User removed from this server.").into_response())
+    Ok(Redirect::back()
+        .with("success", "User removed from this server.")
+        .into_response())
 }
