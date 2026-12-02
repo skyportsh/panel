@@ -5,6 +5,7 @@
 //! the rate limiters) are attached in `src/routes`.
 
 mod access;
+mod api;
 mod app_settings;
 mod appearance;
 mod audit;
@@ -17,6 +18,9 @@ mod throttle;
 pub use access::{
     ensure_admin, forbid_api_keys_while_impersonating, forbid_passkeys_while_impersonating,
     require_password_confirmation,
+};
+pub use api::{
+    ApiRequestId, AuthenticateApiKey, RequireApiPermission, api_security_headers, error_response, throttle_api_docs,
 };
 pub use app_settings::apply_app_settings;
 pub use appearance::handle_appearance;
