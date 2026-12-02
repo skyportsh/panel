@@ -27,3 +27,8 @@ yarn-error.log
 /.vscode
 /.zed
 /daemon
+
+# Rust
+/target
+/.cargo/config.local.toml
+/storage/app/*.sqlite

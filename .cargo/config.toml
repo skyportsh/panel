@@ -1,0 +1,9 @@
+include = [{ path = "config.local.toml", optional = true }]
+
+[build]
+build-dir = "{cargo-cache-home}/build/laravel-rust"
+# The panel is often built next to other Rust projects on a developer machine: cap parallel rustc jobs.
+jobs = 4
+
+[env]
+RUST_TEST_THREADS = "4"
