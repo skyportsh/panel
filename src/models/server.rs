@@ -1,10 +1,12 @@
 //! The `servers` table.
 
+use laravel::model::{BelongsTo, BelongsToMany, Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
-use laravel::model::{BelongsTo, BelongsToMany, create, factory, Faker, HasMany, IntoCreate, model};
 
-use crate::models::{Allocation, Backup, Cargo, FirewallRule, Interconnect, Node, ServerDatabase, ServerTransfer, ServerUser, User, Workflow};
-
+use crate::models::{
+    Allocation, Backup, Cargo, FirewallRule, Interconnect, Node, ServerDatabase, ServerTransfer, ServerUser, User,
+    Workflow,
+};
 
 #[model(table = "servers")]
 pub struct Server {
@@ -75,5 +77,47 @@ impl ServerFactory {
             database_limit: 0,
             status: "pending",
         })
+    }
+}
+
+/// What a locked server page shows while the server moves to another node.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct TransferLockState {
+    pub status: String,
+    pub progress: i64,
+}
+
+impl Server {
+    pub fn is_transferring(&self) -> bool {
+        self.status == "transferring"
+    }
+
+    /// The newest active transfer.
+    pub async fn active_transfer(&self) -> laravel::Result<Option<crate::models::ServerTransfer>> {
+        use crate::models::ServerTransfer;
+
+        ServerTransfer::query()
+            .filter(
+                ServerTransfer::server_id.eq(self.id) & ServerTransfer::status.is_in(ServerTransfer::ACTIVE_STATUSES),
+            )
+            .order_by(ServerTransfer::created_at.desc())
+            .order_by(ServerTransfer::id.desc())
+            .first()
+            .await
+    }
+
+    /// The `serverTransfer` shared prop: `None` unless the server is transferring.
+    pub async fn transfer_lock_state(&self) -> laravel::Result<Option<TransferLockState>> {
+        if !self.is_transferring() {
+            return Ok(None);
+        }
+        let transfer = self.active_transfer().await?;
+
+        Ok(Some(TransferLockState {
+            status: transfer
+                .as_ref()
+                .map_or_else(|| "archiving".to_owned(), |transfer| transfer.status.clone()),
+            progress: transfer.and_then(|transfer| transfer.progress).unwrap_or(0),
+        }))
     }
 }

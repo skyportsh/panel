@@ -1,15 +1,14 @@
 //! The `users` table.
 
-use laravel::auth::{Authenticatable, RememberToken};
+use laravel::auth::{Authenticatable, MustVerifyEmail, RememberToken};
 use laravel::hash::PasswordHash;
-use laravel::time::Timestamp;
 use laravel::model::{Faker, HasMany, IntoCreate, create, factory, model};
+use laravel::time::Timestamp;
 
 use crate::models::{ApiKey, Passkey, Server, ServerUser, UserActivity};
 
-
 #[model(table = "users")]
-#[derive(Authenticatable)]
+#[derive(Authenticatable, MustVerifyEmail)]
 pub struct User {
     pub id: i64,
     pub email: String,

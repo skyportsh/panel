@@ -3,4 +3,8 @@
 
 pub mod api_keys;
 pub mod app_settings;
+pub mod password_resets;
+pub mod server_subusers;
+pub mod two_factor;
+pub mod user_deletion;
 pub mod user_sessions;

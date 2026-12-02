@@ -35,24 +35,51 @@ static HEX_COLOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A#[0-9a-fA-F]
 static COLOR_FUNCTION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\A(?:rgb|rgba|hsl|hsla|oklch|oklab|lab|lch)\( *[0-9.%deg, /+-]+ *\)\z").unwrap());
 static KEYWORD_OR_LENGTH: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\A(?:transparent|currentcolor|inherit|initial|unset|none|0|[0-9]+(?:\.[0-9]+)?(?:px|rem|em|%|vh|vw))\z")
-        .unwrap()
+    Regex::new(
+        r"(?i)\A(?:transparent|currentcolor|inherit|initial|unset|none|0|[0-9]+(?:\.[0-9]+)?(?:px|rem|em|%|vh|vw))\z",
+    )
+    .unwrap()
 });
-static CSS_LENGTH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A(?:0|[0-9]+(?:\.[0-9]+)?(?:px|rem|em|%))\z").unwrap());
+static CSS_LENGTH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\A(?:0|[0-9]+(?:\.[0-9]+)?(?:px|rem|em|%))\z").unwrap());
 static QUOTED_FONT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A'[A-Za-z0-9 _-]+'\z").unwrap());
 static BARE_FONT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A-?[A-Za-z][A-Za-z0-9-]*\z").unwrap());
 /// Keys PHP's `json_decode` turns into integers, which the PHP panel then skips.
 static INTEGER_KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A(?:0|-?[1-9][0-9]*)\z").unwrap());
 
 const FONT_LINKS: [(&str, &str); 8] = [
-    ("IBM Plex Sans", "https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"),
-    ("IBM Plex Mono", "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap"),
-    ("JetBrains Mono", "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap"),
-    ("Lora", "https://fonts.googleapis.com/css2?family=Lora:wght@400;500;600;700&display=swap"),
-    ("Playfair Display", "https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500;600;700&display=swap"),
-    ("Ubuntu", "https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap"),
-    ("Ubuntu Mono", "https://fonts.googleapis.com/css2?family=Ubuntu+Mono:wght@400;700&display=swap"),
-    ("Plus Jakarta Sans", "https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"),
+    (
+        "IBM Plex Sans",
+        "https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap",
+    ),
+    (
+        "IBM Plex Mono",
+        "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap",
+    ),
+    (
+        "JetBrains Mono",
+        "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap",
+    ),
+    (
+        "Lora",
+        "https://fonts.googleapis.com/css2?family=Lora:wght@400;500;600;700&display=swap",
+    ),
+    (
+        "Playfair Display",
+        "https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500;600;700&display=swap",
+    ),
+    (
+        "Ubuntu",
+        "https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap",
+    ),
+    (
+        "Ubuntu Mono",
+        "https://fonts.googleapis.com/css2?family=Ubuntu+Mono:wght@400;700&display=swap",
+    ),
+    (
+        "Plus Jakarta Sans",
+        "https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap",
+    ),
 ];
 
 /// The most recent settings any request loaded, for code that can't wait on the database, such
@@ -104,7 +131,11 @@ impl AppSettings {
         themes_path: impl Into<PathBuf>,
         fallback_name: impl Into<String>,
     ) -> Self {
-        Self { values: values.into_iter().collect(), themes_path: themes_path.into(), fallback_name: fallback_name.into() }
+        Self {
+            values: values.into_iter().collect(),
+            themes_path: themes_path.into(),
+            fallback_name: fallback_name.into(),
+        }
     }
 
     fn value(&self, key: &str) -> Option<&str> {
@@ -116,7 +147,10 @@ impl AppSettings {
     }
 
     pub fn app_name(&self) -> String {
-        self.value(APP_NAME_KEY).filter(|name| !name.is_empty()).unwrap_or(&self.fallback_name).to_owned()
+        self.value(APP_NAME_KEY)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&self.fallback_name)
+            .to_owned()
     }
 
     pub fn announcement_enabled(&self) -> bool {
@@ -154,7 +188,8 @@ impl AppSettings {
     }
 
     pub fn allocations_limit(&self) -> i64 {
-        self.value(ALLOCATIONS_LIMIT_KEY).map_or(0, |value| php_int(value).max(0))
+        self.value(ALLOCATIONS_LIMIT_KEY)
+            .map_or(0, |value| php_int(value).max(0))
     }
 
     pub fn sftp_ip_mode(&self) -> &'static str {
@@ -169,7 +204,10 @@ impl AppSettings {
     }
 
     pub fn theme(&self) -> String {
-        self.value(THEME_KEY).filter(|theme| is_valid_theme_id(theme)).unwrap_or(DEFAULT_THEME).to_owned()
+        self.value(THEME_KEY)
+            .filter(|theme| is_valid_theme_id(theme))
+            .unwrap_or(DEFAULT_THEME)
+            .to_owned()
     }
 
     pub fn available_themes(&self) -> Vec<ThemeSummary> {
@@ -197,6 +235,12 @@ impl AppSettings {
         let theme = theme_id.map_or_else(|| self.theme(), str::to_owned);
         load_theme_data(&self.themes_path, &theme).map_or_else(Vec::new, |data| theme_font_links(&data))
     }
+}
+
+/// The request's settings, read once per request (once per call outside a request).
+#[laravel::once]
+pub async fn current() -> laravel::Result<std::sync::Arc<AppSettings>> {
+    Ok(std::sync::Arc::new(AppSettings::load().await?))
 }
 
 /// Stores a setting, creating its row when it doesn't exist yet.
@@ -283,7 +327,8 @@ fn php_int(value: &str) -> i64 {
 }
 
 fn normalize_announcement_icon(icon: Option<&str>) -> &str {
-    icon.filter(|icon| ANNOUNCEMENT_ICONS.contains(icon)).unwrap_or("megaphone")
+    icon.filter(|icon| ANNOUNCEMENT_ICONS.contains(icon))
+        .unwrap_or("megaphone")
 }
 
 pub fn is_valid_theme_id(theme_id: &str) -> bool {
@@ -332,8 +377,16 @@ fn available_themes(themes_path: &Path) -> Vec<ThemeSummary> {
             }
             let id = path.file_stem()?.to_str()?.to_owned();
             let data = load_theme_data(&directory, &id)?;
-            let name = data.get("name")?.as_str().filter(|name| !name.trim().is_empty())?.to_owned();
-            let description = data.get("description").and_then(|value| value.as_str()).unwrap_or_default().to_owned();
+            let name = data
+                .get("name")?
+                .as_str()
+                .filter(|name| !name.trim().is_empty())?
+                .to_owned();
+            let description = data
+                .get("description")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_owned();
             let swatches = data
                 .get("swatches")
                 .and_then(|swatches| swatches.as_array())
@@ -347,7 +400,12 @@ fn available_themes(themes_path: &Path) -> Vec<ThemeSummary> {
                 })
                 .unwrap_or_default();
 
-            Some(ThemeSummary { id, name, description, swatches })
+            Some(ThemeSummary {
+                id,
+                name,
+                description,
+                swatches,
+            })
         })
         .collect();
 
@@ -416,19 +474,32 @@ fn theme_font_links(data: &serde_json::Map<String, serde_json::Value>) -> Vec<&'
     let fonts: Vec<String> = data
         .get("fonts")
         .and_then(|fonts| fonts.as_object())
-        .map(|fonts| fonts.values().filter_map(|font| font.as_str()).filter_map(sanitize_css_font_family).collect())
+        .map(|fonts| {
+            fonts
+                .values()
+                .filter_map(|font| font.as_str())
+                .filter_map(sanitize_css_font_family)
+                .collect()
+        })
         .unwrap_or_default();
     if fonts.is_empty() {
         return Vec::new();
     }
 
     let joined = fonts.join(" ");
-    FONT_LINKS.iter().filter(|(name, _)| joined.contains(name)).map(|(_, url)| *url).collect()
+    FONT_LINKS
+        .iter()
+        .filter(|(name, _)| joined.contains(name))
+        .map(|(_, url)| *url)
+        .collect()
 }
 
 fn build_theme_css(data: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
     let variables = data.get("variables").map(sanitize_css_variables).unwrap_or_default();
-    let light_variables = data.get("light_variables").map(sanitize_css_variables).unwrap_or_default();
+    let light_variables = data
+        .get("light_variables")
+        .map(sanitize_css_variables)
+        .unwrap_or_default();
     let fonts = data.get("fonts").and_then(|fonts| fonts.as_object());
     let radius = data
         .get("radius")
@@ -437,7 +508,10 @@ fn build_theme_css(data: &serde_json::Map<String, serde_json::Value>) -> Option<
         .map(str::trim);
 
     let declarations = |variables: &[(String, String)]| {
-        let mut lines: Vec<String> = variables.iter().map(|(key, value)| format!("--{key}: {value};")).collect();
+        let mut lines: Vec<String> = variables
+            .iter()
+            .map(|(key, value)| format!("--{key}: {value};"))
+            .collect();
         if let Some(radius) = radius {
             lines.push(format!("--radius: {radius};"));
         }
@@ -454,10 +528,15 @@ fn build_theme_css(data: &serde_json::Map<String, serde_json::Value>) -> Option<
     }
 
     let font = |key: &str| {
-        fonts.and_then(|fonts| fonts.get(key)).and_then(|font| font.as_str()).and_then(sanitize_css_font_family)
+        fonts
+            .and_then(|fonts| fonts.get(key))
+            .and_then(|font| font.as_str())
+            .and_then(sanitize_css_font_family)
     };
     if let Some(sans) = font("sans") {
-        parts.push(format!("body, button, input, select, textarea {{ font-family: {sans}; }}"));
+        parts.push(format!(
+            "body, button, input, select, textarea {{ font-family: {sans}; }}"
+        ));
     }
     if let Some(heading) = font("heading") {
         parts.push(format!("h1,h2,h3,h4,h5,h6 {{ font-family: {heading}; }}"));
@@ -475,7 +554,9 @@ mod tests {
 
     fn settings(values: &[(&str, &str)]) -> AppSettings {
         AppSettings::from_values(
-            values.iter().map(|(key, value)| ((*key).to_owned(), Some((*value).to_owned()))),
+            values
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), Some((*value).to_owned()))),
             concat!(env!("CARGO_MANIFEST_DIR"), "/storage/themes"),
             "Skyport",
         )
@@ -573,19 +654,41 @@ mod tests {
 
     #[test]
     fn css_values_are_allowlisted() {
-        for valid in ["#fff", "#d92400", "oklch(0.145 0 0)", "rgba(217, 36, 0, 0.1)", "0", "1.5rem", "none", "HSL(10deg, 5%, 5%)"]
-        {
+        for valid in [
+            "#fff",
+            "#d92400",
+            "oklch(0.145 0 0)",
+            "rgba(217, 36, 0, 0.1)",
+            "0",
+            "1.5rem",
+            "none",
+            "HSL(10deg, 5%, 5%)",
+        ] {
             assert!(is_valid_css_variable_value(valid), "{valid}");
         }
-        for invalid in ["", "red; } body { x", "url(evil)", "#ggg", "expression(alert(1))", &"1".repeat(129), "1.5 rem"] {
+        for invalid in [
+            "",
+            "red; } body { x",
+            "url(evil)",
+            "#ggg",
+            "expression(alert(1))",
+            &"1".repeat(129),
+            "1.5 rem",
+        ] {
             assert!(!is_valid_css_variable_value(invalid), "{invalid:?}");
         }
     }
 
     #[test]
     fn font_families_are_allowlisted() {
-        assert_eq!(sanitize_css_font_family("'IBM Plex Sans', sans-serif").as_deref(), Some("'IBM Plex Sans', sans-serif"));
-        assert_eq!(sanitize_css_font_family("Inter,  system-ui").as_deref(), Some("Inter, system-ui"));
+        assert_eq!(
+            sanitize_css_font_family("'IBM Plex Sans', sans-serif").as_deref(),
+            Some("'IBM Plex Sans', sans-serif")
+        );
+        assert_eq!(
+            sanitize_css_font_family("Inter,  system-ui").as_deref(),
+            Some("Inter, system-ui")
+        );
         assert_eq!(sanitize_css_font_family("Inter;}body{color:red"), None);
         assert_eq!(sanitize_css_font_family("Inter,,Arial"), None);
         assert_eq!(sanitize_css_font_family("\"Inter\""), None);
@@ -631,11 +734,18 @@ mod tests {
             serde_json::from_str(include_str!("../../tests/fixtures/php_themes.json")).unwrap();
         let settings = settings(&[]);
 
-        assert_eq!(serde_json::to_value(settings.available_themes()).unwrap(), fixture["themes"]);
+        assert_eq!(
+            serde_json::to_value(settings.available_themes()).unwrap(),
+            fixture["themes"]
+        );
         for (id, css) in fixture["css"].as_object().unwrap() {
             assert_eq!(settings.theme_css(Some(id)).as_deref(), css.as_str(), "{id}");
-            let links: Vec<&str> =
-                fixture["fonts"][id].as_array().unwrap().iter().map(|link| link.as_str().unwrap()).collect();
+            let links: Vec<&str> = fixture["fonts"][id]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|link| link.as_str().unwrap())
+                .collect();
             assert_eq!(settings.theme_font_links(Some(id)), links, "{id}");
         }
     }
@@ -667,11 +777,21 @@ mod tests {
     #[test]
     fn theme_readers_reject_traversal_and_case_mismatches() {
         let settings = settings(&[]);
-        for id in ["../../composer", "..\\..\\composer", "MAGMA", "magma\0", "magma\n", "does-not-exist"] {
+        for id in [
+            "../../composer",
+            "..\\..\\composer",
+            "MAGMA",
+            "magma\0",
+            "magma\n",
+            "does-not-exist",
+        ] {
             assert_eq!(settings.theme_css(Some(id)), None, "{id:?}");
             assert_eq!(settings.theme_variables(Some(id)), None, "{id:?}");
             assert!(settings.theme_font_links(Some(id)).is_empty(), "{id:?}");
-            assert!(!settings.available_theme_ids().iter().any(|theme| theme == id), "{id:?}");
+            assert!(
+                !settings.available_theme_ids().iter().any(|theme| theme == id),
+                "{id:?}"
+            );
         }
     }
 
@@ -716,7 +836,15 @@ mod tests {
         assert!(css.contains("--brand: #ff00aa;"));
         assert!(css.contains("--foreground: #111111;"));
         assert!(css.contains("h1,h2,h3,h4,h5,h6 { font-family: 'Playfair Display', 'Georgia', serif; }"));
-        for forbidden in ["</style>", "<script>", "url(", "@import", "evil.example", "display: none", "--radius:"] {
+        for forbidden in [
+            "</style>",
+            "<script>",
+            "url(",
+            "@import",
+            "evil.example",
+            "display: none",
+            "--radius:",
+        ] {
             assert!(!css.contains(forbidden), "{forbidden}");
         }
         assert_eq!(
@@ -739,7 +867,9 @@ mod tests {
 
         assert_eq!(
             dir.settings().theme_css(Some("apple")).as_deref(),
-            Some("body, button, input, select, textarea { font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif; }")
+            Some(
+                "body, button, input, select, textarea { font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif; }"
+            )
         );
     }
 

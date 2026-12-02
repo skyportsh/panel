@@ -1,10 +1,9 @@
 //! The `server_transfers` table.
 
+use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
-use laravel::model::{BelongsTo, create, factory, Faker, IntoCreate, model};
 
 use crate::models::{Allocation, Node, Server};
-
 
 #[model(table = "server_transfers")]
 pub struct ServerTransfer {
@@ -53,5 +52,14 @@ impl ServerTransferFactory {
             target_allocation: Allocation::factory(),
             status: "archiving",
         })
+    }
+}
+
+impl ServerTransfer {
+    /// The statuses of a transfer still in progress.
+    pub const ACTIVE_STATUSES: [&'static str; 4] = ["archiving", "transferring", "extracting", "completing"];
+
+    pub fn is_active(&self) -> bool {
+        Self::ACTIVE_STATUSES.contains(&self.status.as_str())
     }
 }
