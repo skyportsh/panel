@@ -8,6 +8,7 @@ mod access;
 mod app_settings;
 mod appearance;
 mod audit;
+mod daemon;
 pub mod handle_inertia_requests;
 mod headers;
 mod suspended;
@@ -20,6 +21,7 @@ pub use access::{
 pub use app_settings::apply_app_settings;
 pub use appearance::handle_appearance;
 pub use audit::{AuditContext, record_user_activity};
+pub use daemon::throttle_daemon;
 pub use handle_inertia_requests::HandleInertiaRequests;
 pub use headers::{content_security_policy, secure_headers};
 pub use suspended::{SUSPENDED_MESSAGE, ensure_user_is_not_suspended};

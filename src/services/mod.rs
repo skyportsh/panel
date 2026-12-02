@@ -3,8 +3,14 @@
 
 pub mod api_keys;
 pub mod app_settings;
+pub mod node_configuration;
+pub mod node_heartbeat;
+pub mod panel_version;
 pub mod password_resets;
+pub mod server_configuration;
+pub mod server_runtime_update;
 pub mod server_subusers;
+pub mod server_transfer;
 pub mod two_factor;
 pub mod user_deletion;
 pub mod user_sessions;
