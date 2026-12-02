@@ -4,10 +4,10 @@ use laravel::routing::Router;
 
 use crate::http::handlers::api::{account, account_api_keys, client, docs};
 use crate::http::handlers::daemon;
+use crate::http::middleware::record_api_activity;
 use crate::http::middleware::{
     AuthenticateApiKey, RequireApiPermission, api_security_headers, throttle_api_docs, throttle_daemon,
 };
-use crate::http::middleware::record_api_activity;
 
 pub fn routes(route: &mut Router) {
     route.prefix("/daemon").middleware(throttle_daemon).group(|route| {

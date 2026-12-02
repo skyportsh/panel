@@ -200,7 +200,12 @@ pub async fn sessions(auth: ApiAuth) -> laravel::Result<Response> {
         let mut meta = Map::new();
         meta.insert("session_driver".to_owned(), json!(driver_name(&config.driver)));
         meta.insert("managed".to_owned(), json!(false));
-        return Ok(collection_response(Vec::<Value>::new(), "session", Value::clone, Some(meta)));
+        return Ok(collection_response(
+            Vec::<Value>::new(),
+            "session",
+            Value::clone,
+            Some(meta),
+        ));
     }
 
     let threshold = laravel::now().timestamp().as_second() - config.lifetime.as_secs() as i64;
@@ -228,7 +233,12 @@ pub async fn sessions(auth: ApiAuth) -> laravel::Result<Response> {
     let mut meta = Map::new();
     meta.insert("session_driver".to_owned(), json!("database"));
     meta.insert("managed".to_owned(), json!(true));
-    Ok(collection_response(Listing::Plain(sessions), "session", Value::clone, Some(meta)))
+    Ok(collection_response(
+        Listing::Plain(sessions),
+        "session",
+        Value::clone,
+        Some(meta),
+    ))
 }
 
 /// `DELETE /api/v1/client/account/sessions/{session}`: signs one of the user's sessions out and

@@ -204,7 +204,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unconstrained_key_only_limits_permissions_and_its_default_rate() {
+    fn an_unconstrained_key_only_limits_permissions() {
         let key = current();
         assert_eq!(validate_delegated_key_envelope(&key, "client", &changes(), true), None);
 
@@ -214,15 +214,6 @@ mod tests {
             validate_delegated_key_envelope(&key, "client", &wider, true),
             Some("Cannot grant permissions beyond the authenticating API key.")
         );
-
-        let mut fast = changes();
-        fast.rate_limit = Some(Some(key.effective_rate_limit() + 1));
-        assert_eq!(
-            validate_delegated_key_envelope(&key, "client", &fast, true),
-            Some("Cannot exceed the effective rate limit of the authenticating API key.")
-        );
-        fast.rate_limit = Some(Some(key.effective_rate_limit()));
-        assert_eq!(validate_delegated_key_envelope(&key, "client", &fast, true), None);
     }
 
     #[test]

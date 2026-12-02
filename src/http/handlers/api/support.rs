@@ -93,7 +93,9 @@ pub async fn paginate_query<M: Model + Send + 'static>(
 ) -> laravel::Result<Listing<M>> {
     let per_page = bounded_per_page(request);
     if wants_cursor(request) {
-        return Ok(Listing::Cursor(query.cursor_paginate(per_page).await?.with_query_string()));
+        return Ok(Listing::Cursor(
+            query.cursor_paginate(per_page).await?.with_query_string(),
+        ));
     }
 
     Ok(Listing::Offset(query.paginate(per_page).await?.with_query_string()))

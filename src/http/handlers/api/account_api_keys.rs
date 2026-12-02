@@ -64,13 +64,19 @@ pub async fn store(auth: ApiAuth, mut request: Request) -> laravel::Result<Respo
     }
 
     if let Some(denied) = validate_delegated_key_envelope(&auth.key, ApiKey::TYPE_CLIENT, &input.attributes(), true) {
-        return Ok(error_response(PRIVILEGE_ESCALATION, StatusCode::FORBIDDEN, denied, None));
+        return Ok(error_response(
+            PRIVILEGE_ESCALATION,
+            StatusCode::FORBIDDEN,
+            denied,
+            None,
+        ));
     }
 
-    let (key, token) = match api_keys::create(&auth.user, ApiKey::TYPE_CLIENT, input.into_new_key(Some(auth.key.id))).await? {
-        Ok(created) => created,
-        Err(message) => return Err(invalid("permissions", &message)),
-    };
+    let (key, token) =
+        match api_keys::create(&auth.user, ApiKey::TYPE_CLIENT, input.into_new_key(Some(auth.key.id))).await? {
+            Ok(created) => created,
+            Err(message) => return Err(invalid("permissions", &message)),
+        };
 
     Ok(resource(
         "api_key",
@@ -84,7 +90,12 @@ pub async fn store(auth: ApiAuth, mut request: Request) -> laravel::Result<Respo
 pub async fn show(auth: ApiAuth, request: Request) -> laravel::Result<Response> {
     let key = owned_client_key(&auth, &request).await?;
 
-    Ok(resource("api_key", api_key_attributes(&key, None, None), StatusCode::OK, None))
+    Ok(resource(
+        "api_key",
+        api_key_attributes(&key, None, None),
+        StatusCode::OK,
+        None,
+    ))
 }
 
 /// `PATCH /api/v1/client/account/api-keys/{apiKey}`: changes, revokes or restores one of the
@@ -97,7 +108,12 @@ pub async fn update(auth: ApiAuth, mut request: Request) -> laravel::Result<Resp
     let input: UpdateApiKey = request.validate().await?;
     let changes = input.changes();
     if let Some(denied) = validate_delegated_key_envelope(&auth.key, ApiKey::TYPE_CLIENT, &changes, false) {
-        return Ok(error_response(PRIVILEGE_ESCALATION, StatusCode::FORBIDDEN, denied, None));
+        return Ok(error_response(
+            PRIVILEGE_ESCALATION,
+            StatusCode::FORBIDDEN,
+            denied,
+            None,
+        ));
     }
 
     let updated = match api_keys::update(&key, changes).await? {
@@ -105,7 +121,12 @@ pub async fn update(auth: ApiAuth, mut request: Request) -> laravel::Result<Resp
         Err(message) => return Err(invalid("permissions", &message)),
     };
 
-    Ok(resource("api_key", api_key_attributes(&updated, None, None), StatusCode::OK, None))
+    Ok(resource(
+        "api_key",
+        api_key_attributes(&updated, None, None),
+        StatusCode::OK,
+        None,
+    ))
 }
 
 /// `DELETE /api/v1/client/account/api-keys/{apiKey}`: deletes one of the user's keys no broader

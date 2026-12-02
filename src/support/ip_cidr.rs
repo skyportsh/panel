@@ -94,7 +94,14 @@ mod tests {
 
     #[test]
     fn validates_addresses_and_ranges_like_php() {
-        for valid in ["203.0.113.9", "203.0.113.0/24", "0.0.0.0/0", "2001:db8::/32", "::1", "10.0.0.0/32"] {
+        for valid in [
+            "203.0.113.9",
+            "203.0.113.0/24",
+            "0.0.0.0/0",
+            "2001:db8::/32",
+            "::1",
+            "10.0.0.0/32",
+        ] {
             assert!(is_valid(valid), "{valid}");
         }
         for invalid in [
@@ -138,7 +145,10 @@ mod tests {
     fn lists_are_contained_when_every_entry_is() {
         let parent = list(&["203.0.113.0/24", "198.51.100.7"]);
         assert!(is_list_contained(&list(&["203.0.113.128/25", "198.51.100.7"]), &parent));
-        assert!(!is_list_contained(&list(&["203.0.113.128/25", "198.51.100.8"]), &parent));
+        assert!(!is_list_contained(
+            &list(&["203.0.113.128/25", "198.51.100.8"]),
+            &parent
+        ));
         assert!(!is_list_contained(&[], &parent));
         assert!(is_list_contained(&[], &[]));
         assert!(!is_list_contained(&list(&["10.0.0.1"]), &[]));

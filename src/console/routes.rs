@@ -65,7 +65,11 @@ pub fn parity_markdown(app: &Application) -> String {
         } else {
             String::new()
         };
-        out.push_str(&format!("### {} ({done}/{} done{extra})\n\n", area.title(), specs.len()));
+        out.push_str(&format!(
+            "### {} ({done}/{} done{extra})\n\n",
+            area.title(),
+            specs.len()
+        ));
         out.push_str("| Status | Method | URI | Name | PHP action |\n|---|---|---|---|---|\n");
         for spec in specs {
             let status = if is_ported(app, spec) {

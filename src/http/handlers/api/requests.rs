@@ -118,9 +118,7 @@ impl ValidationRule for AccessibleServers {
             .map(|subuser| subuser.server_id)
             .collect();
         let accessible = Server::query()
-            .filter(
-                Server::id.is_in(&ids) & (Server::user_id.eq(self.owner_id) | Server::id.is_in(&subuser_servers)),
-            )
+            .filter(Server::id.is_in(&ids) & (Server::user_id.eq(self.owner_id) | Server::id.is_in(&subuser_servers)))
             .count()
             .await?;
 
@@ -136,7 +134,9 @@ fn typed_rules(rules: Rules, kind: &str, owner: Option<&User>, owner_message: &'
     let mut rules = rules
         .each_value(
             "permissions",
-            [Rule::one_of(api_permission_registry::allowed_input_permissions_for_type(kind))],
+            [Rule::one_of(
+                api_permission_registry::allowed_input_permissions_for_type(kind),
+            )],
         )
         .field("rate_limit", [Rule::max_value(Api::current().max_custom_rate_limit)]);
     if kind == ApiKey::TYPE_CLIENT

@@ -24,8 +24,8 @@ pub use api::{
 };
 pub use app_settings::apply_app_settings;
 pub use appearance::handle_appearance;
-pub use audit::{AuditContext, record_user_activity};
 pub use audit::record_api_activity;
+pub use audit::{AuditContext, record_user_activity};
 pub use daemon::throttle_daemon;
 pub use handle_inertia_requests::HandleInertiaRequests;
 pub use headers::{content_security_policy, secure_headers};

@@ -19,7 +19,9 @@ use laravel::time::{Timestamp, ToSpan};
 use serde_json::{Value, json};
 
 fn with_database_sessions() -> Application {
-    app::testing::configure().with_env("SESSION_DRIVER", "database").create()
+    app::testing::configure()
+        .with_env("SESSION_DRIVER", "database")
+        .create()
 }
 
 fn strings(values: &[&str]) -> Vec<String> {
@@ -162,7 +164,7 @@ async fn api_activity_audit_log_records_key_metadata_and_redacts_session_and_sen
     let session_id = laravel::str::random(40);
     insert_session(&session_id, user.id, laravel::now().timestamp().as_second()).await?;
 
-    app.delete(&format!(
+    app.delete(format!(
         "/api/v1/client/account/sessions/{session_id}?token=super-secret-query-value&page=1"
     ))
     .token(&token)
@@ -177,7 +179,10 @@ async fn api_activity_audit_log_records_key_metadata_and_redacts_session_and_sen
     let context = activity.context.clone().unwrap();
     assert_eq!(activity.path, "/api/v1/client/account/sessions/[redacted]");
     assert!(!activity.path.contains(&session_id));
-    assert_eq!(activity.route_name.as_deref(), Some("api.v1.client.account.sessions.destroy"));
+    assert_eq!(
+        activity.route_name.as_deref(),
+        Some("api.v1.client.account.sessions.destroy")
+    );
     assert_eq!(activity.method, "DELETE");
     assert_eq!(activity.status_code, Some(204));
     assert_eq!(activity.user_id, user.id);
@@ -215,7 +220,7 @@ async fn api_reads_and_unauthenticated_requests_are_not_recorded(app: Applicatio
         .json(json!({ "name": "x" }))
         .await
         .assert_forbidden();
-    app.delete(&format!("/api/v1/client/account/api-keys/{}", key.id))
+    app.delete(format!("/api/v1/client/account/api-keys/{}", key.id))
         .token(&token)
         .await
         .assert_no_content();
@@ -223,7 +228,10 @@ async fn api_reads_and_unauthenticated_requests_are_not_recorded(app: Applicatio
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].status_code, Some(403));
     assert_eq!(rows[0].path, "/api/v1/client/account");
-    assert_eq!(rows[1].context.as_ref().unwrap()["route_parameters"], json!({ "apiKey": key.id.to_string() }));
+    assert_eq!(
+        rows[1].context.as_ref().unwrap()["route_parameters"],
+        json!({ "apiKey": key.id.to_string() })
+    );
     assert_eq!(rows[1].context.as_ref().unwrap()["query"], json!([]));
 
     Ok(())
@@ -258,9 +266,7 @@ async fn account_update_changes_the_name_and_flushes_cached_keys(app: Applicatio
 }
 
 #[laravel::test(app = with_database_sessions)]
-async fn account_email_changes_need_the_current_password_and_revoke_sessions(
-    app: Application,
-) -> laravel::Result<()> {
+async fn account_email_changes_need_the_current_password_and_revoke_sessions(app: Application) -> laravel::Result<()> {
     let user = app::testing::user().await?;
     let other = app::testing::user().await?;
     let (_, token) = client_key(&user, &["account.update"]).await?;
@@ -322,9 +328,7 @@ async fn account_email_changes_need_the_current_password_and_revoke_sessions(
 }
 
 #[laravel::test]
-async fn account_password_updates_check_the_current_password_and_the_rules(
-    app: Application,
-) -> laravel::Result<()> {
+async fn account_password_updates_check_the_current_password_and_the_rules(app: Application) -> laravel::Result<()> {
     let user = app::testing::user().await?;
     let (_, token) = client_key(&user, &["account.password"]).await?;
 
@@ -389,11 +393,31 @@ async fn account_endpoints_require_their_permissions(app: Application) -> larave
     let denied = [
         ("PATCH", "/api/v1/client/account".to_owned(), "account.update"),
         ("PUT", "/api/v1/client/account/password".to_owned(), "account.password"),
-        ("GET", "/api/v1/client/account/activity".to_owned(), "account.activity.read"),
-        ("GET", "/api/v1/client/account/sessions".to_owned(), "account.sessions.read"),
-        ("DELETE", "/api/v1/client/account/sessions/abc".to_owned(), "account.sessions.delete"),
-        ("GET", "/api/v1/client/account/api-keys".to_owned(), "account.api_keys.read"),
-        ("POST", "/api/v1/client/account/api-keys".to_owned(), "account.api_keys.create"),
+        (
+            "GET",
+            "/api/v1/client/account/activity".to_owned(),
+            "account.activity.read",
+        ),
+        (
+            "GET",
+            "/api/v1/client/account/sessions".to_owned(),
+            "account.sessions.read",
+        ),
+        (
+            "DELETE",
+            "/api/v1/client/account/sessions/abc".to_owned(),
+            "account.sessions.delete",
+        ),
+        (
+            "GET",
+            "/api/v1/client/account/api-keys".to_owned(),
+            "account.api_keys.read",
+        ),
+        (
+            "POST",
+            "/api/v1/client/account/api-keys".to_owned(),
+            "account.api_keys.create",
+        ),
         (
             "GET",
             format!("/api/v1/client/account/api-keys/{}", other_key.id),
@@ -436,9 +460,7 @@ async fn account_endpoints_require_their_permissions(app: Application) -> larave
 // ---------------------------------------------------------------- activity
 
 #[laravel::test]
-async fn account_activity_lists_the_users_entries_with_filters_and_pagination(
-    app: Application,
-) -> laravel::Result<()> {
+async fn account_activity_lists_the_users_entries_with_filters_and_pagination(app: Application) -> laravel::Result<()> {
     let user = app::testing::user().await?;
     let other = app::testing::user().await?;
     let (_, token) = client_key(&user, &["account.activity.read"]).await?;
@@ -558,11 +580,14 @@ async fn lists_page_by_cursor_on_request(app: Application) -> laravel::Result<()
         .as_str()
         .expect("a next cursor")
         .to_owned();
-    let next_link = first.json()["meta"]["pagination"]["links"]["next"].as_str().unwrap().to_owned();
+    let next_link = first.json()["meta"]["pagination"]["links"]["next"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert!(next_link.contains("pagination=cursor"));
     assert!(next_link.contains(&format!("cursor={cursor}")));
 
-    app.get(&format!("/api/v1/client/account/activity?per_page=2&cursor={cursor}"))
+    app.get(format!("/api/v1/client/account/activity?per_page=2&cursor={cursor}"))
         .token(&token)
         .await
         .assert_ok()
@@ -589,7 +614,10 @@ async fn sessions_are_unmanaged_without_the_database_driver(app: Application) ->
         .assert_json_path("data", json!([]))
         .assert_json_path("meta.session_driver", "memory")
         .assert_json_path("meta.managed", false)
-        .assert_json_path("meta.pagination", json!({ "mode": "collection", "total": 0, "count": 0 }));
+        .assert_json_path(
+            "meta.pagination",
+            json!({ "mode": "collection", "total": 0, "count": 0 }),
+        );
     app.delete("/api/v1/client/account/sessions/abc")
         .token(&token)
         .await
@@ -701,13 +729,16 @@ async fn api_keys_are_listed_shown_and_scoped_to_the_users_client_keys(app: Appl
         .await
         .assert_json_count_at("data", 1)
         .assert_json_path("data.0.attributes.id", named.id);
-    app.get(&format!("/api/v1/client/account/api-keys?search={}", &caller.identifier[..8]))
-        .token(&token)
-        .await
-        .assert_json_count_at("data", 1)
-        .assert_json_path("data.0.attributes.id", caller.id);
+    app.get(format!(
+        "/api/v1/client/account/api-keys?search={}",
+        &caller.identifier[..8]
+    ))
+    .token(&token)
+    .await
+    .assert_json_count_at("data", 1)
+    .assert_json_path("data.0.attributes.id", caller.id);
 
-    app.get(&format!("/api/v1/client/account/api-keys/{}", named.id))
+    app.get(format!("/api/v1/client/account/api-keys/{}", named.id))
         .token(&token)
         .await
         .assert_ok()
@@ -715,7 +746,7 @@ async fn api_keys_are_listed_shown_and_scoped_to_the_users_client_keys(app: Appl
         .assert_json_path("attributes.masked_token", named.masked_token())
         .assert_json_path("attributes.permissions", json!(["server.read"]));
     for missing in [foreign.id, application.id] {
-        app.get(&format!("/api/v1/client/account/api-keys/{missing}"))
+        app.get(format!("/api/v1/client/account/api-keys/{missing}"))
             .token(&token)
             .await
             .assert_not_found()
@@ -751,7 +782,9 @@ async fn client_api_enforces_anti_privilege_escalation_when_creating_or_updating
 
     app.post("/api/v1/client/account/api-keys")
         .token(&limited)
-        .json(json!({ "name": "Escalated Perm Key", "permissions": ["backup.create"], "allowed_servers": [server1.id] }))
+        .json(
+            json!({ "name": "Escalated Perm Key", "permissions": ["backup.create"], "allowed_servers": [server1.id] }),
+        )
         .await
         .assert_forbidden()
         .assert_json_path("errors.0.code", "PrivilegeEscalationDenied")
@@ -791,7 +824,7 @@ async fn client_api_enforces_anti_privilege_escalation_when_creating_or_updating
         .update()
         .revoked_at(Some(laravel::now().timestamp()))
         .await?;
-    app.patch(&format!("/api/v1/client/account/api-keys/{}", broader.id))
+    app.patch(format!("/api/v1/client/account/api-keys/{}", broader.id))
         .token(&limited)
         .json(json!({ "revoked": false }))
         .await
@@ -800,7 +833,7 @@ async fn client_api_enforces_anti_privilege_escalation_when_creating_or_updating
             "message",
             "Cannot modify or revoke an API key with broader permissions than the authenticating key.",
         );
-    app.delete(&format!("/api/v1/client/account/api-keys/{}", broader.id))
+    app.delete(format!("/api/v1/client/account/api-keys/{}", broader.id))
         .token(&limited)
         .await
         .assert_forbidden();
@@ -908,7 +941,9 @@ async fn child_keys_cannot_delegate_beyond_a_narrowed_parent(app: Application) -
         .post("/api/v1/client/account/api-keys")
         .with_ip(ip("203.0.113.5"))
         .token(&parent_token)
-        .json(json!({ "name": "Child", "permissions": ["account.*", "server.read"], "allowed_ips": ["203.0.113.0/24"] }))
+        .json(
+            json!({ "name": "Child", "permissions": ["account.*", "server.read"], "allowed_ips": ["203.0.113.0/24"] }),
+        )
         .await;
     created.assert_created();
     let child_token = created.json()["meta"]["secret_token"].as_str().unwrap().to_owned();
@@ -970,13 +1005,16 @@ async fn deleting_a_parent_key_through_the_api_deletes_its_children(app: Applica
     .await?;
     app.get("/api/v1/client/account").token(&child_token).await.assert_ok();
 
-    app.delete(&format!("/api/v1/client/account/api-keys/{}", parent.id))
+    app.delete(format!("/api/v1/client/account/api-keys/{}", parent.id))
         .token(&root_token)
         .await
         .assert_no_content();
     assert!(ApiKey::find(parent.id).await?.is_none());
     assert!(ApiKey::find(child.id).await?.is_none());
-    app.get("/api/v1/client/account").token(&child_token).await.assert_unauthorized();
+    app.get("/api/v1/client/account")
+        .token(&child_token)
+        .await
+        .assert_unauthorized();
 
     Ok(())
 }
@@ -990,14 +1028,14 @@ async fn client_api_authorizes_form_requests_before_validation_on_api_key_update
     let (key_a, token_a) = client_key(&owner_a, &["*"]).await?;
     let (foreign_b, _) = client_key(&owner_b, &["server.read"]).await?;
 
-    app.patch(&format!("/api/v1/client/account/api-keys/{}", foreign_b.id))
+    app.patch(format!("/api/v1/client/account/api-keys/{}", foreign_b.id))
         .token(&token_a)
         .json(json!({ "permissions": ["invalid.permission"], "allowed_servers": [999_999] }))
         .await
         .assert_not_found();
 
     let (_, restricted) = client_key(&owner_a, &["account.api_keys.*", "server.read"]).await?;
-    app.patch(&format!("/api/v1/client/account/api-keys/{}", key_a.id))
+    app.patch(format!("/api/v1/client/account/api-keys/{}", key_a.id))
         .token(&restricted)
         .json(json!({ "permissions": ["invalid.permission"] }))
         .await
@@ -1044,7 +1082,10 @@ async fn api_key_updates_change_revoke_and_restore_keys(app: Application) -> lar
         .assert_json_path("attributes.allowed_ips", Value::Null)
         .assert_json_path("attributes.name", "Renamed");
     assert!(ApiKey::find_or_fail(child.id).await?.revoked_at.is_some());
-    app.get("/api/v1/client/account").token(&target_token).await.assert_unauthorized();
+    app.get("/api/v1/client/account")
+        .token(&target_token)
+        .await
+        .assert_unauthorized();
 
     app.patch(&uri)
         .token(&token)
@@ -1070,35 +1111,77 @@ async fn api_key_forms_report_invalid_fields(app: Application) -> laravel::Resul
 
     let cases = [
         (json!({ "permissions": ["account.read"] }), "name"),
-        (json!({ "name": "x".repeat(121), "permissions": ["account.read"] }), "name"),
+        (
+            json!({ "name": "x".repeat(121), "permissions": ["account.read"] }),
+            "name",
+        ),
         (json!({ "name": "Key" }), "permissions"),
         (json!({ "name": "Key", "permissions": [] }), "permissions"),
-        (json!({ "name": "Key", "permissions": ["account.read", "admin.users.read"] }), "permissions.1"),
-        (json!({ "name": "Key", "permissions": ["account.read"], "allowed_ips": ["not-an-ip"] }), "allowed_ips.0"),
-        (json!({ "name": "Key", "permissions": ["account.read"], "allowed_ips": [] }), "allowed_ips"),
-        (json!({ "name": "Key", "permissions": ["account.read"], "allowed_servers": [999_999] }), "allowed_servers.0"),
-        (json!({ "name": "Key", "permissions": ["account.read"], "allowed_servers": [foreign_server.id] }), "allowed_servers"),
-        (json!({ "name": "Key", "permissions": ["account.read"], "rate_limit": 0 }), "rate_limit"),
-        (json!({ "name": "Key", "permissions": ["account.read"], "rate_limit": 2001 }), "rate_limit"),
-        (json!({ "name": "Key", "permissions": ["account.read"], "expires_at": "not a date" }), "expires_at"),
-        (json!({ "name": "Key", "permissions": ["account.read"], "expires_at": days_from_now(-1) }), "expires_at"),
+        (
+            json!({ "name": "Key", "permissions": ["account.read", "admin.users.read"] }),
+            "permissions.1",
+        ),
+        (
+            json!({ "name": "Key", "permissions": ["account.read"], "allowed_ips": ["not-an-ip"] }),
+            "allowed_ips.0",
+        ),
+        (
+            json!({ "name": "Key", "permissions": ["account.read"], "allowed_ips": [] }),
+            "allowed_ips",
+        ),
+        (
+            json!({ "name": "Key", "permissions": ["account.read"], "allowed_servers": [999_999] }),
+            "allowed_servers.0",
+        ),
+        (
+            json!({ "name": "Key", "permissions": ["account.read"], "allowed_servers": [foreign_server.id] }),
+            "allowed_servers",
+        ),
+        (
+            json!({ "name": "Key", "permissions": ["account.read"], "rate_limit": 0 }),
+            "rate_limit",
+        ),
+        (
+            json!({ "name": "Key", "permissions": ["account.read"], "rate_limit": 2001 }),
+            "rate_limit",
+        ),
+        (
+            json!({ "name": "Key", "permissions": ["account.read"], "expires_at": "not a date" }),
+            "expires_at",
+        ),
+        (
+            json!({ "name": "Key", "permissions": ["account.read"], "expires_at": days_from_now(-1) }),
+            "expires_at",
+        ),
     ];
     for (body, field) in cases {
-        let response = app.post("/api/v1/client/account/api-keys").token(&token).json(body.clone()).await;
+        let response = app
+            .post("/api/v1/client/account/api-keys")
+            .token(&token)
+            .json(body.clone())
+            .await;
         response
             .assert_unprocessable()
             .assert_json_path("errors.0.code", "ValidationException");
-        assert!(error_fields(&response.json()).contains(&field.to_owned()), "{field}: {}", response.json());
+        assert!(
+            error_fields(&response.json()).contains(&field.to_owned()),
+            "{field}: {}",
+            response.json()
+        );
         // An update checks the fields it sends the same way.
         let root = field.split('.').next().unwrap();
         if body.get(root).is_some() {
             let response = app
-                .patch(&format!("/api/v1/client/account/api-keys/{}", target.id))
+                .patch(format!("/api/v1/client/account/api-keys/{}", target.id))
                 .token(&token)
                 .json(body)
                 .await;
             response.assert_unprocessable();
-            assert!(error_fields(&response.json()).contains(&field.to_owned()), "{field}: {}", response.json());
+            assert!(
+                error_fields(&response.json()).contains(&field.to_owned()),
+                "{field}: {}",
+                response.json()
+            );
         }
     }
 
@@ -1111,7 +1194,7 @@ async fn api_key_forms_report_invalid_fields(app: Application) -> laravel::Resul
         "errors.0.detail",
         "You can only scope an API key to servers you have access to.",
     );
-    app.patch(&format!("/api/v1/client/account/api-keys/{}", target.id))
+    app.patch(format!("/api/v1/client/account/api-keys/{}", target.id))
         .token(&token)
         .json(json!({ "allowed_servers": [foreign_server.id] }))
         .await
@@ -1141,7 +1224,7 @@ async fn api_key_forms_report_invalid_fields(app: Application) -> laravel::Resul
         .await
         .assert_created()
         .assert_json_path("attributes.allowed_servers", json!([own_server.id, shared_server.id]));
-    app.patch(&format!("/api/v1/client/account/api-keys/{}", target.id))
+    app.patch(format!("/api/v1/client/account/api-keys/{}", target.id))
         .token(&token)
         .json(json!({}))
         .await
@@ -1163,6 +1246,18 @@ async fn admins_may_scope_keys_to_any_server_and_the_key_limit_applies(app: Appl
         .json(json!({ "name": "Any server", "permissions": ["server.read"], "allowed_servers": [server.id] }))
         .await
         .assert_created();
+
+    // Without a limit of its own, a key can't hand out more than its type's default rate.
+    app.post("/api/v1/client/account/api-keys")
+        .token(&token)
+        .json(json!({ "name": "Fast", "permissions": ["server.read"], "rate_limit": 121 }))
+        .await
+        .assert_forbidden()
+        .assert_json_path("errors.0.code", "PrivilegeEscalationDenied")
+        .assert_json_path(
+            "message",
+            "Cannot exceed the effective rate limit of the authenticating API key.",
+        );
 
     for _ in 0..48 {
         client_key(&admin, &["server.read"]).await?;
@@ -1202,15 +1297,18 @@ fn auth_for(user: &User, permissions: &[&str], allowed_servers: Option<Vec<i64>>
 }
 
 #[laravel::test]
-async fn server_access_intersects_key_scope_key_permissions_and_user_access(
-    _app: Application,
-) -> laravel::Result<()> {
+async fn server_access_intersects_key_scope_key_permissions_and_user_access(_app: Application) -> laravel::Result<()> {
     let owner = app::testing::user().await?;
     let subuser = app::testing::user().await?;
     let stranger = app::testing::user().await?;
     let admin = app::testing::admin().await?;
     let server = server_for(&owner).await?;
-    share(&server, &subuser, &["control.console", "file.read", "file.update", "file.sftp"]).await?;
+    share(
+        &server,
+        &subuser,
+        &["control.console", "file.read", "file.update", "file.sftp"],
+    )
+    .await?;
 
     // The owner with a full key.
     let auth = auth_for(&owner, &["*"], None);
@@ -1223,11 +1321,23 @@ async fn server_access_intersects_key_scope_key_permissions_and_user_access(
 
     // A key scoped elsewhere, or without the permission, is refused before the user is checked.
     let scoped = auth_for(&owner, &["*"], Some(vec![server.id + 1]));
-    assert!(server_access::authorize_server_access(&scoped, &server, "server.read").await.is_err());
-    assert!(server_access::effective_server_permissions(&scoped, &server).await?.is_empty());
+    assert!(
+        server_access::authorize_server_access(&scoped, &server, "server.read")
+            .await
+            .is_err()
+    );
+    assert!(
+        server_access::effective_server_permissions(&scoped, &server)
+            .await?
+            .is_empty()
+    );
     assert!(!server_access::has_effective_server_permission(&scoped, &server, "server.read").await?);
     let narrow = auth_for(&owner, &["server.read", "file.read"], None);
-    assert!(server_access::authorize_server_access(&narrow, &server, "backup.create").await.is_err());
+    assert!(
+        server_access::authorize_server_access(&narrow, &server, "backup.create")
+            .await
+            .is_err()
+    );
     assert!(server_access::authorize_server_owner_or_admin(&narrow, &server, "control.reinstall", None).is_err());
     assert_eq!(
         server_access::effective_server_permissions(&narrow, &server).await?,
@@ -1239,7 +1349,11 @@ async fn server_access_intersects_key_scope_key_permissions_and_user_access(
     server_access::authorize_server_access(&sub, &server, "server.read").await?;
     server_access::authorize_server_access(&sub, &server, "control.console").await?;
     server_access::authorize_server_access(&sub, &server, "file.read").await?;
-    assert!(server_access::authorize_server_access(&sub, &server, "backup.create").await.is_err());
+    assert!(
+        server_access::authorize_server_access(&sub, &server, "backup.create")
+            .await
+            .is_err()
+    );
     assert!(server_access::authorize_server_owner_or_admin(&sub, &server, "control.reinstall", Some("Nope")).is_err());
     assert!(server_access::has_effective_server_permission(&sub, &server, "file.update").await?);
     assert!(!server_access::has_effective_server_permission(&sub, &server, "backup.read").await?);
@@ -1255,8 +1369,16 @@ async fn server_access_intersects_key_scope_key_permissions_and_user_access(
 
     // Strangers have no access; admins have all of it.
     let outsider = auth_for(&stranger, &["*"], None);
-    assert!(server_access::authorize_server_access(&outsider, &server, "server.read").await.is_err());
-    assert!(server_access::effective_server_permissions(&outsider, &server).await?.is_empty());
+    assert!(
+        server_access::authorize_server_access(&outsider, &server, "server.read")
+            .await
+            .is_err()
+    );
+    assert!(
+        server_access::effective_server_permissions(&outsider, &server)
+            .await?
+            .is_empty()
+    );
     assert!(!server_access::has_effective_server_permission(&outsider, &server, "server.read").await?);
     let admin_auth = auth_for(&admin, &["*"], None);
     server_access::authorize_server_access(&admin_auth, &server, "backup.create").await?;

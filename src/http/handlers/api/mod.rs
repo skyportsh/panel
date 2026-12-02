@@ -14,8 +14,8 @@ pub mod support;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use crate::models::{ApiKey, User};
 use crate::models::UserActivity;
+use crate::models::{ApiKey, User};
 use crate::services::api_key_authentication::EffectiveKey;
 use crate::support::time::iso8601_opt;
 
