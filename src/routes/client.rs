@@ -5,7 +5,7 @@
 use laravel::http::middleware::{LimitBody, LimitUploads};
 use laravel::routing::Router;
 
-use crate::http::handlers::client::{self, console, files, firewall};
+use crate::http::handlers::client::{self, console, files, firewall, workflows};
 use crate::http::middleware::{ClientLimiter, throttle_client};
 
 pub fn routes(route: &mut Router) {
@@ -15,6 +15,10 @@ pub fn routes(route: &mut Router) {
         route.get("/server/{server}/networking/firewall", firewall::index);
         route.post("/server/{server}/networking/firewall", firewall::store);
         route.delete("/server/{server}/networking/firewall/{rule}", firewall::destroy);
+        route.get("/server/{server}/workflows", workflows::index);
+        route.post("/server/{server}/workflows", workflows::store);
+        route.patch("/server/{server}/workflows/{workflow}", workflows::update);
+        route.delete("/server/{server}/workflows/{workflow}", workflows::destroy);
 
         route
             .post("/api/client/servers/{server}/power", console::power)

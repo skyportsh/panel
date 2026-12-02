@@ -457,7 +457,7 @@ async fn refreshing_a_deleted_server_page_redirects_home_and_prunes_recent_serve
     let f = fixture().await?;
     let missing = f.server.id + 1000;
 
-    for subpath in ["console", "files"] {
+    for subpath in ["console", "files", "networking/firewall", "workflows"] {
         app.get(&format!("/server/{missing}/{subpath}"))
             .acting_as(&f.owner)
             .with_session(json!({ "recent_server_ids": [missing, f.server.id] }))
@@ -466,6 +466,12 @@ async fn refreshing_a_deleted_server_page_redirects_home_and_prunes_recent_serve
             .assert_session_has("warning", "Server not found or has been deleted.")
             .assert_session_has("recent_server_ids", json!([f.server.id]));
     }
+
+    app.delete(&format!("/server/{missing}/workflows/1"))
+        .acting_as(&f.owner)
+        .await
+        .assert_status(303)
+        .assert_redirect_to("/home");
 
     Ok(())
 }
