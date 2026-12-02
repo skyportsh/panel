@@ -42,6 +42,34 @@ async fn server_owner_can_view_the_settings_page(app: Application) -> laravel::R
 }
 
 #[laravel::test]
+async fn settings_page_keeps_the_stored_docker_image_order(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let mut cargo = f.cargo.clone();
+    update!(cargo {
+        docker_images: Some(json!({ "Zulu": "img:z", "Alpha": "img:a", "Mike": "img:m" }))
+    })
+    .await?;
+
+    app.get(url(&f, ""))
+        .acting_as(&f.owner)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals(
+            "server.cargo.docker_images",
+            json!([
+                { "image": "img:z", "label": "Zulu" },
+                { "image": "img:a", "label": "Alpha" },
+                { "image": "img:m", "label": "Mike" },
+            ]),
+        )
+        .equals("server.effective_docker_image", "img:z")
+        .equals("server.effective_docker_image_label", "Zulu");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn admin_and_settings_readers_can_view_the_settings_page(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     let admin = app::testing::admin().await?;
