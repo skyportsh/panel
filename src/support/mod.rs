@@ -4,3 +4,4 @@
 pub mod hashing;
 pub mod php_crypt;
 pub mod random;
+pub mod wayfinder;

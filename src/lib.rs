@@ -1,4 +1,5 @@
 mod app;
+pub mod console;
 pub mod config;
 pub mod drivers;
 pub mod http;
