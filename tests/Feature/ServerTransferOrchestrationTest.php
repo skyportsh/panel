@@ -17,6 +17,7 @@ use App\Services\ServerTransferService;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Validator;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -976,4 +977,504 @@ test('admin transfer route flashes warning and not success when source daemon fa
     expect($transfer)->not->toBeNull()
         ->and($transfer->status)->toBe('failed')
         ->and($fixture['server']->fresh()->status)->toBe('offline');
+});
+
+function expectInitiateRejectedWith422(Closure $action, string $expectedMessageFragment): void
+{
+    $caught = null;
+
+    try {
+        $action();
+    } catch (HttpException $exception) {
+        $caught = $exception;
+    }
+
+    expect($caught)->toBeInstanceOf(HttpException::class)
+        ->and($caught?->getStatusCode())->toBe(422)
+        ->and($caught?->getMessage())->toContain($expectedMessageFragment);
+}
+
+test('initiate rejects with 422 for wrong-node allocation, isolated allocation assignment, active transfer reservations, and missing target uuid or token', function () {
+    Http::fake();
+    $fixture = createTransferTestFixture();
+    $transferService = app(ServerTransferService::class);
+
+    // 1. Target allocation belongs to a different node.
+    $wrongNodeAllocation = Allocation::factory()->create(['node_id' => $fixture['sourceNode']->id, 'server_id' => null]);
+    expectInitiateRejectedWith422(
+        fn () => $transferService->initiate($fixture['server'], $fixture['targetNode']->id, $wrongNodeAllocation->id),
+        'does not belong',
+    );
+
+    // 2a. Target allocation assigned only via allocations.server_id (servers.allocation_id points elsewhere).
+    $otherPrimaryAllocation = Allocation::factory()->create(['node_id' => $fixture['targetNode']->id, 'server_id' => null]);
+    $otherServer = Server::factory()->create([
+        'node_id' => $fixture['targetNode']->id,
+        'allocation_id' => $otherPrimaryAllocation->id,
+        'cargo_id' => $fixture['cargo']->id,
+        'user_id' => $fixture['user']->id,
+    ]);
+    $otherPrimaryAllocation->update(['server_id' => $otherServer->id]);
+    $fixture['targetAllocation']->update(['server_id' => $otherServer->id]);
+
+    expectInitiateRejectedWith422(
+        fn () => $transferService->initiate($fixture['server'], $fixture['targetNode']->id, $fixture['targetAllocation']->id),
+        'already assigned',
+    );
+
+    // 2b. Target allocation assigned only via servers.allocation_id (allocations.server_id is null).
+    $fixture['targetAllocation']->update(['server_id' => null]);
+    $otherServer->update(['allocation_id' => $fixture['targetAllocation']->id]);
+
+    expectInitiateRejectedWith422(
+        fn () => $transferService->initiate($fixture['server'], $fixture['targetNode']->id, $fixture['targetAllocation']->id),
+        'already assigned',
+    );
+
+    $otherServer->update(['allocation_id' => $otherPrimaryAllocation->id]);
+
+    // 3. Target allocation reserved by another server across active transfer statuses.
+    foreach (ServerTransfer::ACTIVE_STATUSES as $activeStatus) {
+        $reservation = ServerTransfer::factory()->create([
+            'server_id' => $otherServer->id,
+            'source_node_id' => $fixture['targetNode']->id,
+            'target_node_id' => $fixture['targetNode']->id,
+            'target_allocation_id' => $fixture['targetAllocation']->id,
+            'status' => $activeStatus,
+        ]);
+
+        expectInitiateRejectedWith422(
+            fn () => $transferService->initiate($fixture['server'], $fixture['targetNode']->id, $fixture['targetAllocation']->id),
+            'reserved',
+        );
+
+        $reservation->delete();
+    }
+
+    // 4a. Target node missing daemon_uuid.
+    $originalTargetUuid = $fixture['targetNode']->daemon_uuid;
+    $fixture['targetNode']->forceFill(['daemon_uuid' => null])->save();
+    expectInitiateRejectedWith422(
+        fn () => $transferService->initiate($fixture['server'], $fixture['targetNode']->id, $fixture['targetAllocation']->id),
+        'not configured',
+    );
+    $fixture['targetNode']->forceFill(['daemon_uuid' => $originalTargetUuid])->save();
+
+    // 4b. Target node missing daemon_callback_token and missing credential record.
+    $fixture['targetNode']->credential->update(['daemon_callback_token' => null]);
+    expectInitiateRejectedWith422(
+        fn () => $transferService->initiate($fixture['server'], $fixture['targetNode']->id, $fixture['targetAllocation']->id),
+        'not configured',
+    );
+    $fixture['targetNode']->credential->delete();
+    expectInitiateRejectedWith422(
+        fn () => $transferService->initiate($fixture['server'], $fixture['targetNode']->id, $fixture['targetAllocation']->id),
+        'not configured',
+    );
+
+    expect(ServerTransfer::query()->where('server_id', $fixture['server']->id)->exists())->toBeFalse()
+        ->and($fixture['server']->fresh()->status)->toBe('offline');
+    Http::assertNothingSent();
+});
+
+test('initiate marks transfer failed, restores server offline, and records error when source lacks callback token or archive throws ConnectionException', function (string $scenario) {
+    if ($scenario === 'connection_exception') {
+        Http::fake(fn () => throw new ConnectionException('Connection timed out'));
+    } else {
+        Http::fake();
+    }
+
+    $fixture = createTransferTestFixture();
+
+    if ($scenario === 'missing_callback_token') {
+        $fixture['sourceNode']->credential->update(['daemon_callback_token' => null]);
+    }
+
+    $transfer = app(ServerTransferService::class)->initiate(
+        $fixture['server'],
+        $fixture['targetNode']->id,
+        $fixture['targetAllocation']->id,
+    );
+
+    $transfer->refresh();
+    expect($transfer->status)->toBe('failed')
+        ->and($transfer->error)->toBe('Could not reach the source daemon.')
+        ->and($fixture['server']->fresh()->status)->toBe('offline');
+
+    if ($scenario === 'missing_callback_token') {
+        Http::assertNothingSent();
+    }
+})->with(['missing_callback_token', 'connection_exception']);
+
+test('initiateTransferToTarget marks transfer failed, restores server offline, and cancels source when archive_sha256 is missing or invalid', function (?string $sha256) {
+    Http::fake();
+    $fixture = createTransferTestFixture();
+    $fixture['server']->update(['status' => 'transferring']);
+
+    $transfer = ServerTransfer::factory()->create([
+        'server_id' => $fixture['server']->id,
+        'source_node_id' => $fixture['sourceNode']->id,
+        'target_node_id' => $fixture['targetNode']->id,
+        'target_allocation_id' => $fixture['targetAllocation']->id,
+        'status' => 'archiving',
+    ]);
+
+    $payload = [
+        'transfer_status' => 'transferring',
+        'transfer_progress' => 50,
+        'transfer_archive_size' => 100,
+    ];
+
+    if ($sha256 !== null) {
+        $payload['transfer_archive_sha256'] = $sha256;
+    }
+
+    app(ServerTransferService::class)->handleProgress($transfer, $payload);
+
+    $transfer->refresh();
+    expect($transfer->status)->toBe('failed')
+        ->and($transfer->error)->toBe('Transfer archive checksum is missing or invalid.')
+        ->and($transfer->target_prepared_at)->toBeNull()
+        ->and($fixture['server']->fresh()->status)->toBe('offline');
+
+    Http::assertSent(fn (Request $request) => str_contains($request->url(), 'source-node.example.test:2800') && ($request['action'] ?? null) === 'cancel');
+    Http::assertNotSent(fn (Request $request) => str_contains($request->url(), 'target-node.example.test:2800'));
+})->with([
+    'missing' => [null],
+    'non-hex' => [str_repeat('g1', 32)],
+    'wrong-length' => ['abcd'],
+]);
+
+test('initiateTransferToTarget marks transfer failed and cancels source if target allocation becomes assigned before transferring callback arrives', function () {
+    Http::fake();
+    $fixture = createTransferTestFixture();
+    $fixture['server']->update(['status' => 'transferring']);
+
+    $transfer = ServerTransfer::factory()->create([
+        'server_id' => $fixture['server']->id,
+        'source_node_id' => $fixture['sourceNode']->id,
+        'target_node_id' => $fixture['targetNode']->id,
+        'target_allocation_id' => $fixture['targetAllocation']->id,
+        'status' => 'archiving',
+    ]);
+
+    $otherServer = Server::factory()->create([
+        'node_id' => $fixture['targetNode']->id,
+        'allocation_id' => $fixture['targetAllocation']->id,
+        'cargo_id' => $fixture['cargo']->id,
+        'user_id' => $fixture['user']->id,
+    ]);
+    $fixture['targetAllocation']->update(['server_id' => $otherServer->id]);
+
+    app(ServerTransferService::class)->handleProgress($transfer, [
+        'transfer_status' => 'transferring',
+        'transfer_progress' => 50,
+        'transfer_archive_size' => 100,
+        'transfer_archive_sha256' => str_repeat('a1', 32),
+    ]);
+
+    $transfer->refresh();
+    expect($transfer->status)->toBe('failed')
+        ->and($transfer->error)->toBe('The selected allocation is already assigned to another server.')
+        ->and($transfer->target_prepared_at)->toBeNull()
+        ->and($fixture['server']->fresh()->status)->toBe('offline');
+
+    Http::assertSent(fn (Request $request) => str_contains($request->url(), 'source-node.example.test:2800') && ($request['action'] ?? null) === 'cancel');
+    Http::assertNotSent(fn (Request $request) => str_contains($request->url(), 'target-node.example.test:2800'));
+});
+
+test('initiateTransferToTarget aborts, restores server offline, records error, and cancels both daemons on prepare 500 or ConnectionException and push ConnectionException', function (string $scenario, string $expectedError) {
+    Http::fake(function (Request $request) use ($scenario) {
+        $action = (string) ($request['action'] ?? '');
+
+        if ($scenario === 'prepare_500' && $action === 'prepare') {
+            return Http::response(['message' => 'Target disk full'], 500);
+        }
+
+        if ($scenario === 'prepare_connection_exception' && $action === 'prepare') {
+            throw new ConnectionException('Target unreachable');
+        }
+
+        if ($scenario === 'push_connection_exception' && $action === 'push') {
+            throw new ConnectionException('Source unreachable');
+        }
+
+        return Http::response(['ok' => true], 200);
+    });
+
+    $fixture = createTransferTestFixture();
+    $fixture['server']->update(['status' => 'transferring']);
+
+    $transfer = ServerTransfer::factory()->create([
+        'server_id' => $fixture['server']->id,
+        'source_node_id' => $fixture['sourceNode']->id,
+        'target_node_id' => $fixture['targetNode']->id,
+        'target_allocation_id' => $fixture['targetAllocation']->id,
+        'status' => 'archiving',
+    ]);
+
+    app(ServerTransferService::class)->handleProgress($transfer, [
+        'transfer_status' => 'transferring',
+        'transfer_progress' => 50,
+        'transfer_archive_size' => 100,
+        'transfer_archive_sha256' => str_repeat('ab', 32),
+    ]);
+
+    $transfer->refresh();
+    expect($transfer->status)->toBe('failed')
+        ->and($transfer->error)->toBe($expectedError)
+        ->and($fixture['server']->fresh()->status)->toBe('offline');
+
+    Http::assertSent(fn (Request $request) => str_contains($request->url(), 'source-node.example.test:2800') && ($request['action'] ?? null) === 'cancel');
+    Http::assertSent(fn (Request $request) => str_contains($request->url(), 'target-node.example.test:2800') && ($request['action'] ?? null) === 'cancel');
+
+    if ($scenario !== 'push_connection_exception') {
+        Http::assertNotSent(fn (Request $request) => ($request['action'] ?? null) === 'push');
+    }
+})->with([
+    'prepare http 500' => ['prepare_500', 'Target disk full'],
+    'prepare connection exception' => ['prepare_connection_exception', 'Could not reach the target daemon to prepare the transfer.'],
+    'push connection exception' => ['push_connection_exception', 'Could not instruct the source daemon to push the transfer archive.'],
+]);
+
+test('duplicate transferring callback after target_prepared_at is set updates progress without sending a second prepare or push', function () {
+    Http::fake([
+        'http://target-node.example.test:2800/api/daemon/servers/*/transfer' => Http::response(['ok' => true], 200),
+        'http://source-node.example.test:2800/api/daemon/servers/*/transfer' => Http::response(['ok' => true], 200),
+    ]);
+
+    $fixture = createTransferTestFixture();
+    $fixture['server']->update(['status' => 'transferring']);
+
+    $transfer = ServerTransfer::factory()->create([
+        'server_id' => $fixture['server']->id,
+        'source_node_id' => $fixture['sourceNode']->id,
+        'target_node_id' => $fixture['targetNode']->id,
+        'target_allocation_id' => $fixture['targetAllocation']->id,
+        'status' => 'archiving',
+    ]);
+
+    $service = app(ServerTransferService::class);
+    $sha256 = str_repeat('cd', 32);
+
+    $service->handleProgress($transfer, [
+        'transfer_status' => 'transferring',
+        'transfer_progress' => 45,
+        'transfer_archive_size' => 1024,
+        'transfer_archive_sha256' => $sha256,
+    ]);
+
+    expect($transfer->fresh()->target_prepared_at)->not->toBeNull();
+
+    $service->handleProgress($transfer, [
+        'transfer_status' => 'transferring',
+        'transfer_progress' => 75,
+        'transfer_bytes_done' => 768,
+        'transfer_bytes_total' => 1024,
+        'transfer_bytes_per_second' => 512,
+        'transfer_archive_size' => 1024,
+        'transfer_archive_sha256' => $sha256,
+    ]);
+
+    $transfer->refresh();
+    expect($transfer->status)->toBe('transferring')
+        ->and($transfer->progress)->toBe(75)
+        ->and($transfer->bytes_done)->toBe(768);
+
+    Http::assertSentCount(2);
+});
+
+test('ServerRuntimeUpdateService rejects transfer progress sent using the target node daemon secret', function () {
+    Http::fake();
+    $fixture = createTransferTestFixture();
+    $fixture['server']->update(['status' => 'transferring']);
+
+    $transfer = ServerTransfer::factory()->create([
+        'server_id' => $fixture['server']->id,
+        'source_node_id' => $fixture['sourceNode']->id,
+        'target_node_id' => $fixture['targetNode']->id,
+        'target_allocation_id' => $fixture['targetAllocation']->id,
+        'status' => 'archiving',
+        'progress' => 25,
+    ]);
+
+    expect(fn () => app(ServerRuntimeUpdateService::class)->record(
+        'target-secret',
+        $fixture['server'],
+        transferProgressPayload($transfer, $fixture['targetNode'], [
+            'transfer_status' => 'transferring',
+            'transfer_progress' => 60,
+            'transfer_archive_size' => 1024,
+            'transfer_archive_sha256' => str_repeat('ef', 32),
+        ]),
+    ))->toThrow(InvalidArgumentException::class, 'The server does not belong to this node.');
+
+    expect($transfer->fresh()->status)->toBe('archiving')
+        ->and($transfer->fresh()->progress)->toBe(25)
+        ->and($fixture['server']->fresh()->status)->toBe('transferring');
+    Http::assertNothingSent();
+});
+
+test('ServerRuntimeUpdateService ignores transfer updates whose transfer_id belongs to a different server', function () {
+    Http::fake();
+    Queue::fake();
+    $fixture = createTransferTestFixture();
+
+    $otherAllocation = Allocation::factory()->create(['node_id' => $fixture['sourceNode']->id, 'server_id' => null]);
+    $otherServer = Server::factory()->create([
+        'node_id' => $fixture['sourceNode']->id,
+        'allocation_id' => $otherAllocation->id,
+        'cargo_id' => $fixture['cargo']->id,
+        'user_id' => $fixture['user']->id,
+        'status' => 'transferring',
+    ]);
+    $otherAllocation->update(['server_id' => $otherServer->id]);
+
+    $otherTransfer = ServerTransfer::factory()->create([
+        'server_id' => $otherServer->id,
+        'source_node_id' => $fixture['sourceNode']->id,
+        'target_node_id' => $fixture['targetNode']->id,
+        'target_allocation_id' => $fixture['targetAllocation']->id,
+        'status' => 'transferring',
+        'progress' => 40,
+        'target_prepared_at' => now(),
+    ]);
+
+    $runtime = app(ServerRuntimeUpdateService::class);
+
+    $runtime->record(
+        'source-secret',
+        $fixture['server'],
+        transferProgressPayload($otherTransfer, $fixture['sourceNode'], [
+            'transfer_status' => 'failed',
+            'transfer_progress' => 0,
+            'transfer_error' => 'Spoofed failure from another server',
+        ]),
+    );
+
+    $runtime->record(
+        'source-secret',
+        $fixture['server'],
+        transferProgressPayload($otherTransfer, $fixture['sourceNode'], [
+            'transfer_status' => 'completed',
+            'transfer_progress' => 100,
+        ]),
+    );
+
+    $otherTransfer->refresh();
+    expect($otherTransfer->status)->toBe('transferring')
+        ->and($otherTransfer->progress)->toBe(40)
+        ->and($otherTransfer->error)->toBeNull()
+        ->and($otherServer->fresh()->node_id)->toBe($fixture['sourceNode']->id)
+        ->and($otherServer->fresh()->status)->toBe('transferring')
+        ->and($fixture['server']->fresh()->status)->toBe('offline');
+
+    Queue::assertNothingPushed();
+    Http::assertNothingSent();
+});
+
+test('ServerRuntimeUpdateService ignores progress and completion callbacks once transfer is already terminal', function (string $terminalStatus) {
+    Http::fake();
+    Queue::fake();
+
+    if ($terminalStatus === 'completed') {
+        $fixture = completedTransferFixture([
+            'progress' => 100,
+            'bytes_done' => 4096,
+            'bytes_total' => 4096,
+            'target_prepared_at' => now(),
+        ]);
+        $reportingNode = $fixture['targetNode'];
+        $secret = 'target-secret';
+        $expectedProgress = 100;
+        $expectedError = null;
+    } else {
+        $fixture = createTransferTestFixture();
+        $fixture['transfer'] = ServerTransfer::factory()->create([
+            'server_id' => $fixture['server']->id,
+            'source_node_id' => $fixture['sourceNode']->id,
+            'target_node_id' => $fixture['targetNode']->id,
+            'target_allocation_id' => $fixture['targetAllocation']->id,
+            'status' => $terminalStatus,
+            'progress' => 35,
+            'error' => 'Initial terminal reason',
+        ]);
+        $reportingNode = $fixture['sourceNode'];
+        $secret = 'source-secret';
+        $expectedProgress = 35;
+        $expectedError = 'Initial terminal reason';
+    }
+
+    $transfer = $fixture['transfer'];
+    $runtime = app(ServerRuntimeUpdateService::class);
+
+    $runtime->record(
+        $secret,
+        $fixture['server'],
+        transferProgressPayload($transfer, $reportingNode, [
+            'transfer_status' => 'extracting',
+            'transfer_progress' => 88,
+            'transfer_bytes_done' => 123,
+            'transfer_error' => 'Late progress error',
+        ]),
+    );
+
+    $runtime->record(
+        $secret,
+        $fixture['server'],
+        transferProgressPayload($transfer, $reportingNode, [
+            'transfer_status' => 'completed',
+            'transfer_progress' => 100,
+        ]),
+    );
+
+    $transfer->refresh();
+    expect($transfer->status)->toBe($terminalStatus)
+        ->and($transfer->progress)->toBe($expectedProgress)
+        ->and($transfer->error)->toBe($expectedError)
+        ->and($fixture['server']->fresh()->status)->toBe('offline');
+
+    Queue::assertNothingPushed();
+    Http::assertNothingSent();
+})->with(['completed', 'failed', 'cancelled']);
+
+test('ServerRuntimeUpdateService completed callback when server is no longer on source_node_id fails transfer, restores server offline, cancels target, and skips source cleanup', function () {
+    Http::fake();
+    Queue::fake();
+
+    $fixture = createTransferTestFixture();
+    $fixture['server']->update([
+        'node_id' => $fixture['targetNode']->id,
+        'status' => 'transferring',
+    ]);
+
+    $transfer = ServerTransfer::factory()->create([
+        'server_id' => $fixture['server']->id,
+        'source_node_id' => $fixture['sourceNode']->id,
+        'target_node_id' => $fixture['targetNode']->id,
+        'target_allocation_id' => $fixture['targetAllocation']->id,
+        'status' => 'extracting',
+        'progress' => 95,
+        'target_prepared_at' => now(),
+    ]);
+
+    app(ServerRuntimeUpdateService::class)->record(
+        'target-secret',
+        $fixture['server'],
+        transferProgressPayload($transfer, $fixture['targetNode'], [
+            'transfer_status' => 'completed',
+            'transfer_progress' => 100,
+        ]),
+    );
+
+    $transfer->refresh();
+    expect($transfer->status)->toBe('failed')
+        ->and($transfer->error)->toBe('Server is no longer on the source node.')
+        ->and($fixture['server']->fresh()->status)->toBe('offline')
+        ->and($fixture['server']->fresh()->node_id)->toBe($fixture['targetNode']->id);
+
+    Http::assertSent(fn (Request $request) => str_contains($request->url(), 'target-node.example.test:2800') && ($request['action'] ?? null) === 'cancel');
+    Http::assertNotSent(fn (Request $request) => $request->method() === 'DELETE');
+    Http::assertNotSent(fn (Request $request) => str_contains($request->url(), '/api/daemon/servers/sync'));
+    Queue::assertNotPushed(CleanupTransferSource::class);
 });
