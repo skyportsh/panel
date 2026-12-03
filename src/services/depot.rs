@@ -147,7 +147,7 @@ mod tests {
 
     #[test]
     fn every_entry_compiles_into_an_unprivileged_cargo() {
-        assert_eq!(items().len(), 13);
+        assert_eq!(items().len(), 20);
         for item in items() {
             let cargo = compile(&build_definition(item)).expect("depot entries compile");
             assert_eq!(cargo.slug, slug(item));
@@ -162,7 +162,7 @@ mod tests {
     /// 8087d69: downloads are verified against the upstream checksums.
     #[test]
     fn install_scripts_verify_downloads_against_upstream_checksums() {
-        let expectations: [(&str, &[&str]); 5] = [
+        let expectations: [(&str, &[&str]); 7] = [
             (
                 "minecraft-vanilla",
                 &[".downloads.server.sha1 // empty'", "sha1sum -c -"],
@@ -178,6 +178,8 @@ mod tests {
             ),
             ("minecraft-paper", &["sha256sum -c -"]),
             ("minecraft-velocity", &["sha256sum -c -"]),
+            ("minecraft-sponge", &[".sha1 // empty'", "sha1sum -c -"]),
+            ("voice-teamspeak3", &[".linux.x86_64.checksum // empty'", "sha256sum -c -"]),
         ];
         for (key, fragments) in expectations {
             let script = script(key);
@@ -194,11 +196,90 @@ mod tests {
             "game-rust",
             "game-garrysmod",
             "game-tf2",
+            "game-ark",
+            "game-cs2",
+            "game-insurgency",
+            "game-source-custom",
+            "voice-teamspeak3",
         ] {
             let script = script(key);
             assert!(documented.is_match(&script), "{key}");
             assert!(script.contains("curl -fsSL"), "{key}");
         }
+    }
+
+    /// Pterodactyl's default eggs all have a depot counterpart (CS:GO as Counter-Strike 2).
+    #[test]
+    fn the_catalog_covers_pterodactyls_default_eggs() {
+        for key in [
+            "minecraft-vanilla",
+            "minecraft-paper",
+            "minecraft-forge",
+            "minecraft-bungeecord",
+            "minecraft-sponge",
+            "game-rust",
+            "game-ark",
+            "game-cs2",
+            "game-source-custom",
+            "game-garrysmod",
+            "game-insurgency",
+            "game-tf2",
+            "voice-mumble",
+            "voice-teamspeak3",
+        ] {
+            assert!(find(key).is_some(), "{key} is missing");
+        }
+        let categories: Vec<&str> = CATALOG["categories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|category| category["key"].as_str())
+            .collect();
+        for item in items() {
+            assert!(categories.contains(&item["category"].as_str().unwrap()), "{}", text(item, "key"));
+        }
+    }
+
+    #[test]
+    fn every_entry_uses_depot_images_and_offers_current_runtimes() {
+        let image = Regex::new(r"^ghcr\.io/skyportsh/(images|games|steamcmd):[a-z0-9_.]+$").unwrap();
+        for item in items() {
+            let images = item["docker_images"].as_object().expect("docker_images is a map");
+            assert!(!images.is_empty(), "{}", text(item, "key"));
+            for tag in images.values() {
+                assert!(image.is_match(tag.as_str().unwrap()), "{tag}");
+            }
+        }
+        let images = |key: &str| find(key).unwrap()["docker_images"].as_object().unwrap().clone();
+        for key in ["minecraft-vanilla", "minecraft-paper", "minecraft-fabric", "minecraft-forge", "minecraft-sponge"] {
+            let images = images(key);
+            let labels: Vec<&String> = images.keys().collect();
+            assert_eq!(labels, ["Java 25", "Java 21", "Java 17", "Java 16", "Java 11", "Java 8"], "{key}");
+        }
+        assert!(images("runtime-nodejs").contains_key("Node 24"));
+        assert!(images("runtime-python").contains_key("Python 3.14"));
+    }
+
+    #[test]
+    fn steam_installs_provide_the_steam_client_libraries() {
+        for key in ["game-ark", "game-cs2", "game-insurgency", "game-source-custom"] {
+            let script = script(key);
+            assert!(script.contains("+login anonymous"), "{key}");
+            assert!(script.contains("/mnt/server/.steam/sdk64/steamclient.so"), "{key}");
+        }
+        assert!(script("game-source-custom").contains(r#"[[ ! "${SRCDS_APPID}" =~ ^[0-9]{1,7}$ ]]"#));
+    }
+
+    #[test]
+    fn forge_resolves_promoted_builds_and_supports_legacy_jars() {
+        let forge = find("minecraft-forge").unwrap();
+        let script = script("minecraft-forge");
+        assert!(script.contains("promotions_slim.json"));
+        assert!(script.contains("cp \"${ARGS_FILE}\" unix_args.txt"));
+        assert!(script.contains("mv \"${LEGACY_JAR}\" \"${SERVER_JARFILE}\""));
+        assert!(text(forge, "startup").contains("@unix_args.txt"));
+        assert!(text(forge, "startup").contains("-jar {{SERVER_JARFILE}}"));
+        assert!(!text(forge, "startup").contains("{{FORGE_VERSION}}"));
     }
 
     #[test]

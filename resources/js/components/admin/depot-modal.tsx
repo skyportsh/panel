@@ -1,19 +1,25 @@
 import { router } from '@inertiajs/react';
 import {
+    Bone,
     Box,
     CheckCircle2,
     Crosshair,
     Cuboid,
     Download,
+    Droplet,
     ExternalLink,
     Flame,
     Gem,
     Hammer,
+    Headphones,
     Leaf,
+    Mic,
     Network,
     Puzzle,
+    Shield,
     Terminal,
     Trash2,
+    Wrench,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
@@ -60,7 +66,10 @@ export type DepotPayload = {
     installed: Record<string, number>;
 };
 
-const DEPOT_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+const DEPOT_ICONS: Record<
+    string,
+    React.ComponentType<{ className?: string }>
+> = {
     cube: Cuboid,
     leaf: Leaf,
     hammer: Hammer,
@@ -71,6 +80,12 @@ const DEPOT_ICONS: Record<string, React.ComponentType<{ className?: string }>> =
     gem: Gem,
     terminal: Terminal,
     box: Box,
+    droplet: Droplet,
+    bone: Bone,
+    shield: Shield,
+    wrench: Wrench,
+    mic: Mic,
+    headphones: Headphones,
 };
 
 function depotIcon(name: string): React.ComponentType<{ className?: string }> {
@@ -143,7 +158,11 @@ function DepotCard({
                         disabled={busy}
                         onClick={() => onInstall(item)}
                     >
-                        {busy ? <Spinner /> : <Download className="h-3.5 w-3.5" />}
+                        {busy ? (
+                            <Spinner />
+                        ) : (
+                            <Download className="h-3.5 w-3.5" />
+                        )}
                         Install
                     </Button>
                 )}

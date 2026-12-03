@@ -502,10 +502,10 @@ async fn the_depot_lists_installed_entries(app: Application) -> laravel::Result<
         .await
         .assert_inertia()
         .equals("depot.installed", json!([]))
-        .has_count("depot.items", 13)
+        .has_count("depot.items", 20)
         .equals("depot.items.0.key", "minecraft-vanilla")
         .equals("depot.items.0.slug", "minecraft-vanilla")
-        .equals("depot.items.0.docker_image_count", 3);
+        .equals("depot.items.0.docker_image_count", 6);
 
     app.post("/admin/depot/game-rust/install")
         .acting_as(&admin)

@@ -15,6 +15,11 @@
             "key": "runtime",
             "label": "Runtimes",
             "description": "Generic language runtimes for custom workloads."
+        },
+        {
+            "key": "voice",
+            "label": "Voice",
+            "description": "Voice chat servers."
         }
     ],
     "items": [
@@ -29,7 +34,10 @@
             "docker_images": {
                 "Java 25": "ghcr.io/skyportsh/images:java_25",
                 "Java 21": "ghcr.io/skyportsh/images:java_21",
-                "Java 17": "ghcr.io/skyportsh/images:java_17"
+                "Java 17": "ghcr.io/skyportsh/images:java_17",
+                "Java 16": "ghcr.io/skyportsh/images:java_16",
+                "Java 11": "ghcr.io/skyportsh/images:java_11",
+                "Java 8": "ghcr.io/skyportsh/images:java_8"
             },
             "features": [
                 "eula"
@@ -75,7 +83,10 @@
             "docker_images": {
                 "Java 25": "ghcr.io/skyportsh/images:java_25",
                 "Java 21": "ghcr.io/skyportsh/images:java_21",
-                "Java 17": "ghcr.io/skyportsh/images:java_17"
+                "Java 17": "ghcr.io/skyportsh/images:java_17",
+                "Java 16": "ghcr.io/skyportsh/images:java_16",
+                "Java 11": "ghcr.io/skyportsh/images:java_11",
+                "Java 8": "ghcr.io/skyportsh/images:java_8"
             },
             "features": [
                 "eula"
@@ -126,11 +137,15 @@
             "icon": "hammer",
             "name": "Minecraft: Forge",
             "author": "skyport",
-            "description": "Forge mod-loader server. Drop mods into /mods after install.",
-            "startup": "java -Xms128M -Xmx{{SERVER_MEMORY}}M -Dterminal.jline=false -Dterminal.ansi=true @user_jvm_args.txt @libraries/net/minecraftforge/forge/{{MINECRAFT_VERSION}}-{{FORGE_VERSION}}/unix_args.txt nogui",
+            "description": "Forge mod-loader server. Recommended build of the latest Minecraft by default; drop mods into /mods after install.",
+            "startup": "java -Xms128M -Xmx{{SERVER_MEMORY}}M -Dterminal.jline=false -Dterminal.ansi=true $( [[ -f unix_args.txt ]] && printf %s \"@user_jvm_args.txt @unix_args.txt\" || printf %s \"-jar {{SERVER_JARFILE}}\" ) nogui",
             "docker_images": {
+                "Java 25": "ghcr.io/skyportsh/images:java_25",
                 "Java 21": "ghcr.io/skyportsh/images:java_21",
-                "Java 17": "ghcr.io/skyportsh/images:java_17"
+                "Java 17": "ghcr.io/skyportsh/images:java_17",
+                "Java 16": "ghcr.io/skyportsh/images:java_16",
+                "Java 11": "ghcr.io/skyportsh/images:java_11",
+                "Java 8": "ghcr.io/skyportsh/images:java_8"
             },
             "features": [
                 "eula"
@@ -141,13 +156,13 @@
             "config_stop": "stop",
             "install_container": "ghcr.io/skyportsh/installers:debian",
             "install_entrypoint": "bash",
-            "install_script": "#!/bin/bash\nset -eo pipefail\n\napt update\napt install -y curl jq openjdk-21-jre-headless\n\ncd /mnt/server\n\nINSTALLER_URL=\"https://maven.minecraftforge.net/net/minecraftforge/forge/${MINECRAFT_VERSION}-${FORGE_VERSION}/forge-${MINECRAFT_VERSION}-${FORGE_VERSION}-installer.jar\"\ncurl -fsSL -o forge-installer.jar \"${INSTALLER_URL}\"\n\n# Forge publishes no hash outside its Maven, so verify against the Maven\n# .sha1 sidecar; this catches corrupted or swapped downloads but not a\n# compromise of maven.minecraftforge.net itself.\nEXPECTED_SHA1=$(curl -fsSL \"${INSTALLER_URL}.sha1\" | tr -d '[:space:]')\n\nif [[ ! \"${EXPECTED_SHA1}\" =~ ^[0-9a-f]{40}$ ]] || ! echo \"${EXPECTED_SHA1}  forge-installer.jar\" | sha1sum -c -; then\n    echo \"Checksum verification failed for the Forge installer; aborting.\"\n    rm -f forge-installer.jar\n    exit 1\nfi\n\njava -jar forge-installer.jar --installServer\nrm -f forge-installer.jar forge-installer.jar.log\necho \"eula=true\" > eula.txt",
+            "install_script": "#!/bin/bash\nset -euo pipefail\n\napt update\napt install -y curl jq tar\n\ncd /mnt/server\n\nMINECRAFT_VERSION=\"${MINECRAFT_VERSION:-latest}\"\nFORGE_VERSION=\"${FORGE_VERSION:-recommended}\"\nSERVER_JARFILE=\"${SERVER_JARFILE:-server.jar}\"\n\nPROMOTIONS=$(curl -fsSL https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json)\n\nif [ \"${MINECRAFT_VERSION}\" == \"latest\" ]; then\n    # The newest Minecraft version Forge has promoted a build for.\n    MINECRAFT_VERSION=$(echo \"${PROMOTIONS}\" | jq -r '.promos | keys[] | sub(\"-(latest|recommended)$\"; \"\")' | sort -V | tail -n 1)\nfi\n\nif [ \"${FORGE_VERSION}\" == \"recommended\" ] || [ \"${FORGE_VERSION}\" == \"latest\" ]; then\n    PROMOTED=$(echo \"${PROMOTIONS}\" | jq -r --arg V \"${MINECRAFT_VERSION}\" --arg K \"${FORGE_VERSION}\" \\\n        '.promos[$V + \"-\" + $K] // .promos[$V + \"-latest\"] // empty')\n\n    if [ -z \"${PROMOTED}\" ]; then\n        echo \"Forge has no promoted build for Minecraft ${MINECRAFT_VERSION}.\"\n        exit 1\n    fi\n\n    FORGE_VERSION=\"${PROMOTED}\"\nfi\n\n# Pick the Java the installer needs: 8 before 1.17, 21 for the rest of 1.x, 25 from 26.1.\nIFS=. read -r MAJOR MINOR _ <<< \"${MINECRAFT_VERSION}\"\nif [ \"${MAJOR}\" == \"1\" ] && [ \"${MINOR}\" -lt 17 ]; then\n    INSTALLER_JAVA=8\nelif [ \"${MAJOR}\" == \"1\" ]; then\n    INSTALLER_JAVA=21\nelse\n    INSTALLER_JAVA=25\nfi\n\n# The installer runs on a temporary JRE. Adoptium's API publishes the archive's\n# SHA-256 separately from the GitHub release asset that hosts it.\ncase \"$(uname -m)\" in\n    x86_64) JAVA_ARCH=\"x64\" ;;\n    aarch64 | arm64) JAVA_ARCH=\"aarch64\" ;;\n    *) echo \"Unsupported architecture: $(uname -m)\"; exit 1 ;;\nesac\n\nJRE_ASSET=$(curl -fsSL \"https://api.adoptium.net/v3/assets/latest/${INSTALLER_JAVA}/hotspot?architecture=${JAVA_ARCH}&image_type=jre&os=linux&vendor=eclipse\")\nJRE_URL=$(echo \"${JRE_ASSET}\" | jq -r '.[0].binary.package.link // empty')\nJRE_SHA256=$(echo \"${JRE_ASSET}\" | jq -r '.[0].binary.package.checksum // empty')\n\nif [[ ! \"${JRE_URL}\" =~ ^https:// ]] || [[ ! \"${JRE_SHA256}\" =~ ^[0-9a-f]{64}$ ]]; then\n    echo \"Could not resolve a verifiable Java runtime download.\"\n    exit 1\nfi\n\ncurl -fsSL -o /tmp/jre.tar.gz \"${JRE_URL}\"\n\nif ! echo \"${JRE_SHA256}  /tmp/jre.tar.gz\" | sha256sum -c -; then\n    echo \"Checksum mismatch for the Java runtime; aborting.\"\n    exit 1\nfi\n\nmkdir -p /tmp/jre\ntar -xzf /tmp/jre.tar.gz -C /tmp/jre --strip-components=1\nrm -f /tmp/jre.tar.gz\n\nFULL_VERSION=\"${MINECRAFT_VERSION}-${FORGE_VERSION}\"\necho \"Installing Forge ${FULL_VERSION}.\"\nINSTALLER_URL=\"https://maven.minecraftforge.net/net/minecraftforge/forge/${FULL_VERSION}/forge-${FULL_VERSION}-installer.jar\"\ncurl -fsSL -o forge-installer.jar \"${INSTALLER_URL}\"\n\n# Forge publishes no hash outside its Maven, so verify against the Maven\n# .sha1 sidecar; this catches corrupted or swapped downloads but not a\n# compromise of maven.minecraftforge.net itself.\nEXPECTED_SHA1=$(curl -fsSL \"${INSTALLER_URL}.sha1\" | tr -d '[:space:]')\n\nif [[ ! \"${EXPECTED_SHA1}\" =~ ^[0-9a-f]{40}$ ]] || ! echo \"${EXPECTED_SHA1}  forge-installer.jar\" | sha1sum -c -; then\n    echo \"Checksum verification failed for the Forge installer; aborting.\"\n    rm -f forge-installer.jar\n    exit 1\nfi\n\n/tmp/jre/bin/java -jar forge-installer.jar --installServer\nrm -f forge-installer.jar forge-installer.jar.log run.sh run.bat\n\nARGS_FILE=\"libraries/net/minecraftforge/forge/${FULL_VERSION}/unix_args.txt\"\nif [ -f \"${ARGS_FILE}\" ]; then\n    # 1.17 and newer: a fixed path keeps the startup command independent from the installed version.\n    cp \"${ARGS_FILE}\" unix_args.txt\n    touch user_jvm_args.txt\nelse\n    # Older Forge installs a runnable jar instead of an argument file.\n    rm -f unix_args.txt\n    LEGACY_JAR=$(ls forge-\"${FULL_VERSION}\"*.jar 2>/dev/null | grep -v installer | head -n 1 || true)\n    if [ -z \"${LEGACY_JAR}\" ]; then\n        echo \"The Forge installer produced neither unix_args.txt nor a server jar.\"\n        exit 1\n    fi\n    mv \"${LEGACY_JAR}\" \"${SERVER_JARFILE}\"\nfi\n\nmkdir -p mods\necho \"eula=true\" > eula.txt\n",
             "variables": [
                 {
                     "name": "Minecraft Version",
-                    "description": "Minecraft base version (e.g. 1.20.1).",
+                    "description": "Minecraft version (e.g. 1.20.1). Use \"latest\" for the newest version Forge supports.",
                     "env_variable": "MINECRAFT_VERSION",
-                    "default_value": "1.20.1",
+                    "default_value": "latest",
                     "user_viewable": true,
                     "user_editable": true,
                     "rules": "required|string|max:32",
@@ -155,12 +170,22 @@
                 },
                 {
                     "name": "Forge Version",
-                    "description": "Forge build for the selected Minecraft version (e.g. 47.2.20).",
+                    "description": "Forge build (e.g. 47.4.0), or \"recommended\" / \"latest\" for the promoted build.",
                     "env_variable": "FORGE_VERSION",
-                    "default_value": "47.2.20",
+                    "default_value": "recommended",
                     "user_viewable": true,
                     "user_editable": true,
                     "rules": "required|string|max:32",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Server Jar File",
+                    "description": "Jar name used by Forge versions before 1.17, which install a runnable jar.",
+                    "env_variable": "SERVER_JARFILE",
+                    "default_value": "server.jar",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|regex:/^([\\w\\d._-]+)(\\.jar)$/",
                     "field_type": "text"
                 }
             ]
@@ -176,7 +201,10 @@
             "docker_images": {
                 "Java 25": "ghcr.io/skyportsh/images:java_25",
                 "Java 21": "ghcr.io/skyportsh/images:java_21",
-                "Java 17": "ghcr.io/skyportsh/images:java_17"
+                "Java 17": "ghcr.io/skyportsh/images:java_17",
+                "Java 16": "ghcr.io/skyportsh/images:java_16",
+                "Java 11": "ghcr.io/skyportsh/images:java_11",
+                "Java 8": "ghcr.io/skyportsh/images:java_8"
             },
             "features": [
                 "eula"
@@ -332,7 +360,9 @@
             "docker_images": {
                 "Java 25": "ghcr.io/skyportsh/images:java_25",
                 "Java 21": "ghcr.io/skyportsh/images:java_21",
-                "Java 17": "ghcr.io/skyportsh/images:java_17"
+                "Java 17": "ghcr.io/skyportsh/images:java_17",
+                "Java 11": "ghcr.io/skyportsh/images:java_11",
+                "Java 8": "ghcr.io/skyportsh/images:java_8"
             },
             "features": [],
             "config_files": "{\"config.yml\":{\"parser\":\"file\",\"find\":{\"host:\":\"host: 0.0.0.0:{{server.build.default.port}}\",\"query_port:\":\"query_port: {{server.build.default.port}}\"}}}",
@@ -361,6 +391,55 @@
                     "user_viewable": true,
                     "user_editable": true,
                     "rules": "required|regex:/^(latest|\\d+)$/",
+                    "field_type": "text"
+                }
+            ]
+        },
+        {
+            "key": "minecraft-sponge",
+            "category": "minecraft",
+            "icon": "droplet",
+            "name": "Minecraft: Sponge",
+            "author": "skyport",
+            "description": "SpongeVanilla: the Sponge plugin API on a vanilla server. Latest recommended build by default.",
+            "startup": "java -Xms128M -Xmx{{SERVER_MEMORY}}M -Dterminal.jline=false -Dterminal.ansi=true -jar {{SERVER_JARFILE}}",
+            "docker_images": {
+                "Java 25": "ghcr.io/skyportsh/images:java_25",
+                "Java 21": "ghcr.io/skyportsh/images:java_21",
+                "Java 17": "ghcr.io/skyportsh/images:java_17",
+                "Java 16": "ghcr.io/skyportsh/images:java_16",
+                "Java 11": "ghcr.io/skyportsh/images:java_11",
+                "Java 8": "ghcr.io/skyportsh/images:java_8"
+            },
+            "features": [
+                "eula"
+            ],
+            "config_files": "{\"server.properties\":{\"parser\":\"properties\",\"find\":{\"server-ip\":\"0.0.0.0\",\"server-port\":\"{{server.build.default.port}}\",\"query.port\":\"{{server.build.default.port}}\"}}}",
+            "config_startup": "{\"done\":\")! For help, type\"}",
+            "config_logs": "{}",
+            "config_stop": "stop",
+            "install_container": "ghcr.io/skyportsh/installers:debian",
+            "install_entrypoint": "bash",
+            "install_script": "#!/bin/bash\nset -eo pipefail\n\napt update\napt install -y curl jq\n\ncd /mnt/server\n\nAPI=\"https://dl-api.spongepowered.org/v2/groups/org.spongepowered/artifacts/spongevanilla/versions\"\n\nif [ -z \"${SPONGE_VERSION}\" ] || [ \"${SPONGE_VERSION}\" == \"latest\" ]; then\n    SPONGE_VERSION=$(curl -fsSL \"${API}?recommended=true&limit=1\" | jq -r '.artifacts | keys_unsorted[0] // empty')\nfi\n\nif [[ ! \"${SPONGE_VERSION}\" =~ ^[A-Za-z0-9._-]+$ ]]; then\n    echo \"Could not resolve SpongeVanilla version ${SPONGE_VERSION}.\"\n    exit 1\nfi\n\n# Modern builds publish the runnable jar as \"universal\"; older ones as the unclassified jar.\nASSET=$(curl -fsSL \"${API}/${SPONGE_VERSION}\" | jq -c '[.assets[] | select(.extension == \"jar\" and (.classifier == \"universal\" or .classifier == \"\"))] | sort_by(.classifier != \"universal\") | .[0] // empty')\nDOWNLOAD_URL=$(echo \"${ASSET}\" | jq -r '.downloadUrl // empty')\nEXPECTED_SHA1=$(echo \"${ASSET}\" | jq -r '.sha1 // empty')\n\nif [[ ! \"${DOWNLOAD_URL}\" =~ ^https:// ]] || [[ ! \"${EXPECTED_SHA1}\" =~ ^[0-9a-f]{40}$ ]]; then\n    echo \"SpongeVanilla ${SPONGE_VERSION} has no verifiable server download.\"\n    exit 1\nfi\n\ncurl -fsSL -o \"${SERVER_JARFILE}\" \"${DOWNLOAD_URL}\"\n\n# Sponge's download API publishes the jar's SHA-1 alongside its Maven URL.\nif ! echo \"${EXPECTED_SHA1}  ${SERVER_JARFILE}\" | sha1sum -c -; then\n    echo \"Checksum mismatch for the SpongeVanilla jar; aborting.\"\n    rm -f \"${SERVER_JARFILE}\"\n    exit 1\nfi\n\necho \"eula=true\" > eula.txt\n",
+            "variables": [
+                {
+                    "name": "Server Jar File",
+                    "description": "Filename the server jar is saved to.",
+                    "env_variable": "SERVER_JARFILE",
+                    "default_value": "server.jar",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|regex:/^([\\w\\d._-]+)(\\.jar)$/",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Sponge Version",
+                    "description": "SpongeVanilla version (e.g. 1.21.10-17.0.0). Use \"latest\" for the newest recommended build.",
+                    "env_variable": "SPONGE_VERSION",
+                    "default_value": "latest",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|regex:/^([a-zA-Z0-9.\\-_]+)$/",
                     "field_type": "text"
                 }
             ]
@@ -623,6 +702,264 @@
             "variables": []
         },
         {
+            "key": "game-ark",
+            "category": "game",
+            "icon": "bone",
+            "name": "ARK: Survival Evolved",
+            "author": "skyport",
+            "description": "ARK: Survival Evolved dedicated server (app 376030) via SteamCMD. Save with the RCON command saveworld before stopping.",
+            "startup": "./ShooterGame/Binaries/Linux/ShooterGameServer {{SERVER_MAP}}?listen?SessionName=\"{{SESSION_NAME}}\"?ServerPassword={{ARK_PASSWORD}}?ServerAdminPassword={{ARK_ADMIN_PASSWORD}}?Port={{SERVER_PORT}}?RCONPort={{RCON_PORT}}?QueryPort={{QUERY_PORT}}?RCONEnabled=True?MaxPlayers={{MAX_PLAYERS}} -server -log {{ARGS}}",
+            "docker_images": {
+                "Source": "ghcr.io/skyportsh/games:source"
+            },
+            "features": [],
+            "config_files": "{}",
+            "config_startup": "{\"done\":\"Server has completed startup and is now advertising for join\"}",
+            "config_logs": "{}",
+            "config_stop": "^C",
+            "install_container": "ghcr.io/skyportsh/installers:debian",
+            "install_entrypoint": "bash",
+            "install_script": "#!/bin/bash\nset -eo pipefail\n\napt update\napt install -y curl tar lib32gcc-s1 lib32stdc++6\n\nmkdir -p /mnt/server/steamcmd /mnt/server/steamapps\ncd /mnt/server/steamcmd\n# The SteamCMD bootstrap archive has no published checksum from Valve; it is fetched\n# over HTTPS with --fail, and SteamCMD then validates the game files it installs.\ncurl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz\n\n# SteamCMD often fails on its first run while self-updating or before appinfo is cached, so prime and retry.\n./steamcmd.sh +quit || true\ninstalled=0\nfor attempt in 1 2 3; do\n    if ./steamcmd.sh +@sSteamCmdForcePlatformType linux +force_install_dir /mnt/server +login anonymous +app_info_update 1 +app_update 376030 validate +quit; then\n        installed=1\n        break\n    fi\n    echo \"SteamCMD attempt ${attempt} failed.\"\n    sleep 3\ndone\n\nif [ \"${installed}\" != \"1\" ]; then\n    exit 1\nfi\n\n# Dedicated servers load the Steam client library from ~/.steam/sdk{32,64}; HOME is /mnt/server at runtime.\nmkdir -p /mnt/server/.steam/sdk32 /mnt/server/.steam/sdk64\ncp -v linux32/steamclient.so /mnt/server/.steam/sdk32/steamclient.so\ncp -v linux64/steamclient.so /mnt/server/.steam/sdk64/steamclient.so\n",
+            "variables": [
+                {
+                    "name": "Server Password",
+                    "description": "Password players need to join. Leave empty for a public server.",
+                    "env_variable": "ARK_PASSWORD",
+                    "default_value": "",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "nullable|alpha_dash|between:1,100",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Admin Password",
+                    "description": "Password for admin commands and RCON.",
+                    "env_variable": "ARK_ADMIN_PASSWORD",
+                    "default_value": "PleaseChangeMe",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|alpha_dash|between:6,100",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Map",
+                    "description": "Map to load (TheIsland, TheCenter, Ragnarok, ...).",
+                    "env_variable": "SERVER_MAP",
+                    "default_value": "TheIsland",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|alpha_dash|max:32",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Session Name",
+                    "description": "Server name shown in the server browser.",
+                    "env_variable": "SESSION_NAME",
+                    "default_value": "A Skyport Hosted ARK Server",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|string|max:128",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Max Players",
+                    "description": "Maximum players allowed online at once.",
+                    "env_variable": "MAX_PLAYERS",
+                    "default_value": "20",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|integer|min:1|max:200",
+                    "field_type": "text"
+                },
+                {
+                    "name": "RCON Port",
+                    "description": "Port the RCON listener binds to.",
+                    "env_variable": "RCON_PORT",
+                    "default_value": "27020",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|integer|min:1024|max:65535",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Query Port",
+                    "description": "Steam query port.",
+                    "env_variable": "QUERY_PORT",
+                    "default_value": "27015",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|integer|min:1024|max:65535",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Extra Arguments",
+                    "description": "Extra command line arguments. -NoBattlEye disables BattlEye.",
+                    "env_variable": "ARGS",
+                    "default_value": "-NoBattlEye",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "nullable|string|max:255",
+                    "field_type": "text"
+                }
+            ]
+        },
+        {
+            "key": "game-cs2",
+            "category": "game",
+            "icon": "crosshair",
+            "name": "Counter-Strike 2",
+            "author": "skyport",
+            "description": "Counter-Strike 2 dedicated server (app 730) via SteamCMD, on the Steam Runtime. Set a Game Server Login Token for public listing.",
+            "startup": "./game/cs2.sh -dedicated -ip 0.0.0.0 -port {{SERVER_PORT}} -maxplayers {{MAX_PLAYERS}} +map {{SRCDS_MAP}} +sv_setsteamaccount {{STEAM_ACC}}",
+            "docker_images": {
+                "Steam Runtime": "ghcr.io/skyportsh/steamcmd:sniper"
+            },
+            "features": [],
+            "config_files": "{}",
+            "config_startup": "{\"done\":\"Connection to Steam servers successful\"}",
+            "config_logs": "{}",
+            "config_stop": "quit",
+            "install_container": "ghcr.io/skyportsh/installers:debian",
+            "install_entrypoint": "bash",
+            "install_script": "#!/bin/bash\nset -eo pipefail\n\napt update\napt install -y curl tar lib32gcc-s1 lib32stdc++6\n\nmkdir -p /mnt/server/steamcmd /mnt/server/steamapps\ncd /mnt/server/steamcmd\n# The SteamCMD bootstrap archive has no published checksum from Valve; it is fetched\n# over HTTPS with --fail, and SteamCMD then validates the game files it installs.\ncurl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz\n\n# SteamCMD often fails on its first run while self-updating or before appinfo is cached, so prime and retry.\n./steamcmd.sh +quit || true\ninstalled=0\nfor attempt in 1 2 3; do\n    if ./steamcmd.sh +@sSteamCmdForcePlatformType linux +force_install_dir /mnt/server +login anonymous +app_info_update 1 +app_update 730 validate +quit; then\n        installed=1\n        break\n    fi\n    echo \"SteamCMD attempt ${attempt} failed.\"\n    sleep 3\ndone\n\nif [ \"${installed}\" != \"1\" ]; then\n    exit 1\nfi\n\n# Dedicated servers load the Steam client library from ~/.steam/sdk{32,64}; HOME is /mnt/server at runtime.\nmkdir -p /mnt/server/.steam/sdk32 /mnt/server/.steam/sdk64\ncp -v linux32/steamclient.so /mnt/server/.steam/sdk32/steamclient.so\ncp -v linux64/steamclient.so /mnt/server/.steam/sdk64/steamclient.so\n",
+            "variables": [
+                {
+                    "name": "Map",
+                    "description": "Initial map to load.",
+                    "env_variable": "SRCDS_MAP",
+                    "default_value": "de_dust2",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|alpha_dash|max:64",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Max Players",
+                    "description": "Maximum number of players.",
+                    "env_variable": "MAX_PLAYERS",
+                    "default_value": "16",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|integer|min:1|max:64",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Game Server Login Token",
+                    "description": "Token from https://steamcommunity.com/dev/managegameservers (app 730). Needed to be listed publicly.",
+                    "env_variable": "STEAM_ACC",
+                    "default_value": "",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "nullable|alpha_num|size:32",
+                    "field_type": "text"
+                }
+            ]
+        },
+        {
+            "key": "game-insurgency",
+            "category": "game",
+            "icon": "shield",
+            "name": "Insurgency",
+            "author": "skyport",
+            "description": "Insurgency (2014) dedicated server (app 237410) via SteamCMD.",
+            "startup": "./srcds_run -game insurgency -console -port {{SERVER_PORT}} +map {{SRCDS_MAP}} +maxplayers {{MAX_PLAYERS}} +ip 0.0.0.0 -strictportbind -norestart",
+            "docker_images": {
+                "Source": "ghcr.io/skyportsh/games:source"
+            },
+            "features": [],
+            "config_files": "{}",
+            "config_startup": "{\"done\":\"gameserver Steam ID\"}",
+            "config_logs": "{}",
+            "config_stop": "quit",
+            "install_container": "ghcr.io/skyportsh/installers:debian",
+            "install_entrypoint": "bash",
+            "install_script": "#!/bin/bash\nset -eo pipefail\n\napt update\napt install -y curl tar lib32gcc-s1 lib32stdc++6\n\nmkdir -p /mnt/server/steamcmd /mnt/server/steamapps\ncd /mnt/server/steamcmd\n# The SteamCMD bootstrap archive has no published checksum from Valve; it is fetched\n# over HTTPS with --fail, and SteamCMD then validates the game files it installs.\ncurl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz\n\n# SteamCMD often fails on its first run while self-updating or before appinfo is cached, so prime and retry.\n./steamcmd.sh +quit || true\ninstalled=0\nfor attempt in 1 2 3; do\n    if ./steamcmd.sh +@sSteamCmdForcePlatformType linux +force_install_dir /mnt/server +login anonymous +app_info_update 1 +app_update 237410 validate +quit; then\n        installed=1\n        break\n    fi\n    echo \"SteamCMD attempt ${attempt} failed.\"\n    sleep 3\ndone\n\nif [ \"${installed}\" != \"1\" ]; then\n    exit 1\nfi\n\n# Dedicated servers load the Steam client library from ~/.steam/sdk{32,64}; HOME is /mnt/server at runtime.\nmkdir -p /mnt/server/.steam/sdk32 /mnt/server/.steam/sdk64\ncp -v linux32/steamclient.so /mnt/server/.steam/sdk32/steamclient.so\ncp -v linux64/steamclient.so /mnt/server/.steam/sdk64/steamclient.so\n",
+            "variables": [
+                {
+                    "name": "Map",
+                    "description": "Initial map to load.",
+                    "env_variable": "SRCDS_MAP",
+                    "default_value": "sinjar",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|regex:/^(\\w{1,32})$/",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Max Players",
+                    "description": "Maximum number of players.",
+                    "env_variable": "MAX_PLAYERS",
+                    "default_value": "32",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|integer|min:1|max:64",
+                    "field_type": "text"
+                }
+            ]
+        },
+        {
+            "key": "game-source-custom",
+            "category": "game",
+            "icon": "wrench",
+            "name": "Custom Source Engine Game",
+            "author": "skyport",
+            "description": "Any Source engine dedicated server SteamCMD can install anonymously: set its app id and game directory.",
+            "startup": "./srcds_run -game {{SRCDS_GAME}} -console -port {{SERVER_PORT}} +map {{SRCDS_MAP}} +maxplayers {{MAX_PLAYERS}} +ip 0.0.0.0 -strictportbind -norestart",
+            "docker_images": {
+                "Source": "ghcr.io/skyportsh/games:source"
+            },
+            "features": [],
+            "config_files": "{}",
+            "config_startup": "{\"done\":\"gameserver Steam ID\"}",
+            "config_logs": "{}",
+            "config_stop": "quit",
+            "install_container": "ghcr.io/skyportsh/installers:debian",
+            "install_entrypoint": "bash",
+            "install_script": "#!/bin/bash\nset -eo pipefail\n\napt update\napt install -y curl tar lib32gcc-s1 lib32stdc++6\n\nif [[ ! \"${SRCDS_APPID}\" =~ ^[0-9]{1,7}$ ]]; then\n    echo \"SRCDS_APPID must be a numeric Steam app id.\"\n    exit 1\nfi\n\nmkdir -p /mnt/server/steamcmd /mnt/server/steamapps\ncd /mnt/server/steamcmd\n# The SteamCMD bootstrap archive has no published checksum from Valve; it is fetched\n# over HTTPS with --fail, and SteamCMD then validates the game files it installs.\ncurl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz\n\n# SteamCMD often fails on its first run while self-updating or before appinfo is cached, so prime and retry.\n./steamcmd.sh +quit || true\ninstalled=0\nfor attempt in 1 2 3; do\n    if ./steamcmd.sh +@sSteamCmdForcePlatformType linux +force_install_dir /mnt/server +login anonymous +app_info_update 1 +app_update \"${SRCDS_APPID}\" validate +quit; then\n        installed=1\n        break\n    fi\n    echo \"SteamCMD attempt ${attempt} failed.\"\n    sleep 3\ndone\n\nif [ \"${installed}\" != \"1\" ]; then\n    exit 1\nfi\n\n# Dedicated servers load the Steam client library from ~/.steam/sdk{32,64}; HOME is /mnt/server at runtime.\nmkdir -p /mnt/server/.steam/sdk32 /mnt/server/.steam/sdk64\ncp -v linux32/steamclient.so /mnt/server/.steam/sdk32/steamclient.so\ncp -v linux64/steamclient.so /mnt/server/.steam/sdk64/steamclient.so\n",
+            "variables": [
+                {
+                    "name": "Steam App ID",
+                    "description": "Dedicated server app id (https://developer.valvesoftware.com/wiki/Dedicated_Servers_List).",
+                    "env_variable": "SRCDS_APPID",
+                    "default_value": "",
+                    "user_viewable": true,
+                    "user_editable": false,
+                    "rules": "required|numeric|digits_between:1,7",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Game Directory",
+                    "description": "Value passed to -game (e.g. cstrike, dod, hl2mp).",
+                    "env_variable": "SRCDS_GAME",
+                    "default_value": "",
+                    "user_viewable": true,
+                    "user_editable": false,
+                    "rules": "required|alpha_dash|between:1,100",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Map",
+                    "description": "Initial map to load.",
+                    "env_variable": "SRCDS_MAP",
+                    "default_value": "",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|alpha_dash|max:64",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Max Players",
+                    "description": "Maximum number of players.",
+                    "env_variable": "MAX_PLAYERS",
+                    "default_value": "24",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|integer|min:1|max:128",
+                    "field_type": "text"
+                }
+            ]
+        },
+        {
             "key": "runtime-nodejs",
             "category": "runtime",
             "icon": "terminal",
@@ -631,8 +968,9 @@
             "description": "Generic Node.js runtime. Provide an entrypoint file and any deps your app needs.",
             "startup": "/usr/local/bin/node /home/container/{{NODE_ENTRY}}",
             "docker_images": {
-                "Node 20": "ghcr.io/skyportsh/images:nodejs_20",
-                "Node 18": "ghcr.io/skyportsh/images:nodejs_18"
+                "Node 24": "ghcr.io/skyportsh/images:nodejs_24",
+                "Node 22": "ghcr.io/skyportsh/images:nodejs_22",
+                "Node 20": "ghcr.io/skyportsh/images:nodejs_20"
             },
             "features": [],
             "config_files": "{}",
@@ -664,8 +1002,9 @@
             "description": "Generic Python runtime. Provide a script and optional requirements.txt.",
             "startup": "python3 /home/container/{{PY_ENTRY}}",
             "docker_images": {
-                "Python 3.11": "ghcr.io/skyportsh/images:python_3.11",
-                "Python 3.10": "ghcr.io/skyportsh/images:python_3.10"
+                "Python 3.14": "ghcr.io/skyportsh/images:python_3.14",
+                "Python 3.13": "ghcr.io/skyportsh/images:python_3.13",
+                "Python 3.12": "ghcr.io/skyportsh/images:python_3.12"
             },
             "features": [],
             "config_files": "{}",
@@ -684,6 +1023,120 @@
                     "user_viewable": true,
                     "user_editable": true,
                     "rules": "required|string|max:128",
+                    "field_type": "text"
+                }
+            ]
+        },
+        {
+            "key": "voice-mumble",
+            "category": "voice",
+            "icon": "mic",
+            "name": "Mumble Server",
+            "author": "skyport",
+            "description": "Mumble (mumble-server) voice chat server. Settings live in murmur.ini.",
+            "startup": "mumble-server -fg -ini murmur.ini",
+            "docker_images": {
+                "Mumble": "ghcr.io/skyportsh/images:voice_mumble"
+            },
+            "features": [],
+            "config_files": "{\"murmur.ini\":{\"parser\":\"properties\",\"find\":{\"port\":\"{{server.build.default.port}}\",\"host\":\"0.0.0.0\"}}}",
+            "config_startup": "{\"done\":\"Server listening on\"}",
+            "config_logs": "{}",
+            "config_stop": "^C",
+            "install_container": "ghcr.io/skyportsh/installers:debian",
+            "install_entrypoint": "bash",
+            "install_script": "#!/bin/bash\nset -eo pipefail\n\ncd /mnt/server\n\nif [ -f murmur.ini ]; then\n    echo \"murmur.ini already exists; keeping it.\"\n    exit 0\nfi\n\n# An empty logfile makes mumble-server log to the console when run with -fg.\ncat > murmur.ini <<INI\ndatabase=/home/container/murmur.sqlite\nlogfile=\nhost=0.0.0.0\nport=64738\nusers=${MAX_USERS:-100}\nbandwidth=558000\nwelcometext=\"Welcome to this Mumble server, hosted with Skyport.\"\nserverpassword=\nINI\n",
+            "variables": [
+                {
+                    "name": "Max Users",
+                    "description": "Maximum users connected at once (written to murmur.ini on install).",
+                    "env_variable": "MAX_USERS",
+                    "default_value": "100",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|integer|min:1|max:10000",
+                    "field_type": "text"
+                }
+            ]
+        },
+        {
+            "key": "voice-teamspeak3",
+            "category": "voice",
+            "icon": "headphones",
+            "name": "TeamSpeak 3 Server",
+            "author": "skyport",
+            "description": "TeamSpeak 3 server (x86_64). Starting it accepts the TeamSpeak server license; the admin token is printed on first start.",
+            "startup": "./ts3server default_voice_port={{SERVER_PORT}} query_port={{QUERY_PORT}} filetransfer_ip=0.0.0.0 filetransfer_port={{FILE_TRANSFER}} query_protocols={{QUERY_PROTOCOLS}} query_ssh_port={{QUERY_SSH}} query_http_port={{QUERY_HTTP}} license_accepted=1",
+            "docker_images": {
+                "Debian": "ghcr.io/skyportsh/images:debian"
+            },
+            "features": [],
+            "config_files": "{}",
+            "config_startup": "{\"done\":\"listening on 0.0.0.0:\"}",
+            "config_logs": "{}",
+            "config_stop": "^C",
+            "install_container": "ghcr.io/skyportsh/installers:debian",
+            "install_entrypoint": "bash",
+            "install_script": "#!/bin/bash\nset -eo pipefail\n\napt update\napt install -y curl jq tar bzip2\n\ncd /mnt/server\n\nRELEASES=$(curl -fsSL https://teamspeak.com/versions/server.json)\nLATEST_VERSION=$(echo \"${RELEASES}\" | jq -r '.linux.x86_64.version // empty')\n\nif [ -z \"${TS_VERSION}\" ] || [ \"${TS_VERSION}\" == \"latest\" ]; then\n    TS_VERSION=\"${LATEST_VERSION}\"\nfi\n\nif [[ ! \"${TS_VERSION}\" =~ ^[0-9]+(\\.[0-9]+)+$ ]]; then\n    echo \"Could not resolve TeamSpeak version ${TS_VERSION}.\"\n    exit 1\nfi\n\nARCHIVE=\"teamspeak3-server_linux_amd64-${TS_VERSION}.tar.bz2\"\ncurl -fsSL -o \"/tmp/${ARCHIVE}\" \"https://files.teamspeak-services.com/releases/server/${TS_VERSION}/${ARCHIVE}\"\n\n# TeamSpeak publishes the SHA-256 of the current release only (versions/server.json);\n# an older, pinned version is fetched over HTTPS with --fail but has no upstream hash.\nif [ \"${TS_VERSION}\" == \"${LATEST_VERSION}\" ]; then\n    EXPECTED_SHA256=$(echo \"${RELEASES}\" | jq -r '.linux.x86_64.checksum // empty')\n    if [[ ! \"${EXPECTED_SHA256}\" =~ ^[0-9a-f]{64}$ ]] || ! echo \"${EXPECTED_SHA256}  /tmp/${ARCHIVE}\" | sha256sum -c -; then\n        echo \"Checksum verification failed for the TeamSpeak server; aborting.\"\n        exit 1\n    fi\nfi\n\ntar -xjf \"/tmp/${ARCHIVE}\" --strip-components=1\nrm -f \"/tmp/${ARCHIVE}\"\n",
+            "variables": [
+                {
+                    "name": "Server Version",
+                    "description": "TeamSpeak server version (e.g. 3.13.9), or \"latest\".",
+                    "env_variable": "TS_VERSION",
+                    "default_value": "latest",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|regex:/^(latest|[0-9]+(\\.[0-9]+)+)$/",
+                    "field_type": "text"
+                },
+                {
+                    "name": "File Transfer Port",
+                    "description": "Port for file transfers.",
+                    "env_variable": "FILE_TRANSFER",
+                    "default_value": "30033",
+                    "user_viewable": true,
+                    "user_editable": false,
+                    "rules": "required|integer|between:1025,65535",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Query Port",
+                    "description": "ServerQuery raw port.",
+                    "env_variable": "QUERY_PORT",
+                    "default_value": "10011",
+                    "user_viewable": true,
+                    "user_editable": false,
+                    "rules": "required|integer|between:1025,65535",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Query SSH Port",
+                    "description": "ServerQuery SSH port.",
+                    "env_variable": "QUERY_SSH",
+                    "default_value": "10022",
+                    "user_viewable": true,
+                    "user_editable": false,
+                    "rules": "required|integer|between:1025,65535",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Query HTTP Port",
+                    "description": "WebQuery HTTP port.",
+                    "env_variable": "QUERY_HTTP",
+                    "default_value": "10080",
+                    "user_viewable": true,
+                    "user_editable": false,
+                    "rules": "required|integer|between:1025,65535",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Query Protocols",
+                    "description": "Comma separated ServerQuery protocols (raw, ssh, http).",
+                    "env_variable": "QUERY_PROTOCOLS",
+                    "default_value": "raw,ssh",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|regex:/^((raw|ssh|http),?)+$/",
                     "field_type": "text"
                 }
             ]
