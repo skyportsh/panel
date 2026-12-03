@@ -141,13 +141,14 @@ pub async fn update(
     }
 
     if email_changed {
+        let previous_email = target.email.clone();
         update!(target {
             name: input.name,
             email: email,
             email_verified_at: None,
         })
         .await?;
-        user_sessions::revoke_all(target.id, None).await?;
+        user_sessions::revoke_all_for_email_change(target.id, None, &previous_email).await?;
         verification.send_link(&target).await?;
     } else {
         update!(target {

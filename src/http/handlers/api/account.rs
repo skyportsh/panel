@@ -99,13 +99,14 @@ pub async fn update(auth: ApiAuth, request: Request) -> laravel::Result<Response
             return Err(invalid("current_password", PASSWORD_MISMATCH));
         }
 
+        let previous_email = user.email.clone();
         update!(user {
             name: input.name,
             email: input.email,
             email_verified_at: None
         })
         .await?;
-        user_sessions::revoke_all(user.id, None).await?;
+        user_sessions::revoke_all_for_email_change(user.id, None, &previous_email).await?;
     } else {
         update!(user {
             name: input.name,

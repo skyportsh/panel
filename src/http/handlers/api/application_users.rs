@@ -247,7 +247,9 @@ pub async fn update(auth: ApiAuth, mut request: Request) -> laravel::Result<Resp
         })
         .await?;
     }
-    if email_changed || password.is_some() {
+    if email_changed {
+        user_sessions::revoke_all_for_email_change(user.id, None, &user.email).await?;
+    } else if password.is_some() {
         user_sessions::revoke_all(user.id, None).await?;
     }
     api_keys::flush_cache_for_user(user.id).await?;
