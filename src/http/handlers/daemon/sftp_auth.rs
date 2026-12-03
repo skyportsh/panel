@@ -5,7 +5,7 @@
 //! - only the node's daemon secret authenticates; the old callback-token auth is gone (d241d7b);
 //! - a node can only ask about servers on itself, and every failure answers the same body after
 //!   a password hash check, so a node can't use the panel as a password oracle (e791a6e);
-//! - failures are limited per node and source IP (`remote_ip` from skyportd), per email, per
+//! - failures are limited per node and peer IP (`request.ip()`), per email, per
 //!   node and username, and per user.
 
 use std::sync::OnceLock;
@@ -143,13 +143,9 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
         return Ok(message(StatusCode::UNAUTHORIZED, "Invalid daemon secret."));
     };
 
+    let source_ip = request.ip().to_string();
     let login: SftpLogin = request.validate().await?;
     let node_id = credential.node_id;
-    let source_ip = login
-        .remote_ip
-        .clone()
-        .filter(|ip| !ip.is_empty())
-        .unwrap_or_else(|| request.ip().to_string());
     let source_key = source_key(node_id, &source_ip);
 
     if let Some(response) = throttled(&source_key, source_limit()).await? {
