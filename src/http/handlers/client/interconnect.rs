@@ -1,6 +1,8 @@
 //! The interconnect page and its private networks (`ServerInterconnectController`). Viewing
 //! needs `settings.read`; managing needs the server's owner or an administrator.
 
+use std::collections::HashSet;
+
 use laravel::auth::Authenticated;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
@@ -9,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::server_summary;
 use crate::authorize_server_request;
-use crate::models::{Interconnect, Server, User};
+use crate::models::{Interconnect, Server, ServerUser, User};
 use crate::services::server_access;
 use crate::services::server_interconnects::{self, OWNER_ONLY};
 
@@ -20,6 +22,19 @@ fn server_entry(server: &Server) -> Value {
 pub async fn index(user: Authenticated<User>, server: Server) -> laravel::Result<Response> {
     server_access::authorize(&user, &server, Some("settings.read")).await?;
 
+    let can_manage = server_access::is_owner_or_admin(&user, &server);
+    let accessible_ids: HashSet<i64> = if can_manage {
+        HashSet::new()
+    } else {
+        ServerUser::query()
+            .filter(ServerUser::user_id.eq(user.id))
+            .get()
+            .await?
+            .into_iter()
+            .map(|subuser| subuser.server_id)
+            .collect()
+    };
+
     let mut interconnects = Vec::new();
     for interconnect in Interconnect::query()
         .filter(Interconnect::user_id.eq(server.user_id) & Interconnect::node_id.eq(server.node_id))
@@ -29,15 +44,22 @@ pub async fn index(user: Authenticated<User>, server: Server) -> laravel::Result
         .await?
     {
         let members = interconnect.servers().query().order_by(Server::id).get().await?;
+        let is_member = members.iter().any(|member| member.id == server.id);
+        if !can_manage && !is_member {
+            continue;
+        }
+        let visible_members: Vec<Value> = members
+            .iter()
+            .filter(|member| can_manage || member.id == server.id || accessible_ids.contains(&member.id))
+            .map(server_entry)
+            .collect();
         interconnects.push(json!({
             "id": interconnect.id,
             "name": interconnect.name,
-            "servers": members.iter().map(server_entry).collect::<Vec<_>>(),
-            "is_member": members.iter().any(|member| member.id == server.id),
+            "servers": visible_members,
+            "is_member": is_member,
         }));
     }
-
-    let can_manage = server_access::is_owner_or_admin(&user, &server);
     let eligible: Vec<Value> = if can_manage {
         Server::query()
             .filter(Server::user_id.eq(server.user_id) & Server::node_id.eq(server.node_id))

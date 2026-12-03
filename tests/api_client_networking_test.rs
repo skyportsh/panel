@@ -661,7 +661,20 @@ async fn interconnects_are_the_owners_on_the_node_with_their_members(app: Applic
         .token(&reader_token)
         .await
         .assert_ok()
-        .assert_json_count_at("data", 2);
+        .assert_json_count_at("data", 1)
+        .assert_json_path("data.0.attributes.id", mesh.id)
+        .assert_json_count_at("data.0.attributes.servers", 1)
+        .assert_json_path("data.0.attributes.servers.0.id", f.server.id);
+
+    let owner_scoped = issue(&f.owner, &["interconnect.read"], Some(vec![f.server.id])).await?;
+    app.get(api(&f, "/networking/interconnect"))
+        .token(&owner_scoped)
+        .await
+        .assert_ok()
+        .assert_json_count_at("data", 1)
+        .assert_json_path("data.0.attributes.id", mesh.id)
+        .assert_json_count_at("data.0.attributes.servers", 1)
+        .assert_json_path("data.0.attributes.servers.0.id", f.server.id);
 
     Ok(())
 }
@@ -844,6 +857,37 @@ async fn client_api_blocks_cross_server_interconnect_attach_and_detach_when_api_
         member_ids(&Interconnect::find_or_fail(id).await?).await?,
         vec![f.server.id]
     );
+
+    let other_only = interconnect(&f, "other-only", &[second.id]).await?;
+    app.post(api(&f, &format!("/networking/interconnect/{}/join", other_only.id)))
+        .token(&scoped)
+        .await
+        .assert_forbidden()
+        .assert_json_path(
+            "errors.0.detail",
+            "This API key is not authorized to access the target server.",
+        );
+    assert_eq!(member_ids(&other_only).await?, vec![second.id]);
+
+    let shared_mesh = interconnect(&f, "shared-mesh", &[f.server.id, second.id]).await?;
+    app.post(api(&f, &format!("/networking/interconnect/{}/leave", shared_mesh.id)))
+        .token(&scoped)
+        .await
+        .assert_forbidden()
+        .assert_json_path(
+            "errors.0.detail",
+            "This API key is not authorized to access the target server.",
+        );
+    app.delete(api(&f, &format!("/networking/interconnect/{}", shared_mesh.id)))
+        .token(&scoped)
+        .await
+        .assert_forbidden()
+        .assert_json_path(
+            "errors.0.detail",
+            "This API key is not authorized to access the target server.",
+        );
+    assert_eq!(member_ids(&shared_mesh).await?, vec![f.server.id, second.id]);
+
     http.assert_sent_count(1);
 
     Ok(())

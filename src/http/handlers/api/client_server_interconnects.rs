@@ -2,6 +2,8 @@
 //! over `services::server_interconnects`. Reading needs `settings.read` on the server; managing
 //! needs its owner or an admin.
 
+use std::collections::HashSet;
+
 use laravel::prelude::*;
 use laravel::routing::Params;
 use serde_json::json;
@@ -10,7 +12,7 @@ use super::resource;
 use super::resources::{interconnect_attributes, interconnect_servers};
 use super::server_access::{KEY_NOT_SCOPED, authorize_form_owner_or_admin, authorize_server_owner_or_admin};
 use super::support::{collection_response, empty_response, forbidden, not_found};
-use crate::models::{Interconnect, Server};
+use crate::models::{Interconnect, Server, ServerUser};
 use crate::services::api_key_authentication::ApiAuth;
 use crate::services::server_access;
 use crate::services::server_interconnects::{self, OWNER_ONLY};
@@ -33,14 +35,19 @@ fn ensure_owned(server: &Server, interconnect: &Interconnect) -> laravel::Result
     }
 }
 
-/// The interconnect with its servers, as `object`, with optional `meta`.
+/// The interconnect with its visible servers, as `object`, with optional `meta`.
 async fn respond(
+    auth: &ApiAuth,
     interconnect: &Interconnect,
     server: &Server,
     status: StatusCode,
     meta: Option<serde_json::Value>,
 ) -> laravel::Result<Response> {
-    let servers = interconnect_servers(interconnect).await?;
+    let servers: Vec<Server> = interconnect_servers(interconnect)
+        .await?
+        .into_iter()
+        .filter(|member| auth.key.allows_server(member.id))
+        .collect();
 
     Ok(resource(
         "interconnect",
@@ -51,7 +58,7 @@ async fn respond(
 }
 
 /// `GET /api/v1/client/servers/{server}/networking/interconnect`: the owner's interconnects on the
-/// server's node, by name, with their servers.
+/// server's node, by name, with their servers visible to both the API key and the user.
 pub async fn index(auth: ApiAuth, server: Server) -> laravel::Result<Response> {
     if !auth.key.allows_server(server.id) {
         return Err(forbidden(KEY_NOT_SCOPED));
@@ -63,18 +70,46 @@ pub async fn index(auth: ApiAuth, server: Server) -> laravel::Result<Response> {
     }
     server_access::authorize(&auth.user, &server, Some("settings.read")).await?;
 
+    let is_owner_or_admin = server_access::is_owner_or_admin(&auth.user, &server);
+    let accessible_ids: HashSet<i64> = if is_owner_or_admin {
+        HashSet::new()
+    } else {
+        ServerUser::query()
+            .filter(ServerUser::user_id.eq(auth.user.id))
+            .get()
+            .await?
+            .into_iter()
+            .map(|subuser| subuser.server_id)
+            .collect()
+    };
+
     let interconnects = Interconnect::query()
         .filter(Interconnect::user_id.eq(server.user_id) & Interconnect::node_id.eq(server.node_id))
         .order_by(Interconnect::name)
         .get()
         .await?;
-    let mut members = Vec::with_capacity(interconnects.len());
-    for interconnect in &interconnects {
-        members.push(interconnect_servers(interconnect).await?);
+    let mut visible = Vec::with_capacity(interconnects.len());
+    for interconnect in interconnects {
+        let all_members = interconnect_servers(&interconnect).await?;
+        let is_member = all_members.iter().any(|member| member.id == server.id);
+        if !is_owner_or_admin && !is_member {
+            continue;
+        }
+        let members: Vec<Server> = all_members
+            .into_iter()
+            .filter(|member| {
+                auth.key.allows_server(member.id)
+                    && (is_owner_or_admin || member.id == server.id || accessible_ids.contains(&member.id))
+            })
+            .collect();
+        if auth.key.allowed_servers.is_some() && !is_member && members.is_empty() {
+            continue;
+        }
+        visible.push((interconnect, members));
     }
 
     Ok(collection_response(
-        interconnects.iter().zip(members).collect::<Vec<_>>(),
+        visible,
         "interconnect",
         |(interconnect, servers)| interconnect_attributes(interconnect, Some(servers.as_slice()), Some(server.id)),
         None,
@@ -102,20 +137,36 @@ pub async fn store(auth: ApiAuth, server: Server, request: Request) -> laravel::
 
     let interconnect = server_interconnects::create(&server, &auth.user, &input.name).await?;
 
-    respond(&interconnect, &server, StatusCode::CREATED, None).await
+    respond(&auth, &interconnect, &server, StatusCode::CREATED, None).await
+}
+
+/// Ensures every current member of `interconnect` is within the API key's `allowed_servers` scope.
+async fn ensure_members_scoped(auth: &ApiAuth, interconnect: &Interconnect) -> laravel::Result<()> {
+    if auth.key.allowed_servers.is_none() {
+        return Ok(());
+    }
+    for member in interconnect_servers(interconnect).await? {
+        if !auth.key.allows_server(member.id) {
+            return Err(forbidden(TARGET_NOT_SCOPED));
+        }
+    }
+
+    Ok(())
 }
 
 /// The checks every membership change starts with: the key and the user may manage the server's
-/// interconnects with `permission`, and the interconnect is the owner's on the node.
+/// interconnects with `permission`, the interconnect is the owner's on the node, and every member
+/// server is within the API key's scope.
 async fn managed(
     auth: &ApiAuth,
     server: &Server,
     interconnect: i64,
     permission: &str,
 ) -> laravel::Result<Interconnect> {
-    let interconnect = find(interconnect).await?;
     authorize_server_owner_or_admin(auth, server, permission, Some(OWNER_ONLY))?;
+    let interconnect = find(interconnect).await?;
     ensure_owned(server, &interconnect)?;
+    ensure_members_scoped(auth, &interconnect).await?;
 
     Ok(interconnect)
 }
@@ -131,6 +182,7 @@ pub async fn join(
     let already_member = server_interconnects::join(&server, &auth.user, &interconnect).await?;
 
     respond(
+        &auth,
         &interconnect,
         &server,
         StatusCode::OK,
@@ -202,6 +254,7 @@ pub async fn add_server(
     let (already_member, _) = server_interconnects::add_server(&server, &auth.user, &interconnect, target.id).await?;
 
     respond(
+        &auth,
         &interconnect,
         &server,
         StatusCode::OK,

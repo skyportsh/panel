@@ -412,6 +412,7 @@ async fn subusers_cannot_manage_interconnects(app: Application) -> laravel::Resu
     let beta = beta(&f).await?;
     let subuser = subuser(&f, &["settings"]).await?;
     let shared = network(&f, "shared-net", &[f.server.id, beta.id]).await?;
+    network(&f, "other-net", &[beta.id]).await?;
 
     app.get(url(&f, ""))
         .acting_as(&subuser)
@@ -420,7 +421,11 @@ async fn subusers_cannot_manage_interconnects(app: Application) -> laravel::Resu
         .assert_inertia()
         .equals("canManage", false)
         .equals("isOwner", false)
-        .has_count("eligibleServers", 0);
+        .has_count("eligibleServers", 0)
+        .has_count("interconnects", 1)
+        .equals("interconnects.0.id", shared.id)
+        .has_count("interconnects.0.servers", 1)
+        .equals("interconnects.0.servers.0.id", f.server.id);
 
     app.post(url(&f, ""))
         .acting_as(&subuser)
