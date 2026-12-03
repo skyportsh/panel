@@ -1,3 +1,4 @@
+use laravel::config::Env;
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
 
@@ -9,6 +10,7 @@ use laravel::http::middleware::TrimStrings;
 use laravel::validation::PasswordRule;
 
 use crate::config::Skyport;
+use crate::config::php_env::PhpEnv;
 use crate::http::middleware::{
     HandleInertiaRequests, apply_app_settings, ensure_user_is_not_suspended, handle_appearance, record_user_activity,
     secure_headers,
@@ -17,7 +19,19 @@ use crate::models::User;
 use crate::routes;
 use crate::services::database_provisioner::{DatabaseProvisioner, MysqlProvisioner};
 
+/// The application, reading the process's environment and `.env`.
 pub fn configure() -> ApplicationBuilder {
+    configure_with_env(Env::from_process())
+}
+
+/// The application, reading `env`, with the PHP panel's values that the framework names
+/// differently translated first (`config::php_env`).
+pub fn configure_with_env(env: Env) -> ApplicationBuilder {
+    let php = PhpEnv::read(&env);
+    php.apply(builder().replace_env(env))
+}
+
+fn builder() -> ApplicationBuilder {
     Application::configure()
         .with_migrations(laravel::db::migrations!("database/migrations"))
         .with_schema(laravel::db::schema!("database/schema"))
@@ -61,8 +75,10 @@ pub fn configure() -> ApplicationBuilder {
 }
 
 /// Replaces the framework's `database` session and cache drivers with ones over the PHP panel's
-/// tables (see `crate::drivers`).
+/// tables, and adds the PHP panel's mail transports (see `crate::drivers`).
 fn register_drivers(app: &mut laravel::container::Registrar) {
+    crate::drivers::mail::register(app);
+
     app.sessions().extend("database", |app| async move {
         let config = &app.config().session;
         Ok(PhpSessionStore::new(config.connection.clone(), config.table.clone()))

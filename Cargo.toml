@@ -17,6 +17,9 @@ ciborium = "0.2"
 data-encoding = "2"
 hex = "0.4"
 hmac = "0.12"
+# SMTP and sendmail transports for the PHP panel's mailers (`drivers::mail`), over rustls with ring,
+# the provider the framework installs, and the system's certificate store.
+lettre = { version = "0.11.25", default-features = false, features = ["builder", "hostname", "smtp-transport", "sendmail-transport", "tokio1", "tokio1-rustls", "ring", "rustls-platform-verifier"] }
 mimalloc = "0.1"
 p256 = { version = "0.13", features = ["ecdsa", "pem"] }
 percent-encoding = "2"
@@ -33,6 +36,10 @@ thiserror = "2"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "rt-multi-thread"] }
 tracing = "0.1"
 url = "2"
+
+[dev-dependencies]
+# Reads `.env.example` the way the framework reads `.env` (`tests/php_env_test.rs`).
+dotenvy = "0.15"
 
 
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.

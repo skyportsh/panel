@@ -17,6 +17,7 @@ This document is for whoever ports the next area. Read it top to bottom once, th
 - [Routes and Wayfinder](#routes-and-wayfinder)
 - [Authentication](#authentication)
 - [Console commands](#console-commands)
+- [The PHP `.env`](#the-php-env)
 - [Known gaps and differences](#known-gaps-and-differences)
 - [Porting the remaining areas](#porting-the-remaining-areas)
 - [Route checklist](#route-checklist)
@@ -45,7 +46,9 @@ This document is for whoever ports the next area. Read it top to bottom once, th
 
 1. Keep `.env` as it is: `APP_KEY`, `APP_PREVIOUS_KEYS`, `APP_URL` and the `DB_*` variables are read
    the same way (`DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`,
-   `DB_PASSWORD`, or `DB_URL`).
+   `DB_PASSWORD`, or `DB_URL`), and so are the mail, log and driver variables (see
+   [the PHP `.env`](#the-php-env)). `tests/php_env_test.rs` boots the panel from `.env.example`
+   so this keeps holding.
 2. Build the front end (`npm run build`) and the panel (`cargo build --release`), then run
    `./target/release/skyport-panel migrate` (it finds nothing to run on an up-to-date database).
 3. **Everyone signs in again.** PHP sessions and remember-me cookies are PHP serializations the
@@ -126,9 +129,10 @@ with a comment there; anything else gets a test.
 ```
 src/
   app.rs                 Application builder: services, auth guard, routing, middleware stack
-  config/                Config sections: database (PHP's DB_* variables), cors, skyport (panel settings)
+  config/                Config sections: database (PHP's DB_* variables), mail (MAIL_*), cors, skyport
+                         (panel settings); php_env translates PHP's .env values before the framework reads them
   console/               Console commands and the schedule (see "Console commands")
-  drivers/               Session and cache stores over the PHP panel's tables
+  drivers/               Session and cache stores over the PHP panel's tables; smtp and sendmail mail transports
   http/
     handlers/            One module per PHP controller area: auth/*, settings/*, home
     middleware/          Ports of app/Http/Middleware, plus throttling and access guards
@@ -288,8 +292,8 @@ by a port of PHP's `sanitizeErrorMessage` (checked against PHP's own output in
 after a connection failure or a 5xx only. `--dry-run` prints the payload without sending. Tests
 fake the HTTP client and refuse stray requests. Differences from PHP: `php_version` is sent as
 `null`, and the recent errors come from the newest `storage/logs/laravel*.log`, which is either
-PHP's Monolog file or the Rust panel's `daily` channel (text or JSON lines; Rust only writes log
-files with `LOG_CHANNEL` including `daily`).
+PHP's Monolog file or the Rust panel's `daily` channel (text or JSON lines; Rust writes log files
+when `LOG_CHANNEL` includes `daily`, `single` or a `stack` of them, as PHP's default does).
 
 **Schedule**: `src/console/mod.rs` schedules `telemetry:report --event=heartbeat` daily, without
 overlapping (PHP's `routes/console.php`). As with PHP, run the scheduler from cron every minute:
@@ -301,10 +305,59 @@ overlapping (PHP's `routes/console.php`). As with PHP, run the scheduler from cr
 `without_overlapping` needs a cache store shared between processes (`CACHE_STORE=database`, as
 `environment:setup` writes).
 
-**Caveat:** `environment:setup` copies `.env.example`, which still carries PHP-only values the
-framework refuses at startup (`LOG_CHANNEL=stack`, `MAIL_MAILER=smtp`). Until `.env.example` is
-updated for the Rust panel, set `LOG_CHANNEL=stderr` (or `stderr,daily`) and a mailer the
-framework knows in the generated `.env`.
+`environment:setup` copies `.env.example` unchanged; the panel reads its PHP values as described
+in [the PHP `.env`](#the-php-env).
+
+## The PHP `.env`
+
+The framework names some drivers differently from PHP and has no SMTP transport. `app::configure`
+reads the environment (`app::configure_with_env` takes one, for tests), translates PHP's values
+before the framework reads them (`config::php_env`), and logs one line at startup saying what it
+translated (`Translated the PHP panel's .env: LOG_CHANNEL=stack (LOG_STACK=single) is daily`).
+A value that is neither PHP's nor the framework's stops the panel at startup with the supported
+values. A variable set to `null` reads as unset, in both panels.
+
+**Mail** (`config::mail`, transports in `drivers::mail`). `MAIL_MAILER` is one of:
+
+| Value | Sends with |
+| --- | --- |
+| `smtp` | SMTP (lettre over rustls, the system's certificates). `MAIL_URL` (`smtp://` or `smtps://`, with Symfony's `auto_tls`, `require_tls`, `verify_peer` and `local_domain` options) wins over `MAIL_SCHEME`, `MAIL_HOST` (`127.0.0.1`), `MAIL_PORT` (`2525`), `MAIL_USERNAME`, `MAIL_PASSWORD` and `MAIL_EHLO_DOMAIN` (default: `APP_URL`'s host). `MAIL_SCHEME=smtps` or port 465 is TLS from the first byte; otherwise STARTTLS when the server offers it, as PHP does. Laravel 10's `MAIL_ENCRYPTION` is read when `MAIL_SCHEME` isn't set (`ssl` is `smtps`, `tls` is `smtp`). The panel authenticates only when a username is set. Connecting and each reply time out after 30 seconds. |
+| `sendmail` | The program in `MAIL_SENDMAIL_PATH` (`/usr/sbin/sendmail -bs -i`), run as `<program> -i -f <from> -- <recipients>` with the message on standard input: the other arguments, including `-bs`, are ignored. |
+| `log`, `array` | Nothing: the mail is written to the log. |
+| `ses`, `ses-v2` | Amazon SES (the framework's `ses` transport). |
+| `resend` | Resend (`RESEND_API_KEY`). |
+| `failover` | `smtp`, then `log`, as in PHP's `config/mail.php`. |
+
+PHP's `mailgun`, `postmark` and `roundrobin` aren't supported. `MAIL_FROM_ADDRESS` and
+`MAIL_FROM_NAME` are read as in PHP.
+
+**Logs**. `LOG_CHANNEL` takes PHP's and the framework's channel names, comma-separated:
+
+| PHP channel | Rust channel |
+| --- | --- |
+| `stack` | The channels in `LOG_STACK` (default `single`), each translated |
+| `single`, `daily`, `emergency` | `daily`: `storage/logs/laravel.<date>.log`, `LOG_DAILY_DAYS` days (14) |
+| `stderr`, `errorlog`, `syslog` | `stderr` |
+| `null` | none |
+| `slack`, `papertrail` | left out, with a warning at startup |
+
+So the PHP default (`stack` of `single`) keeps writing to `storage/logs`, where `telemetry:report`
+finds recent errors. `LOG_LEVEL` takes PHP's levels (`notice`, `warning`, `critical`, `alert`,
+`emergency` map to the nearest); `RUST_LOG` wins over it. `LOG_DEPRECATIONS_CHANNEL` is ignored:
+the Rust panel logs no PHP deprecations. An unset `LOG_CHANNEL` means `stderr` (PHP: `stack`).
+
+**Drivers**. `CACHE_STORE=array` is `memory` and `file` is `database` (no file store);
+`SESSION_DRIVER=array` is `memory`; `QUEUE_CONNECTION=deferred` or `background` is `sync`;
+`BROADCAST_CONNECTION=log` and `null` work as in PHP. `REDIS_HOST`, `REDIS_PORT`, `REDIS_USERNAME`
+and `REDIS_PASSWORD` become `REDIS_URL` when it isn't set. Unset, `CACHE_STORE` and
+`SESSION_DRIVER` take the framework's defaults (`memory`, `cookie`) rather than PHP's
+(`database`); `.env.example` and `environment:setup` always set them.
+
+**Not read by the Rust panel** (harmless, left in `.env`): `APP_LOCALE`, `APP_FALLBACK_LOCALE`,
+`APP_FAKER_LOCALE`, `APP_MAINTENANCE_DRIVER`, `PHP_CLI_SERVER_WORKERS`, `HASH_DRIVER` and
+`ARGON_*` (the panel writes bcrypt and verifies PHP's hashes, see
+[goals](#goals-and-compatibility-promises)), `MEMCACHED_HOST`, `REDIS_CLIENT`,
+`LOG_DEPRECATIONS_CHANNEL` and `VITE_APP_NAME` (used by `npm run build`).
 
 ## Known gaps and differences
 
