@@ -453,17 +453,18 @@ async fn admins_choose_who_must_use_two_factor(app: Application) -> laravel::Res
 
     app.patch("/admin/settings")
         .acting_as(&admin)
-        .form(form("all"))
-        .await
-        .assert_session_has("success", "Settings updated.");
-    assert_eq!(app_settings::current().await?.two_factor_requirement(), "all");
-
-    app.patch("/admin/settings")
-        .acting_as(&admin)
         .from("/admin/settings")
         .form(form("sometimes"))
         .await
         .assert_redirect_back_with_errors(&["two_factor_requirement"]);
+
+    // Saved last: from here on this admin, who has no 2FA, is sent to set it up.
+    app.patch("/admin/settings")
+        .acting_as(&admin)
+        .form(form("all"))
+        .await
+        .assert_session_has("success", "Settings updated.");
+    assert_eq!(app_settings::current().await?.two_factor_requirement(), "all");
 
     Ok(())
 }
