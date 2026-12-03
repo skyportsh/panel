@@ -4,6 +4,7 @@
 //! secret (which authenticates its calls to the panel) and a callback token (which authenticates
 //! the panel's calls to it). Only SHA-256 hashes of the token and the secret are stored.
 
+use laravel::db;
 use laravel::model::{create, update};
 use laravel::time::{Timestamp, ToSpan};
 use serde_json::{Value, json};
@@ -89,48 +90,66 @@ pub async fn issue(node: &mut Node) -> laravel::Result<IssuedToken> {
 /// Trades a valid, unused, unexpired enrollment token for the daemon's credentials. The inner
 /// error is the message skyportd shows (a `422`).
 pub async fn enroll(enrollment: &Enrollment<'_>) -> laravel::Result<Result<Value, String>> {
-    let credential =
-        NodeCredential::first_where(NodeCredential::enrollment_token_hash.eq(sha256_hex(enrollment.token.as_bytes())))
-            .await?;
-    let Some(mut credential) = credential else {
-        return Ok(Err("The enrollment token is invalid.".to_owned()));
-    };
-    let Some(mut node) = Node::find(credential.node_id).await? else {
-        return Ok(Err("The enrollment token is invalid.".to_owned()));
-    };
+    let token_hash = sha256_hex(enrollment.token.as_bytes());
+    let enrolled = db::transaction(async |_tx| {
+        let Some(mut credential) = NodeCredential::query()
+            .filter(NodeCredential::enrollment_token_hash.eq(token_hash))
+            .lock_for_update()
+            .first()
+            .await?
+        else {
+            return Ok(Err("The enrollment token is invalid.".to_owned()));
+        };
+        let Some(mut node) = Node::query()
+            .filter(Node::id.eq(credential.node_id))
+            .lock_for_update()
+            .first()
+            .await?
+        else {
+            return Ok(Err("The enrollment token is invalid.".to_owned()));
+        };
 
-    let now = laravel::now().timestamp();
-    if credential
-        .enrollment_expires_at
-        .is_none_or(|expires_at| expires_at < now)
-    {
-        return Ok(Err("The enrollment token has expired.".to_owned()));
-    }
-    if credential.enrollment_used_at.is_some() {
-        return Ok(Err("The enrollment token has already been used.".to_owned()));
-    }
-    if let Err(message) = panel_version::ensure_compatible(enrollment.protocol_version) {
-        return Ok(Err(message));
-    }
+        let now = laravel::now().timestamp();
+        if credential
+            .enrollment_expires_at
+            .is_none_or(|expires_at| expires_at < now)
+        {
+            return Ok(Err("The enrollment token has expired.".to_owned()));
+        }
+        if credential.enrollment_used_at.is_some() {
+            return Ok(Err("The enrollment token has already been used.".to_owned()));
+        }
+        if let Err(message) = panel_version::ensure_compatible(enrollment.protocol_version) {
+            return Ok(Err(message));
+        }
 
-    let secret = random::alphanumeric(64);
-    let callback_token = random::alphanumeric(64);
-    let daemon_uuid = resolve_daemon_uuid(enrollment.uuid, &node);
+        let secret = random::alphanumeric(64);
+        let callback_token = random::alphanumeric(64);
+        let daemon_uuid = resolve_daemon_uuid(enrollment.uuid, &node);
 
-    update!(credential {
-        enrollment_used_at: now,
-        daemon_secret_hash: sha256_hex(secret.as_bytes()),
-        daemon_secret_issued_at: now,
-        daemon_callback_token: callback_token.as_str(),
+        update!(credential {
+            enrollment_used_at: now,
+            daemon_secret_hash: sha256_hex(secret.as_bytes()),
+            daemon_secret_issued_at: now,
+            daemon_callback_token: callback_token.as_str(),
+        })
+        .await?;
+        update!(node {
+            status: "online",
+            daemon_uuid: daemon_uuid.as_str(),
+            daemon_version: enrollment.version,
+            enrolled_at: now,
+        })
+        .await?;
+
+        Ok(Ok((node, secret, callback_token, daemon_uuid, now)))
     })
     .await?;
-    update!(node {
-        status: "online",
-        daemon_uuid: daemon_uuid.as_str(),
-        daemon_version: enrollment.version,
-        enrolled_at: now,
-    })
-    .await?;
+
+    let (node, secret, callback_token, daemon_uuid, now) = match enrolled {
+        Ok(values) => values,
+        Err(message) => return Ok(Err(message)),
+    };
 
     Ok(Ok(json!({
         "configuration": configuration_payload(&node).await?,
