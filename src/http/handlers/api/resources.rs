@@ -145,3 +145,112 @@ pub fn workflow_attributes(workflow: &Workflow) -> Value {
         "updated_at": iso8601_opt(workflow.updated_at.as_ref()),
     })
 }
+
+/// `LocationResource::transform`, with `nodes_count` when it's given (`withCount('nodes')`).
+pub fn location_attributes(location: &crate::models::Location, nodes_count: Option<u64>) -> Value {
+    let mut attributes = json!({
+        "id": location.id,
+        "name": location.name,
+        "country": location.country,
+        "created_at": iso8601_opt(location.created_at.as_ref()),
+        "updated_at": iso8601_opt(location.updated_at.as_ref()),
+    });
+    if let Some(count) = nodes_count {
+        attributes["nodes_count"] = json!(count);
+    }
+    attributes
+}
+
+/// `AllocationResource::transform` for an allocation whose `server` relation (the server using it
+/// as its primary) was loaded: it counts as assigned when it has a `server_id` or such a server.
+pub fn loaded_allocation_attributes(allocation: &crate::models::Allocation, is_primary_of_a_server: bool) -> Value {
+    let mut attributes = super::server_resources::allocation_attributes(allocation, None);
+    attributes["is_assigned"] = json!(allocation.server_id.is_some() || is_primary_of_a_server);
+    attributes
+}
+
+/// What a node resource shows besides its columns, as PHP decides by what it loaded.
+#[derive(Default)]
+pub struct NodeExtras<'a> {
+    pub servers_count: Option<u64>,
+    pub allocations_count: Option<u64>,
+    pub location: Option<&'a crate::models::Location>,
+    /// The node's allocations, each with whether a server uses it as its primary.
+    pub allocations: Option<Vec<(&'a crate::models::Allocation, bool)>>,
+}
+
+/// `NodeResource::transform`. The allocations are sorted by port.
+pub fn node_attributes(node: &crate::models::Node, extras: NodeExtras<'_>) -> Value {
+    let status = crate::http::handlers::admin::nodes::connection_status(node);
+    let mut attributes = json!({
+        "id": node.id,
+        "location_id": node.location_id,
+        "name": node.name,
+        "fqdn": node.fqdn,
+        "daemon_port": node.daemon_port,
+        "sftp_port": node.sftp_port,
+        "use_ssl": node.use_ssl,
+        "status": node.status,
+        "connection_status": status,
+        "online": status == "online",
+        "daemon_uuid": node.daemon_uuid,
+        "daemon_version": node.daemon_version,
+        "enrolled_at": iso8601_opt(node.enrolled_at.as_ref()),
+        "last_seen_at": iso8601_opt(node.last_seen_at.as_ref()),
+        "created_at": iso8601_opt(node.created_at.as_ref()),
+        "updated_at": iso8601_opt(node.updated_at.as_ref()),
+    });
+    if let Some(count) = extras.servers_count {
+        attributes["servers_count"] = json!(count);
+    }
+    if let Some(count) = extras.allocations_count {
+        attributes["allocations_count"] = json!(count);
+    }
+    if let Some(location) = extras.location {
+        attributes["location"] = location_attributes(location, None);
+    }
+    if let Some(mut allocations) = extras.allocations {
+        allocations.sort_by_key(|(allocation, _)| allocation.port);
+        attributes["allocations"] = allocations
+            .into_iter()
+            .map(|(allocation, primary)| loaded_allocation_attributes(allocation, primary))
+            .collect();
+    }
+    attributes
+}
+
+/// What a user resource shows besides its columns (`withCount`, `include=api_keys`).
+#[derive(Default)]
+pub struct UserExtras<'a> {
+    pub servers_count: Option<u64>,
+    pub api_keys_count: Option<u64>,
+    pub api_keys: Option<&'a [crate::models::ApiKey]>,
+}
+
+/// `UserResource::transform` with the counts and keys the query loaded.
+pub fn application_user_attributes(user: &crate::models::User, extras: UserExtras<'_>) -> Value {
+    let mut attributes = super::user_attributes(user);
+    if let Some(count) = extras.servers_count {
+        attributes["servers_count"] = json!(count);
+    }
+    if let Some(count) = extras.api_keys_count {
+        attributes["api_keys_count"] = json!(count);
+    }
+    if let Some(keys) = extras.api_keys {
+        attributes["api_keys"] = keys
+            .iter()
+            .map(|key| {
+                json!({
+                    "id": key.id,
+                    "type": key.r#type,
+                    "identifier": key.identifier,
+                    "masked_token": key.masked_token(),
+                    "name": key.name,
+                    "is_active": key.is_active(),
+                    "last_used_at": iso8601_opt(key.last_used_at.as_ref()),
+                })
+            })
+            .collect();
+    }
+    attributes
+}

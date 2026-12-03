@@ -4,6 +4,13 @@
 
 pub mod account;
 pub mod account_api_keys;
+pub mod application_activity;
+pub mod application_api_keys;
+pub mod application_locations;
+pub mod application_nodes;
+pub mod application_overview;
+pub mod application_settings;
+pub mod application_users;
 pub mod client;
 pub mod client_server_allocations;
 pub mod client_server_backups;

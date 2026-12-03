@@ -5,6 +5,10 @@ use laravel::routing::Router;
 
 use crate::http::handlers::api::{account, account_api_keys, client, client_server_files, client_servers, docs};
 use crate::http::handlers::api::{
+    application_activity, application_api_keys, application_locations, application_nodes, application_overview,
+    application_settings, application_users,
+};
+use crate::http::handlers::api::{
     client_server_allocations, client_server_backups, client_server_databases, client_server_firewall,
     client_server_interconnects, client_server_settings, client_server_users, client_server_workflows,
 };
@@ -309,6 +313,122 @@ pub fn routes(route: &mut Router) {
             .prefix("/application")
             .middleware(AuthenticateApiKey::application())
             .middleware(record_api_activity)
-            .group(|_route| {});
+            .group(|route| {
+                route
+                    .get("/overview", application_overview::show)
+                    .middleware(RequireApiPermission::any(&["admin.overview.read"]));
+                route.get("/permissions", application_overview::permissions);
+                route
+                    .get("/users", application_users::index)
+                    .middleware(RequireApiPermission::any(&["admin.users.read"]));
+                route
+                    .post("/users", application_users::store)
+                    .middleware(RequireApiPermission::any(&["admin.users.create"]));
+                route
+                    .delete("/users/bulk", application_users::bulk_destroy)
+                    .middleware(RequireApiPermission::any(&["admin.users.delete"]));
+                route
+                    .get("/users/{user}", application_users::show)
+                    .middleware(RequireApiPermission::any(&["admin.users.read"]));
+                route
+                    .patch("/users/{user}", application_users::update)
+                    .middleware(RequireApiPermission::any(&["admin.users.update"]));
+                route
+                    .post("/users/{user}/suspend", application_users::suspend)
+                    .middleware(RequireApiPermission::any(&["admin.users.suspend"]));
+                route
+                    .post("/users/{user}/unsuspend", application_users::unsuspend)
+                    .middleware(RequireApiPermission::any(&["admin.users.suspend"]));
+                route
+                    .delete("/users/{user}", application_users::destroy)
+                    .middleware(RequireApiPermission::any(&["admin.users.delete"]));
+                route
+                    .get("/locations", application_locations::index)
+                    .middleware(RequireApiPermission::any(&["admin.locations.read"]));
+                route
+                    .post("/locations", application_locations::store)
+                    .middleware(RequireApiPermission::any(&["admin.locations.create"]));
+                route
+                    .delete("/locations/bulk", application_locations::bulk_destroy)
+                    .middleware(RequireApiPermission::any(&["admin.locations.delete"]));
+                route
+                    .get("/locations/{location}", application_locations::show)
+                    .middleware(RequireApiPermission::any(&["admin.locations.read"]));
+                route
+                    .patch("/locations/{location}", application_locations::update)
+                    .middleware(RequireApiPermission::any(&["admin.locations.update"]));
+                route
+                    .delete("/locations/{location}", application_locations::destroy)
+                    .middleware(RequireApiPermission::any(&["admin.locations.delete"]));
+                route
+                    .get("/nodes", application_nodes::index)
+                    .middleware(RequireApiPermission::any(&["admin.nodes.read"]));
+                route
+                    .post("/nodes", application_nodes::store)
+                    .middleware(RequireApiPermission::any(&["admin.nodes.create"]));
+                route
+                    .delete("/nodes/bulk", application_nodes::bulk_destroy)
+                    .middleware(RequireApiPermission::any(&["admin.nodes.delete"]));
+                route
+                    .get("/nodes/{node}", application_nodes::show)
+                    .middleware(RequireApiPermission::any(&["admin.nodes.read"]));
+                route
+                    .patch("/nodes/{node}", application_nodes::update)
+                    .middleware(RequireApiPermission::any(&["admin.nodes.update"]));
+                route
+                    .delete("/nodes/{node}", application_nodes::destroy)
+                    .middleware(RequireApiPermission::any(&["admin.nodes.delete"]));
+                route
+                    .post(
+                        "/nodes/{node}/configuration-token",
+                        application_nodes::configuration_token,
+                    )
+                    .middleware(RequireApiPermission::any(&["admin.nodes.configure"]));
+                route
+                    .get("/nodes/{node}/allocations", application_nodes::allocations)
+                    .middleware(RequireApiPermission::any(&["admin.allocations.read"]));
+                route
+                    .post("/nodes/{node}/allocations", application_nodes::store_allocations)
+                    .middleware(RequireApiPermission::any(&["admin.allocations.create"]));
+                route
+                    .delete(
+                        "/nodes/{node}/allocations/bulk",
+                        application_nodes::bulk_destroy_allocations,
+                    )
+                    .middleware(RequireApiPermission::any(&["admin.allocations.delete"]));
+                route
+                    .delete(
+                        "/nodes/{node}/allocations/{allocation}",
+                        application_nodes::destroy_allocation,
+                    )
+                    .middleware(RequireApiPermission::any(&["admin.allocations.delete"]));
+                route
+                    .get("/activity", application_activity::index)
+                    .middleware(RequireApiPermission::any(&["admin.activity.read"]));
+                route
+                    .get("/settings", application_settings::show)
+                    .middleware(RequireApiPermission::any(&["admin.settings.read"]));
+                route
+                    .patch("/settings", application_settings::update)
+                    .middleware(RequireApiPermission::any(&["admin.settings.update"]));
+                route
+                    .get("/api-keys", application_api_keys::index)
+                    .middleware(RequireApiPermission::any(&["admin.api_keys.read"]));
+                route
+                    .post("/api-keys", application_api_keys::store)
+                    .middleware(RequireApiPermission::any(&["admin.api_keys.create"]));
+                route
+                    .delete("/api-keys/bulk", application_api_keys::bulk_destroy)
+                    .middleware(RequireApiPermission::any(&["admin.api_keys.delete"]));
+                route
+                    .get("/api-keys/{apiKey}", application_api_keys::show)
+                    .middleware(RequireApiPermission::any(&["admin.api_keys.read"]));
+                route
+                    .patch("/api-keys/{apiKey}", application_api_keys::update)
+                    .middleware(RequireApiPermission::any(&["admin.api_keys.update"]));
+                route
+                    .delete("/api-keys/{apiKey}", application_api_keys::destroy)
+                    .middleware(RequireApiPermission::any(&["admin.api_keys.delete"]));
+            });
     });
 }

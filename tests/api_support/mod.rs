@@ -149,3 +149,36 @@ pub async fn foreign_fixture() -> laravel::Result<Fixture> {
         server,
     })
 }
+
+/// Issues an Application key for the admin `user` with `permissions`.
+pub async fn application_key(user: &User, permissions: &[&str]) -> laravel::Result<(ApiKey, String)> {
+    Ok(api_keys::create(
+        user,
+        ApiKey::TYPE_APPLICATION,
+        NewApiKey {
+            name: "Application key".to_owned(),
+            permissions: permissions.iter().map(|permission| (*permission).to_owned()).collect(),
+            ..NewApiKey::default()
+        },
+    )
+    .await?
+    .expect("the key is valid"))
+}
+
+/// `/api/v1/application{path}`.
+pub fn app_api(path: &str) -> String {
+    format!("/api/v1/application{path}")
+}
+
+/// The `source.field` of every error in an API error body.
+pub fn error_fields(body: &serde_json::Value) -> Vec<String> {
+    body["errors"]
+        .as_array()
+        .map(|errors| {
+            errors
+                .iter()
+                .filter_map(|error| error["source"]["field"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}

@@ -13,6 +13,25 @@ pub const fn protocol() -> u32 {
     PROTOCOL_VERSION
 }
 
+/// The short commit hash of the checkout the panel runs from (`git rev-parse --short HEAD` in
+/// the working directory), or `unknown`. Read once per process.
+pub fn commit() -> String {
+    static COMMIT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    COMMIT
+        .get_or_init(|| {
+            std::process::Command::new("git")
+                .args(["rev-parse", "--short", "HEAD"])
+                .stderr(std::process::Stdio::null())
+                .output()
+                .ok()
+                .filter(|output| output.status.success())
+                .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+                .filter(|commit| !commit.is_empty())
+                .unwrap_or_else(|| "unknown".to_owned())
+        })
+        .clone()
+}
+
 /// Why a daemon speaking another protocol version is refused. skyportd treats a message containing
 /// "isn't compatible with Skyport panel" as fatal, so keep the wording.
 pub fn incompatible_message() -> String {
