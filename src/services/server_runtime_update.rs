@@ -92,14 +92,14 @@ pub async fn record(
     // PHP writes the status as sent, which is NULL when a callback carries neither a transfer, a
     // backup nor a status; the column is NOT NULL, so such a callback leaves it unchanged.
     match &update.status {
-        Some(status) => {
+        Some(status) if !server.is_transferring() => {
             update!(server {
                 last_error: update.last_error.clone(),
                 status: status.as_str(),
             })
             .await?;
         }
-        None => {
+        _ => {
             update!(server {
                 last_error: update.last_error.clone(),
             })

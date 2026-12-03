@@ -14,9 +14,13 @@ pub type FilesResult = laravel::Result<Result<Map<String, Value>, String>>;
 
 const FAILED: &str = "The daemon could not complete the filesystem request.";
 const NOT_AVAILABLE: &str = "The filesystem is not available for this server yet.";
+const TRANSFERRING: &str = "This server is being transferred to another node. Filesystem actions are unavailable until the transfer completes.";
 const UPLOAD_FAILED: &str = "The file could not be uploaded to the server.";
 
 async fn daemon_for(server: &Server) -> laravel::Result<Result<DaemonClient, String>> {
+    if server.is_transferring() {
+        return Ok(Err(TRANSFERRING.to_owned()));
+    }
     match DaemonClient::for_server(server).await {
         Ok(daemon) => Ok(Ok(daemon)),
         Err(DaemonError::Other(error)) => Err(error),

@@ -207,6 +207,7 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
         return Ok(denied());
     };
     let has_access = !user.is_suspended()
+        && !server.is_transferring()
         && (user.is_admin
             || server.user_id == user.id
             || server_user
