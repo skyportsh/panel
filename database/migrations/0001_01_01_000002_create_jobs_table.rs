@@ -1,6 +1,6 @@
 //! Mirrors `0001_01_01_000002_create_jobs_table.php`. The Rust panel runs no queued jobs
 //! (`QUEUE_CONNECTION=sync`); the tables exist so the schema matches the PHP panel's.
-use laravel::db::AnyTransaction;
+use laravel::db::{AnyTransaction, Driver};
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.schema()
@@ -33,6 +33,28 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.integer("finished_at").nullable();
         })
         .await?;
+
+    if tx.driver() == Driver::Sqlite {
+        // The schema builder writes `current_timestamp`; PHP's SQLite schema has
+        // `CURRENT_TIMESTAMP`, which SQLite keeps as written.
+        tx.query(
+            r#"CREATE TABLE "failed_jobs"(
+  "id" integer primary key autoincrement not null,
+  "uuid" varchar not null,
+  "connection" text not null,
+  "queue" text not null,
+  "payload" text not null,
+  "exception" text not null,
+  "failed_at" datetime not null default CURRENT_TIMESTAMP
+)"#,
+        )
+        .statement()
+        .await?;
+        tx.query(r#"CREATE UNIQUE INDEX "failed_jobs_uuid_unique" on "failed_jobs"("uuid")"#)
+            .statement()
+            .await?;
+        return Ok(());
+    }
 
     tx.schema()
         .create("failed_jobs", |table| {

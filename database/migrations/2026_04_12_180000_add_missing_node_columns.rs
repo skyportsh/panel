@@ -1,4 +1,4 @@
-use laravel::db::AnyTransaction;
+use laravel::db::{AnyTransaction, Driver};
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     if !tx.schema().has_column("node_credentials", "daemon_callback_token").await? {
@@ -31,6 +31,17 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
                 _ => {
                     table.string(column).nullable().after(after);
                 }
+            })
+            .await?;
+    }
+
+    // PHP's SQLite installs load `database/schema/sqlite-schema.sql`, which has a unique index on
+    // `daemon_uuid` that the PHP migrations don't create on MySQL/MariaDB and PostgreSQL. A SQLite
+    // database migrated from scratch gets it too, so it matches one built from the dump.
+    if tx.driver() == Driver::Sqlite && !tx.schema().has_index("nodes", "nodes_daemon_uuid_unique").await? {
+        tx.schema()
+            .alter("nodes", |table| {
+                table.unique("daemon_uuid");
             })
             .await?;
     }

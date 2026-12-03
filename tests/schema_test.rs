@@ -46,7 +46,6 @@ async fn sqlite_schema_matches_the_php_panel(_app: Application) -> laravel::Resu
 /// The schema dump only speeds tests up: a database the Rust migrations build from nothing, as on
 /// a new install, must be the PHP panel's too.
 #[laravel::test(app = without_schema_dump)]
-#[ignore = "the Rust migrations still differ from the PHP schema (see docs/rust-port.md, Known gaps); the dump hides it"]
 async fn the_rust_migrations_alone_build_the_php_schema(_app: Application) -> laravel::Result<()> {
     assert_eq!(db::default_connection()?.name(), "migrated");
     let recorded = db::query!("SELECT count(*) FROM migrations").select_as::<i64>().await?;

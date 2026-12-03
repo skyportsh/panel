@@ -24,8 +24,13 @@ This document is for whoever ports the next area. Read it top to bottom once, th
 
 - **Drop-in database.** The Rust migrations (`database/migrations/*.rs`) build exactly the
   schema the PHP migrations build, on SQLite, PostgreSQL and MySQL/MariaDB, and are recorded
-  under the PHP file names, so an existing panel database counts as migrated. SQL Server, which
-  Laravel supports, is not supported: the framework has no `sqlsrv` driver.
+  under the PHP file names, so an existing panel database counts as migrated. On SQLite, PHP
+  builds a new database from its schema dump (`database/schema/sqlite-schema.sql`, from before
+  the migrations were squashed), which differs from what the migrations build on MySQL and
+  PostgreSQL in a few column types, defaults, `CHECK` constraints and indexes; on SQLite the Rust
+  migrations build the dump's version, so a database migrated from scratch matches one built from
+  the dump (`tests/schema_test.rs`). SQL Server, which Laravel supports, is not supported: the
+  framework has no `sqlsrv` driver.
 - **PHP-written values stay readable both ways.** `support::php_crypt` reads and writes Laravel's
   encrypter payloads (`encrypt`, `encryptString`, the `encrypted` casts, Fortify's two-factor
   columns), so either panel can read what the other wrote. `APP_PREVIOUS_KEYS` works as in PHP.
@@ -75,6 +80,10 @@ the changed lines with a score of at least 75%; and every Monday the full mutati
 round-robin shards, combined and gated at 75% by `.github/scripts/mutants-gate.sh`. The mutation
 score is (caught + timeout) / (caught + timeout + missed); unviable mutants (those that don't
 build) don't count.
+
+The tests need SQLite's command-line shell, `sqlite3` (Debian's `sqlite3` package), on `PATH`:
+the framework loads `database/schema/sqlite-schema.sql` into each test database with it, and
+without it every test that boots the application fails.
 
 Locally, one heavy command at a time:
 
@@ -277,13 +286,6 @@ Framework limitations and deliberate differences, with the workaround in place:
 - **Unconfirmed 2FA**: Fortify's `ensureStateIsValid` (dropping an unconfirmed secret when the
   security page is left) isn't ported; an unconfirmed secret simply stays until confirmed,
   disabled or replaced.
-- **Rust migrations vs the PHP schema**: built without the schema dump (MySQL/PostgreSQL fresh
-  installs, or SQLite once a migration has run), the Rust migrations differ from the PHP schema:
-  `cargos.config_stop` and `install_container` are `varchar` instead of `text`;
-  `server_transfers.progress` and `archive_size_bytes` are nullable without the `0` default;
-  `nodes.daemon_uuid` lacks its unique index; `server_transfers` has an extra
-  `(server_id, status)` index. `tests/schema_test.rs`'s
-  `the_rust_migrations_alone_build_the_php_schema` is ignored until the migrations are fixed.
 - **Framework routes**: `/broadcasting/auth` and `/_workflow/resume` are registered by the
   framework and aren't PHP routes.
 - **`/storage/{path}` (GET and PUT)** is not applicable: the framework serves local storage through

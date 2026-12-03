@@ -54,6 +54,7 @@ backups.id integer notnull=1 default=NULL pk=1
 backups.name varchar notnull=1 default=NULL pk=0
 backups.server_id integer notnull=1 default=NULL pk=0
 backups.size_bytes integer notnull=1 default='0' pk=0
+backups.status check in('creating','completed','failed','restoring')
 backups.status varchar notnull=1 default='creating' pk=0
 backups.updated_at datetime notnull=0 default=NULL pk=0
 backups.uuid varchar notnull=1 default=NULL pk=0
@@ -114,13 +115,16 @@ failed_jobs.queue text notnull=1 default=NULL pk=0
 failed_jobs.uuid varchar notnull=1 default=NULL pk=0
 firewall_rules fk server_id -> servers.id on_delete=CASCADE
 firewall_rules index firewall_rules_server_id_direction_index unique=0 origin=c cols=server_id,direction
+firewall_rules.action check in('allow','deny')
 firewall_rules.action varchar notnull=1 default=NULL pk=0
 firewall_rules.created_at datetime notnull=0 default=NULL pk=0
+firewall_rules.direction check in('inbound','outbound')
 firewall_rules.direction varchar notnull=1 default=NULL pk=0
 firewall_rules.id integer notnull=1 default=NULL pk=1
 firewall_rules.notes varchar notnull=0 default=NULL pk=0
 firewall_rules.port_end integer notnull=0 default=NULL pk=0
 firewall_rules.port_start integer notnull=0 default=NULL pk=0
+firewall_rules.protocol check in('tcp','udp','icmp')
 firewall_rules.protocol varchar notnull=1 default=NULL pk=0
 firewall_rules.server_id integer notnull=1 default=NULL pk=0
 firewall_rules.source varchar notnull=1 default='0.0.0.0/0' pk=0
@@ -251,6 +255,7 @@ server_transfers.source_cleanup_attempts integer notnull=1 default='0' pk=0
 server_transfers.source_cleanup_error text notnull=0 default=NULL pk=0
 server_transfers.source_cleanup_outcome varchar notnull=0 default=NULL pk=0
 server_transfers.source_node_id integer notnull=1 default=NULL pk=0
+server_transfers.status check in('archiving','transferring','extracting','completing','completed','failed','cancelled')
 server_transfers.status varchar notnull=1 default='archiving' pk=0
 server_transfers.target_allocation_id integer notnull=1 default=NULL pk=0
 server_transfers.target_node_id integer notnull=1 default=NULL pk=0

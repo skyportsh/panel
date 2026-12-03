@@ -1,6 +1,10 @@
-use laravel::db::AnyTransaction;
+use laravel::db::{AnyTransaction, Driver};
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    // PHP's SQLite installs load `database/schema/sqlite-schema.sql`, where `config_stop` and
+    // `install_container` are `text`; the PHP migrations make them `string` on MySQL/MariaDB and
+    // PostgreSQL. A SQLite database migrated from scratch matches the dump.
+    let long_string = if tx.driver() == Driver::Sqlite { "text" } else { "string" };
     // (column, kind, after)
     let cargo_columns = [
         ("features", "json", "description"),
@@ -11,9 +15,9 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         ("config_files", "text", "startup_command"),
         ("config_startup", "text", "config_files"),
         ("config_logs", "text", "config_startup"),
-        ("config_stop", "string", "config_logs"),
+        ("config_stop", long_string, "config_logs"),
         ("install_script", "long_text", "config_stop"),
-        ("install_container", "string", "install_script"),
+        ("install_container", long_string, "install_script"),
         ("install_entrypoint", "string", "install_container"),
         ("variables", "json", "install_entrypoint"),
         ("requires_privileged", "boolean", "variables"),
