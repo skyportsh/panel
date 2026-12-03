@@ -46,3 +46,9 @@ debug = false
 # build dir otherwise (several GB over a few dependency changes).
 [profile.dev.build-override]
 debug = false
+
+# cargo-mutants builds every mutant with this profile (`.cargo/mutants.toml`): without debug info
+# the many incremental rebuilds are faster and keep the build dir small.
+[profile.mutants]
+inherits = "dev"
+debug = false

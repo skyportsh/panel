@@ -1,0 +1,271 @@
+name: rust
+
+# The Rust port (Cargo.toml at the repository root). `ci.yml` and `release.yml` cover the PHP
+# panel. Local equivalents of every job are in docs/rust-port.md, "Testing".
+
+on:
+  push:
+    branches: [main, rust]
+    paths:
+      - 'src/**'
+      - 'database/**'
+      - 'tests/**/*.rs'
+      - 'tests/fixtures/**'
+      - 'resources/js/pages/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - 'rust-toolchain.toml'
+      - 'rustfmt.toml'
+      - '.cargo/**'
+      - '.github/workflows/rust.yml'
+      - '.github/scripts/mutants-gate.sh'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'database/**'
+      - 'tests/**/*.rs'
+      - 'tests/fixtures/**'
+      - 'resources/js/pages/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - 'rust-toolchain.toml'
+      - 'rustfmt.toml'
+      - '.cargo/**'
+      - '.github/workflows/rust.yml'
+      - '.github/scripts/mutants-gate.sh'
+  schedule:
+    # Mondays 03:17 UTC: the full mutation run.
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      full-mutants:
+        description: Run the full, sharded mutation test as the weekly schedule does
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: short
+  # `.cargo/config.toml` points the build directory at ~/.cargo/build, which rust-cache doesn't
+  # know; keep it under target/ on CI so it's cached and cleaned with the rest.
+  CARGO_BUILD_BUILD_DIR: ${{ github.workspace }}/target/build-dir
+  # The coverage gate's exclusions, with their reasons in docs/rust-port.md ("Coverage").
+  COVERAGE_IGNORE: '(^|/)src/main\.rs$|(^|/)src/services/database_provisioner/mysql\.rs$'
+  # Mutation score gate: (caught + timeout) / (caught + timeout + missed), unviable excluded.
+  MUTANTS_MIN_SCORE: '75'
+  MUTANTS_SHARDS: '64'
+
+jobs:
+  check:
+    name: build, test, clippy, fmt
+    if: github.event_name != 'schedule' && !inputs.full-mutants
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: check
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Build
+        run: cargo build --all-targets --locked
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --locked
+
+  coverage:
+    name: line coverage >= 90%
+    if: github.event_name != 'schedule' && !inputs.full-mutants
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov@0.8.7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: coverage
+      - name: Coverage
+        run: |
+          cargo llvm-cov --locked --ignore-filename-regex "$COVERAGE_IGNORE" \
+            --lcov --output-path lcov.info
+          cargo llvm-cov report --ignore-filename-regex "$COVERAGE_IGNORE" --summary-only \
+            | tee coverage.txt
+          cargo llvm-cov report --ignore-filename-regex "$COVERAGE_IGNORE" --fail-under-lines 90 > /dev/null
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: |
+            lcov.info
+            coverage.txt
+          if-no-files-found: ignore
+
+  mutants-diff:
+    name: mutants in the diff >= 75%
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants@27.1.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mutants
+      - name: Diff against the base branch
+        id: diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          base=$(git merge-base "$BASE_SHA" HEAD)
+          git diff "$base" HEAD > git.diff
+          # The files cargo-mutants mutates: the crate's sources, not its tests.
+          # (A pathspec's `*` also matches `/`, so these include nested files.)
+          changed=$(git diff --name-only "$base" HEAD -- 'src/*.rs' 'database/*.rs')
+          echo "Rust sources changed:"; echo "${changed:-(none)}"
+          if [ -n "$changed" ]; then echo "rust=true" >> "$GITHUB_OUTPUT"; else echo "rust=false" >> "$GITHUB_OUTPUT"; fi
+      - name: List the mutants in the diff
+        if: steps.diff.outputs.rust == 'true'
+        id: list
+        run: |
+          cargo mutants --in-diff git.diff --list > mutants.list
+          count=$(grep -c . mutants.list || true)
+          echo "$count mutants in the diff"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+      - name: Mutation test the diff
+        if: steps.diff.outputs.rust == 'true' && steps.list.outputs.count != '0'
+        run: |
+          set +e
+          cargo mutants --in-diff git.diff --jobs 1 --no-shuffle
+          status=$?
+          set -e
+          # 0: all caught; 2: some missed; 3: some timed out. The score below decides.
+          case "$status" in
+            0|2|3) ;;
+            *) echo "::error::cargo mutants failed with exit code $status"; exit "$status" ;;
+          esac
+      - name: Gate on the mutation score
+        if: steps.diff.outputs.rust == 'true'
+        env:
+          EXPECTED: ${{ steps.list.outputs.count }}
+        run: |
+          if [ "$EXPECTED" = "0" ]; then
+            echo "The changed Rust lines have no mutants (comments, signatures or excluded files)."
+            exit 0
+          fi
+          if [ ! -f mutants.out/outcomes.json ]; then
+            echo "::error::Rust sources changed and $EXPECTED mutants were listed, but mutants.out/outcomes.json is missing."
+            exit 1
+          fi
+          .github/scripts/mutants-gate.sh "$MUTANTS_MIN_SCORE" mutants.out/outcomes.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutants-diff
+          path: |
+            mutants.list
+            mutants.out/*.txt
+            mutants.out/outcomes.json
+            mutants.out/diff
+          if-no-files-found: ignore
+
+  mutants-shards:
+    name: full mutants (shard ${{ matrix.shard }})
+    if: github.event_name == 'schedule' || inputs.full-mutants
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        # 0..63; keep in sync with MUTANTS_SHARDS.
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+                46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants@27.1.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mutants
+          save-if: ${{ matrix.shard == 0 }}
+      - name: Mutation test shard ${{ matrix.shard }}/${{ env.MUTANTS_SHARDS }}
+        run: |
+          set +e
+          cargo mutants --jobs 1 --no-shuffle --sharding round-robin \
+            --shard "${{ matrix.shard }}/$MUTANTS_SHARDS"
+          status=$?
+          set -e
+          case "$status" in
+            0|2|3) ;;
+            *) echo "::error::cargo mutants failed with exit code $status"; exit "$status" ;;
+          esac
+          test -f mutants.out/outcomes.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutants-shard-${{ matrix.shard }}
+          path: |
+            mutants.out/*.txt
+            mutants.out/outcomes.json
+          if-no-files-found: error
+
+  mutants-gate:
+    name: full mutants >= 75%
+    needs: mutants-shards
+    if: always() && (github.event_name == 'schedule' || inputs.full-mutants)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mutants-shard-*
+          path: shards
+      - name: Combine the shards and gate on the score
+        run: |
+          found=$(find shards -name outcomes.json | wc -l)
+          echo "$found of $MUTANTS_SHARDS shards reported"
+          if [ "$found" -ne "$MUTANTS_SHARDS" ]; then
+            echo "::error::Only $found of $MUTANTS_SHARDS shards produced outcomes.json."
+            exit 1
+          fi
+          cat shards/*/missed.txt > missed.txt 2>/dev/null || true
+          cat shards/*/timeout.txt > timeout.txt 2>/dev/null || true
+          .github/scripts/mutants-gate.sh "$MUTANTS_MIN_SCORE" shards/*/outcomes.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutants-combined
+          path: |
+            combined.json
+            missed.txt
+            timeout.txt
+          if-no-files-found: ignore

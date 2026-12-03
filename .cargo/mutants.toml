@@ -1,0 +1,31 @@
+# cargo-mutants configuration (https://mutants.rs). Run one file or one shard at a time, with
+# `--jobs 1`: see "Mutation testing" in docs/rust-port.md.
+
+# Build mutants with `[profile.mutants]` (no debug info): smaller, faster builds.
+profile = "mutants"
+
+# The test suite takes a minute or two on a quiet machine. A mutant that makes it hang (an endless
+# loop, a lock never released) is stopped after twice the baseline time, and never sooner than five
+# minutes, so a busy machine doesn't turn slow but passing runs into timeouts.
+timeout_multiplier = 2.0
+minimum_test_timeout = 300
+build_timeout_multiplier = 3.0
+
+# Files that only exist to support tests or development, not panel behaviour.
+exclude_globs = [
+    # The binary's entry point: boots the server, never runs under `cargo test`.
+    "src/main.rs",
+    # Test helpers (`app::testing`): a mutant there changes the tests, not the panel.
+    "src/testing.rs",
+    # The route manifest is data generated from PHP's route list; `tests/home_test.rs` compares it
+    # with the router and the checklist, so mutating its few helpers only produces noise.
+    "src/routes/manifest.rs",
+    # The development seeder (`migrate --seed` on a fresh install); tests never seed with it.
+    "database/seeders/**",
+    # Connects to a MySQL database host to run the provisioner's statements; tests have no MySQL
+    # server. The statements are built (and mutation tested) in `database_provisioner.rs`.
+    "src/services/database_provisioner/mysql.rs",
+]
+
+exclude_re = [
+]
