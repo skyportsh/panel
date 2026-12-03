@@ -82,6 +82,19 @@ cache_locks index btree (expiration) name=cache_locks_expiration_index
 cache_locks.expiration integer null=NO default=NULL
 cache_locks.key character varying(255) null=NO default=NULL
 cache_locks.owner character varying(255) null=NO default=NULL
+cargo_bays cargo_bays_depot_category_unique UNIQUE (depot_category)
+cargo_bays cargo_bays_name_unique UNIQUE (name)
+cargo_bays cargo_bays_pkey PRIMARY KEY (id)
+cargo_bays index UNIQUE btree (depot_category) name=cargo_bays_depot_category_unique
+cargo_bays index UNIQUE btree (id) name=cargo_bays_pkey
+cargo_bays index UNIQUE btree (name) name=cargo_bays_name_unique
+cargo_bays.created_at timestamp without time zone null=YES default=NULL
+cargo_bays.depot_category character varying(255) null=YES default=NULL
+cargo_bays.description text null=YES default=NULL
+cargo_bays.id bigint null=NO default=nextval('cargo_bays_id_seq'::regclass)
+cargo_bays.name character varying(255) null=NO default=NULL
+cargo_bays.updated_at timestamp without time zone null=YES default=NULL
+cargos cargos_cargo_bay_id_foreign FOREIGN KEY (cargo_bay_id) REFERENCES cargo_bays(id) ON DELETE SET NULL
 cargos cargos_name_unique UNIQUE (name)
 cargos cargos_pkey PRIMARY KEY (id)
 cargos cargos_slug_unique UNIQUE (slug)
@@ -89,6 +102,7 @@ cargos index UNIQUE btree (id) name=cargos_pkey
 cargos index UNIQUE btree (name) name=cargos_name_unique
 cargos index UNIQUE btree (slug) name=cargos_slug_unique
 cargos.author character varying(255) null=NO default=NULL
+cargos.cargo_bay_id bigint null=YES default=NULL
 cargos.cargofile text null=NO default=NULL
 cargos.config_files text null=YES default=NULL
 cargos.config_logs text null=YES default=NULL

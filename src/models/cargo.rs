@@ -1,15 +1,17 @@
 //! The `cargos` table.
 
-use laravel::model::{Faker, HasMany, IntoCreate, create, factory, model};
+use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 
-use crate::models::Server;
+use crate::models::{CargoBay, Server};
 
 #[model(table = "cargos")]
 pub struct Cargo {
     pub id: i64,
     pub author: String,
     pub cargofile: String,
+    /// The bay the cargo is filed under, if any.
+    pub cargo_bay_id: Option<i64>,
     pub config_files: Option<String>,
     pub config_logs: Option<String>,
     pub config_startup: Option<String>,
@@ -36,6 +38,8 @@ pub struct Cargo {
 
     #[has_many]
     pub servers: HasMany<Server>,
+    #[belongs_to]
+    pub cargo_bay: BelongsTo<Option<CargoBay>>,
 }
 
 #[factory(Cargo)]

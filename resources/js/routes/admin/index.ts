@@ -3,6 +3,7 @@ import { defineRoute, type Arg, type BoundArg, type NoArgs, type WithArgs } from
 import activityRoutes from './activity'
 import apiKeysRoutes from './api-keys'
 import cargoRoutes from './cargo'
+import cargoBaysRoutes from './cargo-bays'
 import databasesRoutes from './databases'
 import depotRoutes from './depot'
 import locationsRoutes from './locations'
@@ -23,6 +24,7 @@ const admin = {
     activity: activityRoutes,
     apiKeys: apiKeysRoutes,
     cargo: cargoRoutes,
+    cargoBays: cargoBaysRoutes,
     databases: databasesRoutes,
     depot: depotRoutes,
     locations: locationsRoutes,

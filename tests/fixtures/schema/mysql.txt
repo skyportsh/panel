@@ -77,6 +77,16 @@ cache_locks table engine=InnoDB collation=utf8mb4_unicode_ci
 cache_locks.expiration int(11) null=NO default=NULL extra= collation=-
 cache_locks.key varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
 cache_locks.owner varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
+cargo_bays index cargo_bays_depot_category_unique unique=1 cols=depot_category
+cargo_bays index cargo_bays_name_unique unique=1 cols=name
+cargo_bays index PRIMARY unique=1 cols=id
+cargo_bays table engine=InnoDB collation=utf8mb4_unicode_ci
+cargo_bays.created_at timestamp null=YES default=NULL extra= collation=-
+cargo_bays.depot_category varchar(255) null=YES default=NULL extra= collation=utf8mb4_unicode_ci
+cargo_bays.description text null=YES default=NULL extra= collation=utf8mb4_unicode_ci
+cargo_bays.id bigint(20) unsigned null=NO default=NULL extra=auto_increment collation=-
+cargo_bays.name varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
+cargo_bays.updated_at timestamp null=YES default=NULL extra= collation=-
 cargos index cargos_name_unique unique=1 cols=name
 cargos index cargos_slug_unique unique=1 cols=slug
 cargos index PRIMARY unique=1 cols=id
@@ -105,6 +115,9 @@ cargos.source_type varchar(255) null=NO default='native' extra= collation=utf8mb
 cargos.startup_command text null=YES default=NULL extra= collation=utf8mb4_unicode_ci
 cargos.updated_at timestamp null=YES default=NULL extra= collation=-
 cargos.variables longtext null=YES default=NULL extra= collation=utf8mb4_bin
+cargos fk cargos_cargo_bay_id_foreign cargo_bay_id -> cargo_bays.id on_delete=SET NULL
+cargos index cargos_cargo_bay_id_foreign unique=0 cols=cargo_bay_id
+cargos.cargo_bay_id bigint(20) unsigned null=YES default=NULL extra= collation=-
 database_hosts fk database_hosts_node_id_foreign node_id -> nodes.id on_delete=SET NULL
 database_hosts index database_hosts_node_id_foreign unique=0 cols=node_id
 database_hosts index PRIMARY unique=1 cols=id

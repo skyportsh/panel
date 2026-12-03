@@ -12,6 +12,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import AuditLogIcon from '@/components/audit-log-icon';
 import BackupsIcon from '@/components/backups-icon';
+import CargoBayIcon from '@/components/cargo-bay-icon';
 import CargoIcon from '@/components/cargo-icon';
 import ConsoleIcon from '@/components/console-icon';
 import DashboardIcon from '@/components/dashboard-icon';
@@ -61,6 +62,7 @@ import { cn } from '@/lib/utils';
 import { home } from '@/routes';
 import { index as adminApiKeys } from '@/routes/admin/api-keys';
 import { index as adminCargo } from '@/routes/admin/cargo';
+import { index as adminCargoBays } from '@/routes/admin/cargo-bays';
 import { index as adminDatabases } from '@/routes/admin/databases';
 import { index as adminLocations } from '@/routes/admin/locations';
 import { index as adminNodes } from '@/routes/admin/nodes';
@@ -466,6 +468,11 @@ export function AppSidebar() {
                     title: 'Cargo',
                     href: adminCargo.url(),
                     icon: CargoIcon,
+                },
+                {
+                    title: 'Cargo Bays',
+                    href: adminCargoBays.url(),
+                    icon: CargoBayIcon,
                 },
                 {
                     title: 'Locations',

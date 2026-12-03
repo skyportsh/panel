@@ -2,16 +2,17 @@
 
 use laravel::db::{self, col};
 use laravel::inertia::{self, props};
+use laravel::model::update;
 use laravel::prelude::*;
 use laravel::routing::Params;
 use laravel::validation::InvalidInput;
 use serde_json::{Value, json};
 
 use super::{RecordTab, back_with_error, counted, record_tab, search_term, success, success_leaving};
-use crate::models::{Cargo, Node, Server};
+use crate::models::{Cargo, CargoBay, Node, Server};
 use crate::routes::path;
 use crate::services::cargo_definitions::{self, CompiledCargo, DefinitionError};
-use crate::services::depot;
+use crate::services::{cargo_bays, depot};
 use crate::support::time::iso8601_opt;
 
 #[laravel::query]
@@ -42,6 +43,7 @@ pub async fn index(Query(filters): Query<CargoFilters>) -> laravel::Result<Respo
             cargo => cargo,
             filters => json!({ "search": filters.search.clone().unwrap_or_default() }),
             depot => depot::payload().await?,
+            bays => bay_options().await?,
         },
     )
     .into_response())
@@ -86,6 +88,7 @@ pub async fn show(cargo: Cargo, Query(query): Query<RecordTab>) -> laravel::Resu
         props! {
             cargo => resource(&cargo),
             servers => servers,
+            bays => bay_options().await?,
             tab => record_tab(query.tab.as_deref(), &CARGO_TABS),
         },
     )
@@ -101,6 +104,7 @@ fn resource(cargo: &Cargo) -> Value {
 
     json!({
         "author": cargo.author,
+        "cargo_bay_id": cargo.cargo_bay_id,
         "cargofile": cargo.cargofile,
         "created_at": iso8601_opt(cargo.created_at.as_ref()),
         "definition": cargo.definition,
@@ -287,7 +291,13 @@ pub async fn install_from_depot(Params(key): Params<String>) -> laravel::Result<
     {
         return Ok(success(format!("{name} is already installed.")));
     }
-    compiled.create().await?;
+    let mut cargo = compiled.create().await?;
+    if let Some(bay) = cargo_bays::for_depot_category(&text_of(item, "category")).await? {
+        update!(cargo {
+            cargo_bay_id: Some(bay.id)
+        })
+        .await?;
+    }
 
     Ok(success(format!("{name} installed from depot.")))
 }
@@ -319,4 +329,39 @@ pub async fn remove_from_depot(Params(key): Params<String>) -> laravel::Result<R
     cargo.delete().await?;
 
     Ok(success(format!("{name} removed.")))
+}
+
+fn text_of(item: &Value, key: &str) -> String {
+    item[key].as_str().unwrap_or_default().to_owned()
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct AssignCargoBay {
+    #[validate(exists(CargoBay::id).message("That cargo bay doesn't exist."))]
+    cargo_bay_id: Option<i64>,
+}
+
+/// Files the cargo under a bay, or takes it out of its bay when `cargo_bay_id` is empty.
+pub async fn assign_bay(mut cargo: Cargo, Valid(input): Valid<AssignCargoBay>) -> laravel::Result<Redirect> {
+    update!(cargo {
+        cargo_bay_id: input.cargo_bay_id
+    })
+    .await?;
+
+    Ok(success(match input.cargo_bay_id {
+        Some(_) => format!("{} moved to its new bay.", cargo.name),
+        None => format!("{} removed from its bay.", cargo.name),
+    }))
+}
+
+/// Every bay, for choosing one.
+async fn bay_options() -> laravel::Result<Vec<Value>> {
+    Ok(CargoBay::query()
+        .order_by(CargoBay::name.asc())
+        .get()
+        .await?
+        .iter()
+        .map(|bay| json!({ "id": bay.id, "name": bay.name }))
+        .collect())
 }

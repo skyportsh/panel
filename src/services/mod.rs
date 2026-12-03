@@ -6,6 +6,7 @@ pub mod api_key_management;
 pub mod api_keys;
 pub mod api_permission_registry;
 pub mod app_settings;
+pub mod cargo_bays;
 pub mod cargo_definitions;
 pub mod database_provisioner;
 pub mod depot;

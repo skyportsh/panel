@@ -51,6 +51,7 @@ type Props = {
     cargo: PaginatedData<AdminCargo>;
     filters: { search: string };
     depot: DepotPayload;
+    bays: { id: number; name: string }[];
 };
 
 type CreateCargoFormData = {
@@ -335,7 +336,8 @@ function ImportCargoModal({
     );
 }
 
-export default function Cargo({ cargo, filters, depot }: Props) {
+export default function Cargo({ cargo, filters, depot, bays }: Props) {
+    const bayNames = new Map(bays.map((bay) => [bay.id, bay.name]));
     const [search, setSearch] = useState(filters.search);
     const creatingCargoDialog = useDialogState<boolean>();
     const importingCargoDialog = useDialogState<boolean>();
@@ -358,7 +360,7 @@ export default function Cargo({ cargo, filters, depot }: Props) {
     const columns: Column<AdminCargo>[] = [
         {
             label: 'Cargo',
-            width: 'w-[40%]',
+            width: 'w-[32%]',
             render: (item) => (
                 <div className="min-w-0">
                     <p className="truncate text-sm font-medium text-foreground">
@@ -372,7 +374,7 @@ export default function Cargo({ cargo, filters, depot }: Props) {
         },
         {
             label: 'Source',
-            width: 'w-[18%]',
+            width: 'w-[16%]',
             render: (item) => (
                 <span
                     className={cn(
@@ -387,8 +389,23 @@ export default function Cargo({ cargo, filters, depot }: Props) {
             ),
         },
         {
+            label: 'Bay',
+            width: 'w-[16%]',
+            render: (item) =>
+                item.cargo_bay_id !== null &&
+                bayNames.has(item.cargo_bay_id) ? (
+                    <span className="truncate text-sm text-foreground">
+                        {bayNames.get(item.cargo_bay_id)}
+                    </span>
+                ) : (
+                    <span className="text-xs text-muted-foreground">
+                        Not in a bay
+                    </span>
+                ),
+        },
+        {
             label: 'Contents',
-            width: 'w-[18%]',
+            width: 'w-[14%]',
             render: (item) => (
                 <div className="text-xs text-muted-foreground">
                     <p>{item.variables_count} vars</p>

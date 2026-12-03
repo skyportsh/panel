@@ -43,6 +43,7 @@ export type CargoDefinition = {
 
 export type AdminCargo = {
     id: number;
+    cargo_bay_id: number | null;
     name: string;
     slug: string;
     author: string;

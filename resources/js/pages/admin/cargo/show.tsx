@@ -23,12 +23,14 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { toast } from '@/components/ui/sonner';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { formatDate, formatRelativeTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import {
+    assignBay,
     destroy,
     index as adminCargo,
     show,
@@ -48,6 +50,7 @@ type CargoServer = {
 type Props = {
     cargo: AdminCargo;
     servers: CargoServer[];
+    bays: { id: number; name: string }[];
     tab: string;
 };
 
@@ -911,7 +914,7 @@ function CargofileTab({
     );
 }
 
-export default function ShowCargo({ cargo, servers, tab }: Props) {
+export default function ShowCargo({ cargo, servers, bays, tab }: Props) {
     const [deleting, setDeleting] = useState(false);
     const [working, setWorking] = useState(false);
     const definition = cargo.definition;
@@ -1037,6 +1040,41 @@ export default function ShowCargo({ cargo, servers, tab }: Props) {
                                 </RecordSection>
                             </div>
                             <div className="space-y-4">
+                                <RecordSection title="Cargo bay">
+                                    <SearchableSelect
+                                        options={[
+                                            {
+                                                value: 'none',
+                                                label: 'Not in a bay',
+                                            },
+                                            ...bays.map((bay) => ({
+                                                value: String(bay.id),
+                                                label: bay.name,
+                                            })),
+                                        ]}
+                                        value={
+                                            cargo.cargo_bay_id === null
+                                                ? 'none'
+                                                : String(cargo.cargo_bay_id)
+                                        }
+                                        onValueChange={(value) =>
+                                            router.put(
+                                                assignBay.url(cargo.id),
+                                                {
+                                                    cargo_bay_id:
+                                                        value === 'none'
+                                                            ? null
+                                                            : Number(value),
+                                                },
+                                                {
+                                                    preserveScroll: true,
+                                                    onError: showErrors,
+                                                },
+                                            )
+                                        }
+                                        searchPlaceholder="Search bays"
+                                    />
+                                </RecordSection>
                                 <RecordSection title="Servers">
                                     <p className="text-3xl font-semibold text-foreground">
                                         {servers.length}
