@@ -22,11 +22,13 @@ pub struct Skyport {
     #[env("TRUSTED_PROXIES", separator = ",")]
     pub trusted_proxies: Vec<String>,
 
-    /// The WebAuthn relying party ID; defaults to the host of `APP_URL`.
+    /// The WebAuthn relying party ID; defaults to the host of `APP_URL`
+    /// (`services::passkeys::relying_party_id`).
     #[env("WEBAUTHN_RP_ID")]
     pub webauthn_rp_id: Option<String>,
 
-    /// Origins allowed in passkey ceremonies besides `APP_URL`'s, separated by commas.
+    /// The origins allowed in passkey ceremonies, separated by commas; `APP_URL`'s origin when
+    /// empty (`services::passkeys::allowed_origins`).
     #[env("WEBAUTHN_ALLOWED_ORIGINS", separator = ",")]
     pub webauthn_allowed_origins: Vec<String>,
 
@@ -67,33 +69,5 @@ impl Skyport {
     pub fn telemetry_override(&self) -> Option<bool> {
         let value = self.telemetry_enabled.as_deref()?.trim().to_ascii_lowercase();
         Some(matches!(value.as_str(), "1" | "true" | "on" | "yes"))
-    }
-
-    pub fn webauthn_rp_id(&self) -> String {
-        self.webauthn_rp_id
-            .clone()
-            .filter(|id| !id.trim().is_empty())
-            .or_else(|| {
-                url::Url::parse(&laravel::config().app.url)
-                    .ok()
-                    .and_then(|url| url.host_str().map(str::to_owned))
-            })
-            .unwrap_or_else(|| "localhost".to_owned())
-    }
-
-    /// The origins a passkey ceremony may come from: `APP_URL`'s origin and any configured extras.
-    pub fn webauthn_origins(&self) -> Vec<String> {
-        let mut origins: Vec<String> = url::Url::parse(&laravel::config().app.url)
-            .ok()
-            .map(|url| url.origin().ascii_serialization())
-            .into_iter()
-            .collect();
-        for origin in &self.webauthn_allowed_origins {
-            let origin = origin.trim().trim_end_matches('/');
-            if !origin.is_empty() && !origins.iter().any(|existing| existing == origin) {
-                origins.push(origin.to_owned());
-            }
-        }
-        origins
     }
 }

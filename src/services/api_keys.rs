@@ -218,10 +218,6 @@ impl ApiKey {
         string_list(&self.permissions)
     }
 
-    pub fn has_permission(&self, permission: &str) -> bool {
-        api_permission_registry::permissions_satisfy(&self.permission_list(), permission)
-    }
-
     pub fn effective_rate_limit(&self) -> i64 {
         effective_rate_limit(&self.r#type, self.rate_limit)
     }
