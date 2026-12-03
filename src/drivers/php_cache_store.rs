@@ -49,9 +49,10 @@ impl PhpCacheStore {
     }
 }
 
-/// When a value written now with `ttl` expires, rounded up to whole seconds.
+/// When a value written now with `ttl` expires, rounded up to whole seconds. A TTL too long to
+/// represent (such as `Duration::MAX`) never expires.
 fn expiration(ttl: Duration) -> i64 {
-    let seconds = ttl.as_secs() + u64::from(ttl.subsec_nanos() > 0);
+    let seconds = ttl.as_secs().saturating_add(u64::from(ttl.subsec_nanos() > 0));
     unix_now().saturating_add(i64::try_from(seconds).unwrap_or(i64::MAX))
 }
 

@@ -34,6 +34,26 @@ async fn cache_rows_use_unix_expirations(_app: Application) -> laravel::Result<(
         "expiration {expiration} isn't a minute from {now}"
     );
 
+    // Partial seconds round up, so a value never expires early.
+    let store = PhpCacheStore::new(None, "cache", "cache_locks");
+    for (ttl, seconds) in [
+        (Duration::from_millis(1), 1),
+        (Duration::from_millis(1500), 2),
+        (Duration::from_secs(5), 5),
+    ] {
+        let before = laravel::now().timestamp().as_second();
+        store.put("rounded", "1".into(), ttl).await?;
+        let after = laravel::now().timestamp().as_second();
+        let expiration = db::query!("SELECT expiration FROM cache WHERE key LIKE '%rounded'")
+            .scalar::<i64>()
+            .await?
+            .unwrap_or_default();
+        assert!(
+            (before + seconds..=after + seconds).contains(&expiration),
+            "{ttl:?} expires at {expiration}, not {seconds}s after {before}"
+        );
+    }
+
     Ok(())
 }
 
@@ -89,6 +109,10 @@ async fn cache_store_operations(_app: Application) -> laravel::Result<()> {
     assert!(store.acquire_lock("job", "you", ttl).await?);
     store.force_release_lock("job").await?;
     assert_eq!(store.lock_owner("job").await?, None);
+
+    // A TTL too long to represent keeps the value instead of expiring it at once.
+    store.put("kept", "1".into(), Duration::MAX).await?;
+    assert_eq!(store.get("kept").await?.as_deref(), Some("1"));
 
     assert!(store.prune().await?);
     store.flush().await?;
