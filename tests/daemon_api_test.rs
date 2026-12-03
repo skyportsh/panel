@@ -1376,7 +1376,6 @@ async fn orchestrate(
 }
 
 #[laravel::test]
-#[ignore = "overflows the 2 MiB test thread stack on the missing-checksum path (passes with RUST_MIN_STACK=16777216); to investigate"]
 async fn orchestration_needs_a_valid_archive_checksum(app: Application) -> laravel::Result<()> {
     let (setup, source_node) = orchestration_setup().await?;
 
@@ -1545,6 +1544,43 @@ async fn a_source_refusing_to_push_fails_the_transfer(app: Application) -> larav
         Some("Source daemon rejected the transfer push.")
     );
 
+    Ok(())
+}
+
+/// The orchestration's failure paths fit in a 2 MiB stack, Rust's default for spawned threads and
+/// tokio's for its workers, whatever `RUST_MIN_STACK` the test threads get. Unoptimized builds,
+/// which these tests are, need the most stack.
+#[test]
+fn orchestration_failures_fit_a_default_thread_stack() -> laravel::Result<()> {
+    type Test = fn() -> laravel::Result<()>;
+    let paths: [(&str, Test); 9] = [
+        ("missing checksum", orchestration_needs_a_valid_archive_checksum),
+        ("offline target", orchestration_needs_an_online_target_node),
+        (
+            "taken allocation",
+            orchestration_fails_when_the_target_allocation_was_taken,
+        ),
+        ("target refuses", a_target_refusing_to_prepare_fails_the_transfer),
+        ("target unreachable", an_unreachable_target_fails_the_transfer),
+        ("source unreachable", an_unreachable_source_fails_the_transfer),
+        ("source refuses", a_source_refusing_to_push_fails_the_transfer),
+        (
+            "reassigned allocation",
+            an_active_transfer_fails_cleanly_when_the_target_allocation_was_reassigned,
+        ),
+        (
+            "failure progress",
+            transfer_progress_is_recorded_and_a_failure_restores_the_server,
+        ),
+    ];
+    for (path, test) in paths {
+        std::thread::Builder::new()
+            .name(path.to_owned())
+            .stack_size(2 * 1024 * 1024)
+            .spawn(test)?
+            .join()
+            .unwrap_or_else(|_| panic!("the {path} path panicked"))?;
+    }
     Ok(())
 }
 

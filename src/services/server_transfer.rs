@@ -10,6 +10,11 @@
 //!
 //! Every decision is taken under row locks, so replayed or racing callbacks can't move a
 //! cancelled or finished transfer, and stale progress never moves a transfer backwards.
+//!
+//! Each transaction's body is an `async fn` of its own, boxed inside the transaction and the
+//! transaction boxed in turn, and the steps of the orchestration are boxed too: inlined, these
+//! futures made a runtime callback need more than a 2 MiB thread stack in unoptimized builds
+//! (`orchestration_failures_fit_a_default_thread_stack` in `tests/daemon_api_test.rs`).
 
 use laravel::db;
 use laravel::model::{create, update};
@@ -105,7 +110,11 @@ pub async fn initiate(
     target_allocation_id: i64,
 ) -> laravel::Result<ServerTransfer> {
     let server_id = server.id;
-    let transfer = db::transaction(async |_| {
+    async fn create_transfer(
+        server_id: i64,
+        target_node_id: i64,
+        target_allocation_id: i64,
+    ) -> laravel::Result<ServerTransfer> {
         let mut locked_server = Server::query()
             .filter(Server::id.eq(server_id))
             .lock_for_update()
@@ -120,8 +129,7 @@ pub async fn initiate(
         }
         let active = ServerTransfer::query()
             .filter(
-                ServerTransfer::server_id.eq(server_id)
-                    & ServerTransfer::status.is_in(ServerTransfer::ACTIVE_STATUSES),
+                ServerTransfer::server_id.eq(server_id) & ServerTransfer::status.is_in(ServerTransfer::ACTIVE_STATUSES),
             )
             .exists()
             .await?;
@@ -177,14 +185,18 @@ pub async fn initiate(
         update!(locked_server { status: "transferring" }).await?;
 
         Ok(transfer)
-    })
+    }
+
+    let transfer = Box::pin(db::transaction(async |_| {
+        Box::pin(create_transfer(server_id, target_node_id, target_allocation_id)).await
+    }))
     .await?;
 
     if !is_still_active(transfer.id).await? {
         return fresh_or(transfer).await;
     }
 
-    if notify_source_daemon(server_id, &transfer).await? && !is_still_active(transfer.id).await? {
+    if Box::pin(notify_source_daemon(server_id, &transfer)).await? && !is_still_active(transfer.id).await? {
         notify_cancel(&transfer, NodeRole::Source).await?;
     }
 
@@ -194,7 +206,7 @@ pub async fn initiate(
 /// Cancels an active transfer; `false` when it already ended.
 pub async fn cancel(transfer: &ServerTransfer) -> laravel::Result<bool> {
     let transfer_id = transfer.id;
-    let cancelled = db::transaction(async |_| {
+    async fn cancel_locked(transfer_id: i64) -> laravel::Result<bool> {
         let Some(mut locked) = lock_transfer(transfer_id).await? else {
             return Ok(false);
         };
@@ -210,8 +222,9 @@ pub async fn cancel(transfer: &ServerTransfer) -> laravel::Result<bool> {
         restore_transferring_server_offline(server).await?;
 
         Ok(true)
-    })
-    .await?;
+    }
+
+    let cancelled = Box::pin(db::transaction(async |_| Box::pin(cancel_locked(transfer_id)).await)).await?;
 
     if cancelled {
         let transfer = fresh_or(transfer.clone()).await?;
@@ -224,11 +237,11 @@ pub async fn cancel(transfer: &ServerTransfer) -> laravel::Result<bool> {
 /// Applies a progress callback from the source daemon.
 pub async fn handle_progress(transfer: &ServerTransfer, progress: &Progress) -> laravel::Result<()> {
     if progress.status.as_deref() == Some("completed") {
-        return finalize(transfer, progress).await;
+        return Box::pin(finalize(transfer, progress)).await;
     }
 
     let transfer_id = transfer.id;
-    let orchestrate = db::transaction(async |_| {
+    async fn record_progress(transfer_id: i64, progress: &Progress) -> laravel::Result<Option<bool>> {
         let Some(mut locked) = lock_transfer(transfer_id).await? else {
             return Ok(None);
         };
@@ -246,11 +259,15 @@ pub async fn handle_progress(transfer: &ServerTransfer, progress: &Progress) -> 
         }
 
         Ok(Some(should_orchestrate))
-    })
+    }
+
+    let orchestrate = Box::pin(db::transaction(async |_| {
+        Box::pin(record_progress(transfer_id, progress)).await
+    }))
     .await?;
 
     if orchestrate == Some(true) {
-        initiate_transfer_to_target(transfer_id).await?;
+        Box::pin(initiate_transfer_to_target(transfer_id)).await?;
     }
 
     Ok(())
@@ -267,7 +284,7 @@ pub async fn cleanup_source(transfer_id: i64) -> laravel::Result<bool> {
         Purge,
     }
 
-    let decision = db::transaction(async |_| {
+    async fn decide(transfer_id: i64) -> laravel::Result<Decision> {
         let Some(mut locked) = lock_transfer(transfer_id).await? else {
             return Ok(Decision::Done);
         };
@@ -297,8 +314,9 @@ pub async fn cleanup_source(transfer_id: i64) -> laravel::Result<bool> {
             .await?;
 
         Ok(if returning { Decision::Wait } else { Decision::Purge })
-    })
-    .await?;
+    }
+
+    let decision = Box::pin(db::transaction(async |_| Box::pin(decide(transfer_id)).await)).await?;
 
     if decision != Decision::Purge {
         return Ok(decision == Decision::Done);
@@ -432,7 +450,7 @@ async fn fail_locked(locked: &mut ServerTransfer, server: Option<Server>, error:
 }
 
 async fn fail_active(transfer_id: i64, error: &str) -> laravel::Result<()> {
-    db::transaction(async |_| {
+    async fn fail_locked_transfer(transfer_id: i64, error: &str) -> laravel::Result<()> {
         let Some(mut locked) = lock_transfer(transfer_id).await? else {
             return Ok(());
         };
@@ -441,7 +459,11 @@ async fn fail_active(transfer_id: i64, error: &str) -> laravel::Result<()> {
         }
         let server = lock_server(locked.server_id).await?;
         fail_locked(&mut locked, server, error).await
-    })
+    }
+
+    Box::pin(db::transaction(async |_| {
+        Box::pin(fail_locked_transfer(transfer_id, error)).await
+    }))
     .await
 }
 
@@ -514,7 +536,7 @@ async fn finalize(transfer: &ServerTransfer, progress: &Progress) -> laravel::Re
     }
 
     let transfer_id = transfer.id;
-    let outcome = db::transaction(async |_| {
+    async fn complete_locked(transfer_id: i64, progress: &Progress) -> laravel::Result<Outcome> {
         let Some(mut locked) = lock_transfer(transfer_id).await? else {
             return Ok(Outcome::Ignored);
         };
@@ -581,7 +603,11 @@ async fn finalize(transfer: &ServerTransfer, progress: &Progress) -> laravel::Re
             .await?;
 
         Ok(Outcome::Moved(Box::new(server)))
-    })
+    }
+
+    let outcome = Box::pin(db::transaction(async |_| {
+        Box::pin(complete_locked(transfer_id, progress)).await
+    }))
     .await?;
 
     match outcome {
@@ -595,17 +621,18 @@ async fn finalize(transfer: &ServerTransfer, progress: &Progress) -> laravel::Re
     }
 }
 
-async fn initiate_transfer_to_target(transfer_id: i64) -> laravel::Result<()> {
-    struct Plan {
-        transfer: ServerTransfer,
-        server: Server,
-        source: DaemonClient,
-        target: DaemonClient,
-        target_node: Node,
-        target_allocation: Allocation,
-    }
+/// What [`initiate_transfer_to_target`] locked in and the daemons it talks to.
+struct Plan {
+    transfer: ServerTransfer,
+    server: Server,
+    source: DaemonClient,
+    target: DaemonClient,
+    target_node: Node,
+    target_allocation: Allocation,
+}
 
-    let plan = db::transaction(async |_| {
+async fn initiate_transfer_to_target(transfer_id: i64) -> laravel::Result<()> {
+    async fn prepare_plan(transfer_id: i64) -> laravel::Result<Result<Plan, bool>> {
         let Some(mut locked) = lock_transfer(transfer_id).await? else {
             return Ok(Err(false));
         };
@@ -696,25 +723,31 @@ async fn initiate_transfer_to_target(transfer_id: i64) -> laravel::Result<()> {
             target_node,
             target_allocation,
         }))
-    })
-    .await?;
+    }
+
+    let plan = Box::pin(db::transaction(async |_| Box::pin(prepare_plan(transfer_id)).await)).await?;
 
     let plan = match plan {
         Ok(plan) => plan,
         Err(cleanup_source) => {
             if cleanup_source && let Some(transfer) = ServerTransfer::find(transfer_id).await? {
-                notify_cancel(&transfer, NodeRole::Source).await?;
+                Box::pin(notify_cancel(&transfer, NodeRole::Source)).await?;
             }
             return Ok(());
         }
     };
 
+    Box::pin(prepare_target_and_push(transfer_id, plan)).await
+}
+
+/// The daemon calls of [`initiate_transfer_to_target`], once the transfer is marked prepared.
+async fn prepare_target_and_push(transfer_id: i64, plan: Plan) -> laravel::Result<()> {
     let mut target_server = plan.server.clone();
     target_server.node_id = plan.target_node.id;
     target_server.allocation_id = Some(plan.target_allocation.id);
     target_server.status = "offline".to_owned();
-    let Some(server_payload) = server_configuration::payload(&target_server).await? else {
-        return abort_orchestration(&plan.transfer, MISSING_PRIMARY_ALLOCATION).await;
+    let Some(server_payload) = Box::pin(server_configuration::payload(&target_server)).await? else {
+        return Box::pin(abort_orchestration(&plan.transfer, MISSING_PRIMARY_ALLOCATION)).await;
     };
     let transfer_token = hex::encode(rand::random::<[u8; 32]>());
 
@@ -743,7 +776,7 @@ async fn initiate_transfer_to_target(transfer_id: i64) -> laravel::Result<()> {
             "Target daemon rejected transfer preparation.",
             "Could not reach the target daemon to prepare the transfer.",
         );
-        return abort_orchestration(&plan.transfer, &message).await;
+        return Box::pin(abort_orchestration(&plan.transfer, &message)).await;
     }
 
     if !is_still_active(transfer_id).await? {
@@ -756,10 +789,10 @@ async fn initiate_transfer_to_target(transfer_id: i64) -> laravel::Result<()> {
     {
         Ok(url) => url,
         Err(_) => {
-            return abort_orchestration(
+            return Box::pin(abort_orchestration(
                 &plan.transfer,
                 "Could not instruct the source daemon to push the transfer archive.",
-            )
+            ))
             .await;
         }
     };
@@ -782,7 +815,7 @@ async fn initiate_transfer_to_target(transfer_id: i64) -> laravel::Result<()> {
             "Source daemon rejected the transfer push.",
             "Could not instruct the source daemon to push the transfer archive.",
         );
-        return abort_orchestration(&plan.transfer, &message).await;
+        return Box::pin(abort_orchestration(&plan.transfer, &message)).await;
     }
 
     if !is_still_active(transfer_id).await? {

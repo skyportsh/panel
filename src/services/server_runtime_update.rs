@@ -57,7 +57,7 @@ pub async fn record(
             .first()
             .await?;
         if let Some(transfer) = transfer {
-            server_transfer::handle_progress(&transfer, &update.transfer).await?;
+            Box::pin(server_transfer::handle_progress(&transfer, &update.transfer)).await?;
         }
         if update.status.is_none() {
             return Ok(Ok(fresh(server).await?));

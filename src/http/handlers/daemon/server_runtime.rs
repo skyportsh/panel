@@ -86,7 +86,8 @@ pub async fn store(server: Server, input: ValidRequest<ServerRuntime>) -> larave
         },
     };
 
-    Ok(match server_runtime_update::record(&secret, server, &update).await? {
+    let recorded = Box::pin(server_runtime_update::record(&secret, server, &update)).await?;
+    Ok(match recorded {
         Ok(server) => Json(json!({
             "ok": true,
             "server": {
