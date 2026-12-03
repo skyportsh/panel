@@ -104,3 +104,25 @@ pub async fn effective_server_permissions(auth: &ApiAuth, server: &Server) -> la
         .filter(|permission| key_permissions.contains(permission))
         .collect())
 }
+
+/// A form request's `authorizeClientServerPermission`, run before validation: the key and the user
+/// hold `permission` on the server, or a `403` "This action is unauthorized.".
+pub async fn authorize_form_permission(auth: &ApiAuth, server: &Server, permission: &str) -> laravel::Result<()> {
+    if has_effective_server_permission(auth, server, permission).await? {
+        Ok(())
+    } else {
+        Err(forbidden(super::client_servers::UNAUTHORIZED_ACTION))
+    }
+}
+
+/// A form request's `authorizeClientServerOwnerOrAdmin`, run before validation: the user owns the
+/// server or is an admin, and the key reaches the server and holds `permission`, or a `403`
+/// "This action is unauthorized.".
+pub fn authorize_form_owner_or_admin(auth: &ApiAuth, server: &Server, permission: &str) -> laravel::Result<()> {
+    if is_owner_or_admin(&auth.user, server) && auth.key.allows_server(server.id) && auth.key.has_permission(permission)
+    {
+        Ok(())
+    } else {
+        Err(forbidden(super::client_servers::UNAUTHORIZED_ACTION))
+    }
+}

@@ -4,6 +4,10 @@ use laravel::http::middleware::{LimitBody, LimitUploads};
 use laravel::routing::Router;
 
 use crate::http::handlers::api::{account, account_api_keys, client, client_server_files, client_servers, docs};
+use crate::http::handlers::api::{
+    client_server_allocations, client_server_backups, client_server_databases, client_server_firewall,
+    client_server_interconnects, client_server_settings, client_server_users, client_server_workflows,
+};
 use crate::http::handlers::daemon;
 use crate::http::middleware::record_api_activity;
 use crate::http::middleware::{
@@ -127,6 +131,177 @@ pub fn routes(route: &mut Router) {
                     .post(&format!("{files}/upload"), client_server_files::upload)
                     .middleware(RequireApiPermission::any(&["file.create"]))
                     .middleware(LimitUploads::megabytes(101));
+                route
+                    .get("/servers/{server}/backups", client_server_backups::index)
+                    .middleware(RequireApiPermission::any(&["backup.read"]));
+                route
+                    .post("/servers/{server}/backups", client_server_backups::store)
+                    .middleware(RequireApiPermission::any(&["backup.create"]));
+                route
+                    .get("/servers/{server}/backups/{backup}", client_server_backups::show)
+                    .middleware(RequireApiPermission::any(&["backup.read"]));
+                route
+                    .get(
+                        "/servers/{server}/backups/{backup}/download",
+                        client_server_backups::download,
+                    )
+                    .middleware(RequireApiPermission::any(&["backup.download"]));
+                route
+                    .post(
+                        "/servers/{server}/backups/{backup}/restore",
+                        client_server_backups::restore,
+                    )
+                    .middleware(RequireApiPermission::any(&["backup.restore"]));
+                route
+                    .delete("/servers/{server}/backups/{backup}", client_server_backups::destroy)
+                    .middleware(RequireApiPermission::any(&["backup.delete"]));
+                route
+                    .get("/servers/{server}/databases", client_server_databases::index)
+                    .middleware(RequireApiPermission::any(&["database.read"]));
+                route
+                    .get("/servers/{server}/databases/hosts", client_server_databases::hosts)
+                    .middleware(RequireApiPermission::any(&["database.read"]));
+                route
+                    .post("/servers/{server}/databases", client_server_databases::store)
+                    .middleware(RequireApiPermission::any(&["database.create"]));
+                route
+                    .post(
+                        "/servers/{server}/databases/{database}/rotate-password",
+                        client_server_databases::rotate_password,
+                    )
+                    .middleware(RequireApiPermission::any(&["database.update"]));
+                route
+                    .delete(
+                        "/servers/{server}/databases/{database}",
+                        client_server_databases::destroy,
+                    )
+                    .middleware(RequireApiPermission::any(&["database.delete"]));
+                route
+                    .get(
+                        "/servers/{server}/networking/allocations",
+                        client_server_allocations::index,
+                    )
+                    .middleware(RequireApiPermission::any(&["allocation.read"]));
+                route
+                    .post(
+                        "/servers/{server}/networking/allocations",
+                        client_server_allocations::store,
+                    )
+                    .middleware(RequireApiPermission::any(&["allocation.create"]));
+                route
+                    .patch(
+                        "/servers/{server}/networking/allocations/primary",
+                        client_server_allocations::update_primary,
+                    )
+                    .middleware(RequireApiPermission::any(&["allocation.update"]));
+                route
+                    .delete(
+                        "/servers/{server}/networking/allocations/{allocation}",
+                        client_server_allocations::destroy,
+                    )
+                    .middleware(RequireApiPermission::any(&["allocation.delete"]));
+                route
+                    .get("/servers/{server}/networking/firewall", client_server_firewall::index)
+                    .middleware(RequireApiPermission::any(&["firewall.read"]));
+                route
+                    .post("/servers/{server}/networking/firewall", client_server_firewall::store)
+                    .middleware(RequireApiPermission::any(&["firewall.create"]));
+                route
+                    .delete(
+                        "/servers/{server}/networking/firewall/{rule}",
+                        client_server_firewall::destroy,
+                    )
+                    .middleware(RequireApiPermission::any(&["firewall.delete"]));
+                route
+                    .get(
+                        "/servers/{server}/networking/interconnect",
+                        client_server_interconnects::index,
+                    )
+                    .middleware(RequireApiPermission::any(&["interconnect.read", "settings.read"]));
+                route
+                    .post(
+                        "/servers/{server}/networking/interconnect",
+                        client_server_interconnects::store,
+                    )
+                    .middleware(RequireApiPermission::any(&["interconnect.create"]));
+                route
+                    .post(
+                        "/servers/{server}/networking/interconnect/{interconnect}/join",
+                        client_server_interconnects::join,
+                    )
+                    .middleware(RequireApiPermission::any(&["interconnect.update"]));
+                route
+                    .post(
+                        "/servers/{server}/networking/interconnect/{interconnect}/leave",
+                        client_server_interconnects::leave,
+                    )
+                    .middleware(RequireApiPermission::any(&["interconnect.update"]));
+                route
+                    .post(
+                        "/servers/{server}/networking/interconnect/{interconnect}/add-server",
+                        client_server_interconnects::add_server,
+                    )
+                    .middleware(RequireApiPermission::any(&["interconnect.update"]));
+                route
+                    .post(
+                        "/servers/{server}/networking/interconnect/{interconnect}/remove-server",
+                        client_server_interconnects::remove_server,
+                    )
+                    .middleware(RequireApiPermission::any(&["interconnect.update"]));
+                route
+                    .delete(
+                        "/servers/{server}/networking/interconnect/{interconnect}",
+                        client_server_interconnects::destroy,
+                    )
+                    .middleware(RequireApiPermission::any(&["interconnect.delete"]));
+                route
+                    .get("/servers/{server}/workflows", client_server_workflows::index)
+                    .middleware(RequireApiPermission::any(&["workflow.read"]));
+                route
+                    .post("/servers/{server}/workflows", client_server_workflows::store)
+                    .middleware(RequireApiPermission::any(&["workflow.create"]));
+                route
+                    .get("/servers/{server}/workflows/{workflow}", client_server_workflows::show)
+                    .middleware(RequireApiPermission::any(&["workflow.read"]));
+                route
+                    .patch(
+                        "/servers/{server}/workflows/{workflow}",
+                        client_server_workflows::update,
+                    )
+                    .middleware(RequireApiPermission::any(&["workflow.update"]));
+                route
+                    .delete(
+                        "/servers/{server}/workflows/{workflow}",
+                        client_server_workflows::destroy,
+                    )
+                    .middleware(RequireApiPermission::any(&["workflow.delete"]));
+                route
+                    .get("/servers/{server}/users", client_server_users::index)
+                    .middleware(RequireApiPermission::any(&["user.read"]));
+                route
+                    .post("/servers/{server}/users", client_server_users::store)
+                    .middleware(RequireApiPermission::any(&["user.create"]));
+                route
+                    .patch("/servers/{server}/users/{serverUser}", client_server_users::update)
+                    .middleware(RequireApiPermission::any(&["user.update"]));
+                route
+                    .delete("/servers/{server}/users/{serverUser}", client_server_users::destroy)
+                    .middleware(RequireApiPermission::any(&["user.delete"]));
+                route
+                    .get("/servers/{server}/settings", client_server_settings::show)
+                    .middleware(RequireApiPermission::any(&["settings.read"]));
+                route
+                    .patch(
+                        "/servers/{server}/settings/general",
+                        client_server_settings::update_general,
+                    )
+                    .middleware(RequireApiPermission::any(&["settings.rename"]));
+                route
+                    .patch(
+                        "/servers/{server}/settings/startup",
+                        client_server_settings::update_startup,
+                    )
+                    .middleware(RequireApiPermission::any(&["settings.startup"]));
             });
 
         // The Application API (`/api/v1/application/*`): admin keys, recorded like the Client API.

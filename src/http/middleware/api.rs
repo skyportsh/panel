@@ -68,6 +68,10 @@ async fn to_api_error(response: Response) -> Response {
         .filter(|message| !message.is_empty())
         .map(str::to_owned);
     let mut converted = match status.as_u16() {
+        // `abort(422, ..)` (an `HttpException`, no field errors) rather than a validation error.
+        422 if !body.get("errors").is_some_and(Value::is_object) => {
+            error_response(status, "HttpException", message.as_deref().unwrap_or("Request failed."))
+        }
         422 => {
             let errors: Vec<Value> = body
                 .get("errors")
