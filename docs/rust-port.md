@@ -282,6 +282,13 @@ The checklist groups the remaining routes into three areas that can be ported in
   `server_access::{authorize_form_permission, authorize_form_owner_or_admin}`. Firewall rules and
   workflows have no PHP service, so their logic is in `services::{server_firewall, server_workflows}`.
   An `abort(422, ..)` renders as PHP's `HttpException` error, not as an empty validation error.
+  The Application API handlers are `handlers::api::application_*`; their form requests are
+  `#[validate(anyone)]` / hand-written `ValidatesRequest` copies of the admin ones (the admin
+  structs authorize a session user, which API requests don't have). `LocationResource`,
+  `NodeResource` (`NodeExtras`), `UserResource` extras (`UserExtras`) and an allocation resource
+  that reads the loaded `server` relation are in `handlers::api::resources`; node allocations go
+  through `services::node_allocation` (PHP's `NodeAllocationService`). Read settings back with
+  `AppSettings::load()` after changing them: `app_settings::current()` is cached per request.
 
 Shared services after merging the areas (reuse these, don't add parallel ones):
 
