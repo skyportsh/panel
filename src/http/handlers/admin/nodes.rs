@@ -1,6 +1,7 @@
 //! `/admin/nodes` (`NodesController`): nodes, their enrollment tokens and their allocations, which
 //! go through `services::node_allocation` (PHP's `NodeAllocationService`).
 
+use laravel::db::{self, col};
 use laravel::inertia::{self, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
@@ -8,9 +9,9 @@ use laravel::time::SignedDuration;
 use laravel::validation::{Rule, Rules, ValidatesRequest};
 use serde_json::{Value, json};
 
-use super::{ValidNodeFqdn, counted, search_term, success};
+use super::{ValidNodeFqdn, back_with_error, counted, search_term, success};
 use crate::daemon;
-use crate::models::{Allocation, Location, Node};
+use crate::models::{Allocation, Location, Node, Server, ServerTransfer};
 use crate::services::node_allocation::{self, NewAllocations};
 use crate::services::node_configuration;
 use crate::support::time::{iso8601, iso8601_opt};
@@ -249,7 +250,12 @@ pub async fn configure_token(mut node: Node) -> laravel::Result<Json<Value>> {
 }
 
 pub async fn destroy(node: Node) -> laravel::Result<Redirect> {
-    node.delete().await?;
+    if !delete_unused(&[node.id]).await? {
+        return Ok(back_with_error(
+            "node",
+            "Cannot delete a node that still has active servers or transfers.",
+        ));
+    }
 
     Ok(success("Node deleted."))
 }
@@ -262,10 +268,56 @@ pub struct BulkDestroyNodes {
 }
 
 pub async fn bulk_destroy(Valid(input): Valid<BulkDestroyNodes>) -> laravel::Result<Redirect> {
-    let count = input.ids.len();
-    Node::query().filter(Node::id.is_in(&input.ids)).delete().await?;
+    let mut ids = input.ids;
+    ids.sort_unstable();
+    ids.dedup();
 
-    Ok(success(format!("{} deleted.", counted(count, "node", "nodes"))))
+    if !delete_unused(&ids).await? {
+        return Ok(back_with_error(
+            "node",
+            "Cannot delete nodes that still have active servers or transfers.",
+        ));
+    }
+
+    Ok(success(format!("{} deleted.", counted(ids.len(), "node", "nodes"))))
+}
+
+/// Deletes the nodes in one transaction that locks them, or none of them when one still has
+/// servers or active transfers. Returns whether they were deleted.
+pub async fn delete_unused(ids: &[i64]) -> laravel::Result<bool> {
+    if ids.is_empty() {
+        return Ok(true);
+    }
+
+    db::transaction(async |_tx| {
+        db::default_connection()?
+            .table("nodes")
+            .filter(col("id").is_in(ids))
+            .order_by(col("id").asc())
+            .select(["id"])
+            .lock_for_update()
+            .get::<(i64,)>()
+            .await?;
+
+        let has_servers = Server::query().filter(Server::node_id.is_in(ids)).exists().await?;
+        if has_servers {
+            return Ok(false);
+        }
+
+        let has_active_transfers = ServerTransfer::query()
+            .filter(ServerTransfer::status.is_in(ServerTransfer::ACTIVE_STATUSES))
+            .filter(ServerTransfer::source_node_id.is_in(ids) | ServerTransfer::target_node_id.is_in(ids))
+            .exists()
+            .await?;
+        if has_active_transfers {
+            return Ok(false);
+        }
+
+        Node::query().filter(Node::id.is_in(ids)).delete().await?;
+
+        Ok(true)
+    })
+    .await
 }
 
 // ---------------------------------------------------------------- allocations

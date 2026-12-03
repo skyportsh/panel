@@ -1,13 +1,14 @@
 //! `/admin/locations` (`LocationsController`).
 
+use laravel::db::{self, col};
 use laravel::inertia::{self, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::validation::{Rule, Rules, ValidatesRequest};
 use serde_json::{Value, json};
 
-use super::{counted, search_term, success};
-use crate::models::Location;
+use super::{back_with_error, counted, search_term, success};
+use crate::models::{Location, Server, ServerTransfer};
 use crate::support::time::iso8601_opt;
 
 #[laravel::query]
@@ -97,9 +98,14 @@ pub async fn update(mut location: Location, Valid(input): Valid<UpdateLocation>)
     Ok(success("Location updated."))
 }
 
-/// Deletes the location; its nodes go with it (the foreign key cascades, as in PHP).
+/// Deletes the location unless one of its nodes still has active servers or transfers.
 pub async fn destroy(location: Location) -> laravel::Result<Redirect> {
-    location.delete().await?;
+    if !delete_unused(&[location.id]).await? {
+        return Ok(back_with_error(
+            "location",
+            "Cannot delete a location that still has nodes with active servers or transfers.",
+        ));
+    }
 
     Ok(success("Location deleted."))
 }
@@ -112,11 +118,77 @@ pub struct BulkDestroyLocations {
 }
 
 pub async fn bulk_destroy(Valid(input): Valid<BulkDestroyLocations>) -> laravel::Result<Redirect> {
-    let count = input.ids.len();
-    Location::query()
-        .filter(Location::id.is_in(&input.ids))
-        .delete()
-        .await?;
+    let mut ids = input.ids;
+    ids.sort_unstable();
+    ids.dedup();
 
-    Ok(success(format!("{} deleted.", counted(count, "location", "locations"))))
+    if !delete_unused(&ids).await? {
+        return Ok(back_with_error(
+            "location",
+            "Cannot delete locations that still have nodes with active servers or transfers.",
+        ));
+    }
+
+    Ok(success(format!(
+        "{} deleted.",
+        counted(ids.len(), "location", "locations")
+    )))
+}
+
+/// Deletes the locations in one transaction that locks them and their nodes, or none of them
+/// when a node in any of them still has servers or active transfers. Returns whether they were
+/// deleted.
+pub async fn delete_unused(ids: &[i64]) -> laravel::Result<bool> {
+    if ids.is_empty() {
+        return Ok(true);
+    }
+
+    db::transaction(async |_tx| {
+        db::default_connection()?
+            .table("locations")
+            .filter(col("id").is_in(ids))
+            .order_by(col("id").asc())
+            .select(["id"])
+            .lock_for_update()
+            .get::<(i64,)>()
+            .await?;
+
+        let node_ids: Vec<i64> = db::default_connection()?
+            .table("nodes")
+            .filter(col("location_id").is_in(ids))
+            .order_by(col("id").asc())
+            .select(["id"])
+            .lock_for_update()
+            .get::<(i64,)>()
+            .await?
+            .into_iter()
+            .map(|(id,)| id)
+            .collect();
+
+        if !node_ids.is_empty() {
+            let has_servers = Server::query()
+                .filter(Server::node_id.is_in(&node_ids))
+                .exists()
+                .await?;
+            if has_servers {
+                return Ok(false);
+            }
+
+            let has_active_transfers = ServerTransfer::query()
+                .filter(ServerTransfer::status.is_in(ServerTransfer::ACTIVE_STATUSES))
+                .filter(
+                    ServerTransfer::source_node_id.is_in(&node_ids) | ServerTransfer::target_node_id.is_in(&node_ids),
+                )
+                .exists()
+                .await?;
+            if has_active_transfers {
+                return Ok(false);
+            }
+        }
+
+        Location::query().filter(Location::id.is_in(ids)).delete().await?;
+
+        Ok(true)
+    })
+    .await
 }

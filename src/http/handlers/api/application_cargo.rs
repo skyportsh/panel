@@ -9,7 +9,7 @@ use serde_json::json;
 use super::resource;
 use super::resources::cargo_attributes;
 use super::support::{collection_response, empty_response, paginate_query, query_filled, query_param};
-use crate::http::handlers::admin::cargo::ensure_unique;
+use crate::http::handlers::admin::cargo::{delete_unused, ensure_unique};
 use crate::http::handlers::admin::{counted, php_boolean};
 use crate::http::handlers::invalid;
 use crate::models::Cargo;
@@ -152,7 +152,13 @@ pub async fn update(_auth: ApiAuth, request: Request) -> laravel::Result<Respons
 
 /// `DELETE /api/v1/application/cargo/{cargo}`.
 pub async fn destroy(_auth: ApiAuth, cargo: Cargo) -> laravel::Result<Response> {
-    cargo.delete().await?;
+    if !delete_unused(&[cargo.id]).await? {
+        return Err(invalid(
+            "cargo",
+            "Cannot delete cargo that is still used by active servers.",
+        ));
+    }
+
     Ok(empty_response())
 }
 
@@ -167,11 +173,19 @@ pub struct BulkDestroyCargo {
 /// `DELETE /api/v1/application/cargo/bulk`.
 pub async fn bulk_destroy(_auth: ApiAuth, request: Request) -> laravel::Result<Response> {
     let input: BulkDestroyCargo = request.validate().await?;
-    let count = Cargo::query().filter(Cargo::id.is_in(&input.ids)).delete().await?;
+    let mut ids = input.ids;
+    ids.sort_unstable();
+    ids.dedup();
+    if !delete_unused(&ids).await? {
+        return Err(invalid(
+            "cargo",
+            "Cannot delete cargo that is still used by active servers.",
+        ));
+    }
 
     Ok(resource(
         "bulk_cargo_deletion",
-        json!({ "deleted_count": count }),
+        json!({ "deleted_count": ids.len() }),
         StatusCode::OK,
         None,
     ))

@@ -14,7 +14,9 @@ use super::support::{
     collection_response, empty_response, paginate_query, query_filled, query_param, requested_includes,
 };
 use crate::daemon;
+use crate::http::handlers::admin::nodes::delete_unused;
 use crate::http::handlers::admin::{ValidNodeFqdn, php_boolean};
+use crate::http::handlers::invalid;
 use crate::models::{Allocation, Location, Node};
 use crate::services::api_key_authentication::ApiAuth;
 use crate::services::node_allocation::{self, NewAllocations};
@@ -254,7 +256,13 @@ pub async fn update(_auth: ApiAuth, request: Request) -> laravel::Result<Respons
 
 /// `DELETE /api/v1/application/nodes/{node}`.
 pub async fn destroy(_auth: ApiAuth, node: Node) -> laravel::Result<Response> {
-    node.delete().await?;
+    if !delete_unused(&[node.id]).await? {
+        return Err(invalid(
+            "node",
+            "Cannot delete a node that still has active servers or transfers.",
+        ));
+    }
+
     Ok(empty_response())
 }
 
@@ -269,11 +277,19 @@ pub struct BulkDestroyNodes {
 /// `DELETE /api/v1/application/nodes/bulk`.
 pub async fn bulk_destroy(_auth: ApiAuth, request: Request) -> laravel::Result<Response> {
     let input: BulkDestroyNodes = request.validate().await?;
-    let count = Node::query().filter(Node::id.is_in(&input.ids)).delete().await?;
+    let mut ids = input.ids;
+    ids.sort_unstable();
+    ids.dedup();
+    if !delete_unused(&ids).await? {
+        return Err(invalid(
+            "node",
+            "Cannot delete nodes that still have active servers or transfers.",
+        ));
+    }
 
     Ok(resource(
         "bulk_node_deletion",
-        json!({ "deleted_count": count }),
+        json!({ "deleted_count": ids.len() }),
         StatusCode::OK,
         None,
     ))

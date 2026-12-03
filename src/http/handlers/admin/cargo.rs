@@ -1,5 +1,6 @@
 //! `/admin/cargo` and `/admin/depot` (`CargoController` and `DepotController`).
 
+use laravel::db::{self, col};
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
 use laravel::routing::Params;
@@ -7,7 +8,7 @@ use laravel::validation::InvalidInput;
 use serde_json::{Value, json};
 
 use super::{back_with_error, counted, search_term, success};
-use crate::models::Cargo;
+use crate::models::{Cargo, Server};
 use crate::services::cargo_definitions::{self, CompiledCargo, DefinitionError};
 use crate::services::depot;
 use crate::support::time::iso8601_opt;
@@ -160,7 +161,12 @@ pub async fn update(mut cargo: Cargo, Valid(input): Valid<UpdateCargo>) -> larav
 }
 
 pub async fn destroy(cargo: Cargo) -> laravel::Result<Redirect> {
-    cargo.delete().await?;
+    if !delete_unused(&[cargo.id]).await? {
+        return Ok(back_with_error(
+            "cargo",
+            "Cannot delete cargo that is still used by active servers.",
+        ));
+    }
 
     Ok(success("Cargo deleted."))
 }
@@ -173,10 +179,47 @@ pub struct BulkDestroyCargo {
 }
 
 pub async fn bulk_destroy(Valid(input): Valid<BulkDestroyCargo>) -> laravel::Result<Redirect> {
-    let count = input.ids.len();
-    Cargo::query().filter(Cargo::id.is_in(&input.ids)).delete().await?;
+    let mut ids = input.ids;
+    ids.sort_unstable();
+    ids.dedup();
 
-    Ok(success(format!("{} deleted.", counted(count, "cargo", "cargos"))))
+    if !delete_unused(&ids).await? {
+        return Ok(back_with_error(
+            "cargo",
+            "Cannot delete cargo that is still used by active servers.",
+        ));
+    }
+
+    Ok(success(format!("{} deleted.", counted(ids.len(), "cargo", "cargos"))))
+}
+
+/// Deletes the cargos in one transaction that locks them, or none of them when one is still
+/// used by servers. Returns whether they were deleted.
+pub async fn delete_unused(ids: &[i64]) -> laravel::Result<bool> {
+    if ids.is_empty() {
+        return Ok(true);
+    }
+
+    db::transaction(async |_tx| {
+        db::default_connection()?
+            .table("cargos")
+            .filter(col("id").is_in(ids))
+            .order_by(col("id").asc())
+            .select(["id"])
+            .lock_for_update()
+            .get::<(i64,)>()
+            .await?;
+
+        let in_use = Server::query().filter(Server::cargo_id.is_in(ids)).exists().await?;
+        if in_use {
+            return Ok(false);
+        }
+
+        Cargo::query().filter(Cargo::id.is_in(ids)).delete().await?;
+
+        Ok(true)
+    })
+    .await
 }
 
 /// Installs a depot entry as a cargo, unless a cargo with its slug exists.

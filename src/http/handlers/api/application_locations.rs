@@ -8,6 +8,8 @@ use serde_json::json;
 use super::resource;
 use super::resources::location_attributes;
 use super::support::{collection_response, empty_response, paginate_query, query_filled};
+use crate::http::handlers::admin::locations::delete_unused;
+use crate::http::handlers::invalid;
 use crate::models::{Location, Node};
 use crate::services::api_key_authentication::ApiAuth;
 
@@ -117,10 +119,16 @@ pub async fn update(_auth: ApiAuth, request: Request) -> laravel::Result<Respons
     ))
 }
 
-/// `DELETE /api/v1/application/locations/{location}`: its nodes go with it (the foreign key
-/// cascades).
+/// `DELETE /api/v1/application/locations/{location}`: refused while any of its nodes has
+/// active servers or transfers.
 pub async fn destroy(_auth: ApiAuth, location: Location) -> laravel::Result<Response> {
-    location.delete().await?;
+    if !delete_unused(&[location.id]).await? {
+        return Err(invalid(
+            "location",
+            "Cannot delete a location that still has nodes with active servers or transfers.",
+        ));
+    }
+
     Ok(empty_response())
 }
 
@@ -135,14 +143,19 @@ pub struct BulkDestroyLocations {
 /// `DELETE /api/v1/application/locations/bulk`.
 pub async fn bulk_destroy(_auth: ApiAuth, request: Request) -> laravel::Result<Response> {
     let input: BulkDestroyLocations = request.validate().await?;
-    let count = Location::query()
-        .filter(Location::id.is_in(&input.ids))
-        .delete()
-        .await?;
+    let mut ids = input.ids;
+    ids.sort_unstable();
+    ids.dedup();
+    if !delete_unused(&ids).await? {
+        return Err(invalid(
+            "location",
+            "Cannot delete locations that still have nodes with active servers or transfers.",
+        ));
+    }
 
     Ok(resource(
         "bulk_location_deletion",
-        json!({ "deleted_count": count }),
+        json!({ "deleted_count": ids.len() }),
         StatusCode::OK,
         None,
     ))

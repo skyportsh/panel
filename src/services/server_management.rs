@@ -287,9 +287,23 @@ pub struct Deleted {
     pub database_cleanup_failures: usize,
 }
 
-/// Removes the server from its node, drops its databases on their hosts, releases its
-/// allocations and deletes it, whether or not the remote steps worked.
+/// Removes the server from its node (and any active transfer target node), drops its databases on
+/// their hosts, releases its allocations and deletes it, whether or not the remote steps worked.
 pub async fn delete(server: &Server) -> laravel::Result<Deleted> {
+    let active_transfers = ServerTransfer::query()
+        .filter(ServerTransfer::server_id.eq(server.id))
+        .filter(ServerTransfer::status.is_in(ServerTransfer::ACTIVE_STATUSES))
+        .get()
+        .await?;
+    for transfer in &active_transfers {
+        let _ = crate::services::server_transfer::cancel(transfer).await;
+        if transfer.target_node_id != server.node_id
+            && let Some(target_node) = Node::find(transfer.target_node_id).await?
+        {
+            let _ = daemon::admin::delete_server_from_node(&target_node, server.id).await;
+        }
+    }
+
     let deleted_remotely = daemon::admin::delete_server(server).await;
     let database_cleanup_failures = database_provisioner::drop_all_for_servers(&[server.id]).await?;
 
