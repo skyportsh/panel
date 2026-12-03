@@ -1,4 +1,4 @@
-![Skyport Panel Logo](https://i.ibb.co/ksXNfYKD/The-next-step-for-Arc-Code-98.png)
+![Skyport Panel Logo](https://i.ibb.co/pj84b3gC/skyport.png)
 
 ![GitHub contributors](https://img.shields.io/github/contributors/skyportsh/panel?style=for-the-badge)
 ![GitHub forks](https://img.shields.io/github/forks/skyportsh/panel?style=for-the-badge)
