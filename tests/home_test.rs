@@ -1,5 +1,4 @@
-//! Ports of `HomeServersTest` and `DashboardTest`, the props every page shares, and the route
-//! parity checklist in `docs/rust-port.md`.
+//! The home page, the dashboard, the props every page shares, and the route manifest.
 
 use app::models::{Server, ServerTransfer, ServerUser, User};
 use app::testing::{admin, user};
@@ -217,7 +216,7 @@ async fn subusers_with_only_database_read_land_on_databases(app: Application) ->
 }
 
 #[laravel::test]
-async fn pages_share_the_php_panels_props(app: Application) -> laravel::Result<()> {
+async fn pages_share_the_common_props(app: Application) -> laravel::Result<()> {
     let user = user().await?;
 
     app.get("/home")
@@ -290,35 +289,14 @@ async fn the_access_and_transfer_props_follow_the_server_in_the_path(_app: Appli
 }
 
 #[laravel::test]
-async fn the_port_checklist_in_the_docs_is_up_to_date(app: Application) {
-    let docs =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/rust-port.md")).expect("docs/rust-port.md");
-    let checklist = app::console::routes::parity_markdown(&app);
-    assert!(
-        docs.contains(checklist.trim()),
-        "docs/rust-port.md's route checklist is stale: run `cargo run -q -- routes:parity` and paste it in"
-    );
-}
-
-#[laravel::test]
-async fn the_parity_command_prints_the_checklist(app: Application) {
-    let checklist = app::console::routes::parity_markdown(&app);
-    let first_heading = checklist
-        .lines()
-        .find(|line| line.starts_with("### "))
-        .expect("a heading");
-
-    app.command("routes:parity")
-        .await
-        .assert_successful()
-        .assert_output_contains(first_heading)
-        .assert_output_contains("(1/1 done)");
+async fn the_router_registers_every_manifest_route(app: Application) {
+    assert_eq!(app::console::routes::missing_routes(&app), Vec::<String>::new());
 }
 
 const FRAMEWORK_ROUTES: [&str; 2] = ["/broadcasting/auth", "/_workflow/resume"];
 
 #[laravel::test]
-async fn every_registered_route_is_a_php_route(app: Application) {
+async fn every_registered_route_is_in_the_manifest(app: Application) {
     let unknown: Vec<String> = app
         .routes()
         .iter()
@@ -331,6 +309,6 @@ async fn every_registered_route_is_a_php_route(app: Application) {
         .collect();
     assert!(
         unknown.is_empty(),
-        "routes missing from the PHP panel's route manifest: {unknown:?}"
+        "routes missing from the route manifest: {unknown:?}"
     );
 }

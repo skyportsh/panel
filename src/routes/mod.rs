@@ -9,7 +9,7 @@ pub mod client;
 pub mod manifest;
 pub mod web;
 
-/// Which part of the port a route belongs to. `docs/rust-port.md` groups the checklist by it.
+/// Which part of the panel a route belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Area {
     /// Auth, account settings and the shell every page shares.
@@ -24,19 +24,7 @@ pub enum Area {
     Framework,
 }
 
-impl Area {
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::Foundation => "Foundation: auth, settings and shell",
-            Self::Admin => "(A) Admin",
-            Self::Client => "(B) Client server pages",
-            Self::Api => "(C) Daemon API, public/client API and API docs",
-            Self::Framework => "Framework",
-        }
-    }
-}
-
-/// A route of the PHP panel.
+/// A route of the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RouteSpec {
     pub area: Area,

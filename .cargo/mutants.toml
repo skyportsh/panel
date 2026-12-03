@@ -1,5 +1,5 @@
 # cargo-mutants configuration (https://mutants.rs). Run one file or one shard at a time, with
-# `--jobs 1`: see "Mutation testing" in docs/rust-port.md.
+# `--jobs 1`: see "Mutation testing" in docs/architecture.md.
 
 # Build mutants with `[profile.mutants]` (no debug info): smaller, faster builds.
 profile = "mutants"

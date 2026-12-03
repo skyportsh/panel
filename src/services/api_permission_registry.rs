@@ -2,7 +2,7 @@
 //! Client and Application keys, the wildcards keys may hold, and how granted permissions expand.
 //!
 //! The groups (keys, labels and descriptions) are `api_permission_registry/permission_groups.json`,
-//! dumped from the PHP registry by `openapi_specification/dump.php`.
+//! first dumped from the PHP registry and now edited directly.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;

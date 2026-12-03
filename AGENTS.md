@@ -1,304 +1,63 @@
-<laravel-boost-guidelines>
-=== foundation rules ===
-# Laravel Boost Guidelines
-
-The Laravel Boost guidelines are specifically curated by Laravel maintainers for this application. These guidelines should be followed closely to ensure the best experience when building Laravel applications.
-
-## Foundational Context
-
-This application is a Laravel application and its main Laravel ecosystems package & versions are below. You are an expert with them all. Ensure you abide by these specific packages & versions.
-
-- php - 8.4
-- inertiajs/inertia-laravel (INERTIA_LARAVEL) - v2
-- laravel/fortify (FORTIFY) - v1
-- laravel/framework (LARAVEL) - v13
-- laravel/octane (OCTANE) - v2
-- laravel/prompts (PROMPTS) - v0
-- laravel/wayfinder (WAYFINDER) - v0
-- laravel/boost (BOOST) - v2
-- laravel/mcp (MCP) - v0
-- laravel/pail (PAIL) - v1
-- laravel/pint (PINT) - v1
-- laravel/sail (SAIL) - v1
-- pestphp/pest (PEST) - v4
-- phpunit/phpunit (PHPUNIT) - v12
-- @inertiajs/react (INERTIA_REACT) - v2
-- react (REACT) - v19
-- tailwindcss (TAILWINDCSS) - v4
-- @laravel/vite-plugin-wayfinder (WAYFINDER_VITE) - v0
-- eslint (ESLINT) - v9
-- prettier (PRETTIER) - v3
-
-## Skills Activation
-
-This project has domain-specific skills available. You MUST activate the relevant skill whenever you work in that domain—don't wait until you're stuck.
-
-- `skyport-ui-design` — Activate when designing, building, or modifying any Skyport panel UI — pages, cards, lists, forms, dialogs, or layout structures. Covers component selection, spacing, color, card patterns, icon treatment, responsive grids, and the visual language.
-- `wayfinder-development` — Activates whenever referencing backend routes in frontend components. Use when importing from @/actions or @/routes, calling Laravel routes from TypeScript, or working with Wayfinder route functions.
-- `pest-testing` — Use this skill for Pest PHP testing in Laravel projects only. Trigger whenever any test is being written, edited, fixed, or refactored — including fixing tests that broke after a code change, adding assertions, converting PHPUnit to Pest, adding datasets, and TDD workflows. Always activate when the user asks how to write something in Pest, mentions test files or directories (tests/Feature, tests/Unit, tests/Browser), or needs browser testing, smoke testing multiple pages for JS errors, or architecture tests. Covers: it()/expect() syntax, datasets, mocking, browser testing (visit/click/fill), smoke testing, arch(), Livewire component tests, RefreshDatabase, and all Pest 4 features. Do not use for factories, seeders, migrations, controllers, models, or non-test PHP code.
-- `inertia-react-development` — Develops Inertia.js v2 React client-side applications. Activates when creating React pages, forms, or navigation; using <Link>, <Form>, useForm, or router; working with deferred props, prefetching, or polling; or when user mentions React with Inertia, React pages, React forms, or React navigation.
-- `tailwindcss-development` — Always invoke when the user's message includes 'tailwind' in any form. Also invoke for: building responsive grid layouts (multi-column card grids, product grids), flex/grid page structures (dashboards with sidebars, fixed topbars, mobile-toggle navs), styling UI components (cards, tables, navbars, pricing sections, forms, inputs, badges), adding dark mode variants, fixing spacing or typography, and Tailwind v3/v4 work. The core use case: writing or fixing Tailwind utility classes in HTML templates (Blade, JSX, Vue). Skip for backend PHP logic, database queries, API routes, JavaScript with no HTML/CSS component, CSS file audits, build tool configuration, and vanilla CSS.
-
-## Conventions
-
-- You must follow all existing code conventions used in this application. When creating or editing a file, check sibling files for the correct structure, approach, and naming.
-- Use descriptive names for variables and methods. For example, `isRegisteredForDiscounts`, not `discount()`.
-- Check for existing components to reuse before writing a new one.
-
-## Verification Scripts
-
-- Do not create verification scripts or tinker when tests cover that functionality and prove they work. Unit and feature tests are more important.
-
-## Application Structure & Architecture
-
-- Stick to existing directory structure; don't create new base folders without approval.
-- Do not change the application's dependencies without approval.
-
-## Frontend Bundling
-
-- If the user doesn't see a frontend change reflected in the UI, it could mean they need to run `npm run build`, `npm run dev`, or `composer run dev`. Ask them.
-
-## Documentation Files
-
-- You must only create documentation files if explicitly requested by the user.
-
-## Replies
-
-- Be concise in your explanations - focus on what's important rather than explaining obvious details.
-
-=== boost rules ===
-
-# Laravel Boost
-
-- Laravel Boost is an MCP server that comes with powerful tools designed specifically for this application. Use them.
-
-## Artisan Commands
-
-- Run Artisan commands directly via the command line (e.g., `php artisan route:list`, `php artisan tinker --execute "..."`).
-- Use `php artisan list` to discover available commands and `php artisan [command] --help` to check parameters.
-
-## URLs
-
-- Whenever you share a project URL with the user, you should use the `get-absolute-url` tool to ensure you're using the correct scheme, domain/IP, and port.
-
-## Debugging
-
-- Use the `database-query` tool when you only need to read from the database.
-- Use the `database-schema` tool to inspect table structure before writing migrations or models.
-- To execute PHP code for debugging, run `php artisan tinker --execute "your code here"` directly.
-- To read configuration values, read the config files directly or run `php artisan config:show [key]`.
-- To inspect routes, run `php artisan route:list` directly.
-- To check environment variables, read the `.env` file directly.
-
-## Reading Browser Logs With the `browser-logs` Tool
-
-- You can read browser logs, errors, and exceptions using the `browser-logs` tool from Boost.
-- Only recent browser logs will be useful - ignore old logs.
-
-## Searching Documentation (Critically Important)
-
-- Boost comes with a powerful `search-docs` tool you should use before trying other approaches when working with Laravel or Laravel ecosystem packages. This tool automatically passes a list of installed packages and their versions to the remote Boost API, so it returns only version-specific documentation for the user's circumstance. You should pass an array of packages to filter on if you know you need docs for particular packages.
-- Search the documentation before making code changes to ensure we are taking the correct approach.
-- Use multiple, broad, simple, topic-based queries at once. For example: `['rate limiting', 'routing rate limiting', 'routing']`. The most relevant results will be returned first.
-- Do not add package names to queries; package information is already shared. For example, use `test resource table`, not `filament 4 test resource table`.
-
-### Available Search Syntax
-
-1. Simple Word Searches with auto-stemming - query=authentication - finds 'authenticate' and 'auth'.
-2. Multiple Words (AND Logic) - query=rate limit - finds knowledge containing both "rate" AND "limit".
-3. Quoted Phrases (Exact Position) - query="infinite scroll" - words must be adjacent and in that order.
-4. Mixed Queries - query=middleware "rate limit" - "middleware" AND exact phrase "rate limit".
-5. Multiple Queries - queries=["authentication", "middleware"] - ANY of these terms.
-
-=== php rules ===
-
-# PHP
-
-- Always use curly braces for control structures, even for single-line bodies.
-
-## Constructors
-
-- Use PHP 8 constructor property promotion in `__construct()`.
-    - `public function __construct(public GitHub $github) { }`
-- Do not allow empty `__construct()` methods with zero parameters unless the constructor is private.
-
-## Type Declarations
-
-- Always use explicit return type declarations for methods and functions.
-- Use appropriate PHP type hints for method parameters.
-
-<!-- Explicit Return Types and Method Params -->
-```php
-protected function isAccessible(User $user, ?string $path = null): bool
-{
-    ...
-}
-```
-
-## Enums
-
-- Typically, keys in an Enum should be TitleCase. For example: `FavoritePerson`, `BestLake`, `Monthly`.
-
-## Comments
-
-- Prefer PHPDoc blocks over inline comments. Never use comments within the code itself unless the logic is exceptionally complex.
-
-## PHPDoc Blocks
-
-- Add useful array shape type definitions when appropriate.
-
-=== tests rules ===
-
-# Test Enforcement
-
-- Every change must be programmatically tested. Write a new test or update an existing test, then run the affected tests to make sure they pass.
-- Run the minimum number of tests needed to ensure code quality and speed. Use `php artisan test --compact` with a specific filename or filter.
-
-=== inertia-laravel/core rules ===
-
-# Inertia
-
-- Inertia creates fully client-side rendered SPAs without modern SPA complexity, leveraging existing server-side patterns.
-- Components live in `resources/js/pages` (unless specified in `vite.config.js`). Use `Inertia::render()` for server-side routing instead of Blade views.
-- ALWAYS use `search-docs` tool for version-specific Inertia documentation and updated code examples.
-- IMPORTANT: Activate `inertia-react-development` when working with Inertia client-side patterns.
-
-# Inertia v2
-
-- Use all Inertia features from v1 and v2. Check the documentation before making changes to ensure the correct approach.
-- New features: deferred props, infinite scroll, merging props, polling, prefetching, once props, flash data.
-- When using deferred props, add an empty state with a pulsing or animated skeleton.
-
-=== laravel/core rules ===
-
-# Do Things the Laravel Way
-
-- Use `php artisan make:` commands to create new files (i.e. migrations, controllers, models, etc.). You can list available Artisan commands using `php artisan list` and check their parameters with `php artisan [command] --help`.
-- If you're creating a generic PHP class, use `php artisan make:class`.
-- Pass `--no-interaction` to all Artisan commands to ensure they work without user input. You should also pass the correct `--options` to ensure correct behavior.
-
-## Database
-
-- Always use proper Eloquent relationship methods with return type hints. Prefer relationship methods over raw queries or manual joins.
-- Use Eloquent models and relationships before suggesting raw database queries.
-- Avoid `DB::`; prefer `Model::query()`. Generate code that leverages Laravel's ORM capabilities rather than bypassing them.
-- Generate code that prevents N+1 query problems by using eager loading.
-- Use Laravel's query builder for very complex database operations.
-
-### Model Creation
-
-- When creating new models, create useful factories and seeders for them too. Ask the user if they need any other things, using `php artisan make:model --help` to check the available options.
-
-### APIs & Eloquent Resources
-
-- For APIs, default to using Eloquent API Resources and API versioning unless existing API routes do not, then you should follow existing application convention.
-
-## Controllers & Validation
-
-- Always create Form Request classes for validation rather than inline validation in controllers. Include both validation rules and custom error messages.
-- Check sibling Form Requests to see if the application uses array or string based validation rules.
-
-## Authentication & Authorization
-
-- Use Laravel's built-in authentication and authorization features (gates, policies, Sanctum, etc.).
-
-## URL Generation
-
-- When generating links to other pages, prefer named routes and the `route()` function.
-
-## Queues
-
-- Use queued jobs for time-consuming operations with the `ShouldQueue` interface.
-
-## Configuration
-
-- Use environment variables only in configuration files - never use the `env()` function directly outside of config files. Always use `config('app.name')`, not `env('APP_NAME')`.
-
-## Testing
-
-- When creating models for tests, use the factories for the models. Check if the factory has custom states that can be used before manually setting up the model.
-- Faker: Use methods such as `$this->faker->word()` or `fake()->randomDigit()`. Follow existing conventions whether to use `$this->faker` or `fake()`.
-- When creating tests, make use of `php artisan make:test [options] {name}` to create a feature test, and pass `--unit` to create a unit test. Most tests should be feature tests.
-
-## Vite Error
-
-- If you receive an "Illuminate\Foundation\ViteException: Unable to locate file in Vite manifest" error, you can run `npm run build` or ask the user to run `npm run dev` or `composer run dev`.
-
-=== octane/core rules ===
-
-# Octane
-
-- Octane boots the application once and reuses it across requests, so singletons persist between requests.
-- The Laravel container's `scoped` method may be used as a safe alternative to `singleton`.
-- Never inject the container, request, or config repository into a singleton's constructor; use a resolver closure or `bind()` instead:
-
-```php
-// Bad
-$this->app->singleton(Service::class, fn (Application $app) => new Service($app['request']));
-
-// Good
-$this->app->singleton(Service::class, fn () => new Service(fn () => request()));
-```
-
-- Never append to static properties, as they accumulate in memory across requests.
-
-=== wayfinder/core rules ===
-
-# Laravel Wayfinder
-
-Wayfinder generates TypeScript functions for Laravel routes. Import from `@/actions/` (controllers) or `@/routes/` (named routes).
-
-- IMPORTANT: Activate `wayfinder-development` skill whenever referencing backend routes in frontend components.
-- Invokable Controllers: `import StorePost from '@/actions/.../StorePostController'; StorePost()`.
-- Parameter Binding: Detects route keys (`{post:slug}`) — `show({ slug: "my-post" })`.
-- Query Merging: `show(1, { mergeQuery: { page: 2, sort: null } })` merges with current URL, `null` removes params.
-- Inertia: Use `.form()` with `<Form>` component or `form.submit(store())` with useForm.
-
-=== pint/core rules ===
-
-# Laravel Pint Code Formatter
-
-- If you have modified any PHP files, you must run `vendor/bin/pint --dirty --format agent` before finalizing changes to ensure your code matches the project's expected style.
-- Do not run `vendor/bin/pint --test --format agent`, simply run `vendor/bin/pint --format agent` to fix any formatting issues.
-
-=== pest/core rules ===
-
-## Pest
-
-- This project uses Pest for testing. Create tests: `php artisan make:test --pest {name}`.
-- Run tests: `php artisan test --compact` or filter: `php artisan test --compact --filter=testName`.
-- Do NOT delete tests without approval.
-
-=== inertia-react/core rules ===
-
-# Inertia + React
-
-- IMPORTANT: Activate `inertia-react-development` when working with Inertia React client-side patterns.
-
-</laravel-boost-guidelines>
-
-## Rules
-
-The detailed project rules live in `.agents/rules/`. Read the relevant file before acting:
-
-- **Account & Session Security** - [.agents/rules/account-and-session-security.md](.agents/rules/account-and-session-security.md) - Password-confirmed email changes, lowercase normalization, full session + recaller token revocation, and impersonation isolation
-- **API Security & Permissions** - [.agents/rules/api-security-and-permissions.md](.agents/rules/api-security-and-permissions.md) - Prefix-scoped API tokens (`skp_c_`/`skp_a_`), SHA-256 hash-only storage, cache eviction, dual-layer permission intersection, anti-escalation, and OpenAPI parity
-- **Backup Quota Security** - [.agents/rules/backup-quota-security.md](.agents/rules/backup-quota-security.md) - `Backup::QUOTA_STATUSES` (`creating`, `completed`, `restoring`), `lockForUpdate()` quota/lifecycle transactions, and active-backup delete guard
-- **Git Commit & CI Hygiene** - [.agents/rules/git-commit-hygiene.md](.agents/rules/git-commit-hygiene.md) - Atomic staging of dependencies, 1:1 `AGENTS.md` rule index sync, and pre-push CI verification
-- **Impersonation Security** - [.agents/rules/impersonation-security.md](.agents/rules/impersonation-security.md) - Strict admin-to-admin prohibition, full session invalidation (`auth.password_confirmed_at`), `Inertia::location()`, and fail-closed impersonator re-verification
-- **Node Endpoint Security** - [.agents/rules/node-endpoint-security.md](.agents/rules/node-endpoint-security.md) - Strict `ValidNodeFqdn` validation, `Node::daemonUrl()` centralization, and SSRF/redirect hardening
-- **Protocol Versioning** - [.agents/rules/protocol-versioning.md](.agents/rules/protocol-versioning.md) - Integer `protocol_version` contract, decoupled app versions, and `composer.json` version fallback
-- **Repo Boundaries** - [.agents/rules/repo-boundaries.md](.agents/rules/repo-boundaries.md) - Strict separation between `panel` and `skyportsh/installer`
-- **Server Database Security** - [.agents/rules/server-database-security.md](.agents/rules/server-database-security.md) - Encrypted database credentials, `database_limit` locking, SSRF host validation, `database.view_password` redaction, and deletion cleanup
-- **Server Ownership Security** - [.agents/rules/server-ownership-security.md](.agents/rules/server-ownership-security.md) - Atomic interconnect detachment/pruning, subuser revocation, and daemon payload filtering when `servers.user_id` changes
-- **Server Subuser Privacy & Permissions** - [.agents/rules/server-subuser-privacy-and-permissions.md](.agents/rules/server-subuser-privacy-and-permissions.md) - Non-enumerating subuser invites, granular permission enforcement, and admin-only subuser audit logging
-- **SFTP Auth Security** - [.agents/rules/sftp-auth-security.md](.agents/rules/sftp-auth-security.md) - Per-account email + user-ID SFTP rate limiting, pre-`Hash::check()` hit, and collation-safe exact email matching
-- **Telemetry Security** - [.agents/rules/telemetry-security.md](.agents/rules/telemetry-security.md) - Secret-free `config/telemetry.php` auth, redirect/HTTPS enforcement, and mandatory `laravel.log` sanitization
-- **Theme & Path Security** - [.agents/rules/theme-and-path-security.md](.agents/rules/theme-and-path-security.md) - Strict allowlists, `realpath()` confinement, and CSS sanitization for file-backed themes
-- **User & Server Deletion Cleanup** - [.agents/rules/user-and-server-deletion.md](.agents/rules/user-and-server-deletion.md) - Mandatory `UserDeletionService` daemon notification, allocation release, and lock ordering before SQL cascade deletes
-- **Wayfinder & Inertia Forms** - [.agents/rules/wayfinder-inertia-forms.md](.agents/rules/wayfinder-inertia-forms.md) - Mandatory `.form()` helper usage on Inertia `<Form>` components and HTTP-method-matched Wayfinder imports
-- **WebAuthn Security** - [.agents/rules/webauthn-security.md](.agents/rules/webauthn-security.md) - Trusted server-configured `rpId`/origins (never request headers) and mandatory `UV` (`0x04`) enforcement
-- **WebAuthn & CBOR Security** - [.agents/rules/webauthn-cbor-security.md](.agents/rules/webauthn-cbor-security.md) - Bounded CBOR recursion/memory-amplification caps, uint64/map-key safety, and 422 error handling for WebAuthn payloads
+# Skyport Panel
+
+The panel is a [Laravel for Rust](https://laravel.com/rust/docs) application (`Cargo.toml` at the
+repository root) with an Inertia v2 + React frontend in `resources/js`. Architecture,
+conventions and the testing workflow are in [docs/architecture.md](docs/architecture.md).
+
+## Working in this repository
+
+- The `laravel-rust` crate bundles the Markdown docs for the exact framework version in use. Read
+  them before using a framework API instead of guessing from Laravel PHP. Find them with
+  `cargo metadata --format-version 1 | jq -r '.packages[] | select(.name == "laravel-rust") | .manifest_path'`
+  (the `docs/` directory beside that `Cargo.toml`).
+- Routes live in `src/routes/` and are listed in `src/routes/manifest.rs`. After changing a route,
+  run `cargo run -- wayfinder:generate` and commit the generated TypeScript in `resources/js`.
+  Inertia `<Form>` components use the generated `.form()` helpers, imported for the route's method.
+- Migrations in `database/migrations/*.rs` keep the names existing databases have recorded in
+  their `migrations` table. Never rename one.
+- Every change ships with tests. Before pushing, run `cargo fmt --all --check`,
+  `cargo clippy --all-targets -- -D warnings` and `cargo test`. CI also gates line coverage
+  (90%) and the mutation score of changed code (75%); see `.github/workflows/rust.yml`.
+- Frontend: `bun install --frozen-lockfile`, then `bun run build` (or `bun run dev`).
+- Commits are atomic: stage a change together with everything it depends on, and run the checks
+  above before pushing.
+
+## Security invariants
+
+- **Sessions and accounts.** Changing an email needs the current password; emails are stored
+  lowercase. Signing out everywhere or changing a password revokes every session and remember
+  token (`services::user_sessions`).
+- **Impersonation.** Admins can never impersonate other admins. Starting or ending impersonation
+  invalidates the session, including the password-confirmation timestamp, and the impersonator is
+  re-verified on the way back, failing closed.
+- **API keys.** Client keys start `skp_c_`, application keys `skp_a_`; only their SHA-256 hash is
+  stored. A key's effective permissions are the intersection of its own and its owner's, and a key
+  can never grant more than it holds (`services::api_keys`, `services::api_permission_registry`).
+  Every endpoint stays documented in the OpenAPI catalog.
+- **Nodes.** Node FQDNs are strictly validated, daemon URLs are only ever built by `daemon`, and
+  daemon requests never follow redirects (no SSRF).
+- **Daemon protocol.** `PROTOCOL_VERSION` (`config::skyport`) is an integer contract with skyportd,
+  separate from the panel version in `Cargo.toml`.
+- **Backups.** Quota counts `services::server_backups::QUOTA_STATUSES`; quota checks and state
+  changes happen in one locked transaction, and an active backup can't be deleted.
+- **Server databases.** Credentials are encrypted at rest, `database_limit` is checked under a
+  lock, database hosts are validated against SSRF, and passwords are only shown with the
+  `database.view_password` permission. Deleting a server drops its databases.
+- **Ownership changes.** When a server changes owner, its interconnects are detached and pruned,
+  its subusers revoked, and the daemon payload re-filtered, atomically.
+- **Subusers.** Invites never reveal whether an email has an account; every action checks the
+  subuser's granular permissions; subuser activity is visible to admins only.
+- **SFTP login.** Rate-limited per email and per user ID, the limiter is hit before the password
+  is checked, and emails match exactly.
+- **Telemetry.** No secrets in telemetry auth, HTTPS only without following redirects, and log
+  excerpts always pass through `console::telemetry::sanitizer`.
+- **Themes and paths.** File-backed themes come from a strict allowlist, file paths are confined
+  to their directory after resolving links, and theme CSS is sanitized (`services::app_settings`).
+- **Deleting users and servers.** Goes through `services::user_deletion`: notify the daemon,
+  release allocations and take locks in order before the cascading deletes.
+- **WebAuthn.** The relying party ID and origins come from configuration, never from request
+  headers; user verification (`UV`) is required; CBOR parsing has recursion and size caps and
+  answers malformed input with 422.
 
 ## Universal Rules
 

@@ -1,12 +1,12 @@
-//! Every route of the PHP panel, from `php artisan route:list --json` at ce91af7.
+//! Every route of the panel: its methods, URI, name and the controller action the front end's
+//! generated helpers are named after.
 //!
 //! Laravel for Rust links routes by handler rather than by name, but the panel still needs the
-//! PHP names: the activity log records them, the front end imports `@/routes/<name>` and
-//! `@/actions/<controller>` (generated from this list by `wayfinder:generate`), and the parity
-//! test and `routes:parity` command compare it with the routes the Rust router registers.
+//! names: the activity log records them, and the front end imports `@/routes/<name>` and
+//! `@/actions/<controller>` (generated from this list by `wayfinder:generate`).
+//! `tests/home_test.rs` checks that the router registers every route here and nothing else.
 //!
-//! When you port a route, register it at the same URI and methods; nothing here changes. When you
-//! add a route that the PHP panel never had, add it here too.
+//! When you add or change a route, update it here too and run `wayfinder:generate`.
 
 use super::{Area, RouteSpec};
 

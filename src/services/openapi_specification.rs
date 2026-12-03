@@ -1,9 +1,9 @@
 //! The OpenAPI 3.1 document and the docs page's endpoint catalog (the PHP panel's
 //! `OpenApiSpecificationService`).
 //!
-//! Both are dumped from the PHP service by `openapi_specification/dump.php` as compact JSON, so the
-//! served document is byte-for-byte PHP's (and has the same ETag). The dump holds placeholders for
-//! the panel URL and version, filled in here.
+//! Both are compact JSON files (`openapi_specification/{openapi,catalog}.json`), first dumped from
+//! the PHP service so the served document stayed byte-for-byte PHP's (with the same ETag), and now
+//! edited directly. They hold placeholders for the panel URL and version, filled in here.
 
 use serde_json::Value;
 

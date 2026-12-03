@@ -1,7 +1,7 @@
 name: rust
 
-# The Rust port (Cargo.toml at the repository root). `ci.yml` and `release.yml` cover the PHP
-# panel. Local equivalents of every job are in docs/rust-port.md, "Testing".
+# The panel (Cargo.toml at the repository root). `release.yml` tags releases from the Cargo.toml
+# version. Local equivalents of every job are in docs/architecture.md, "Testing".
 
 on:
   push:
@@ -59,7 +59,7 @@ env:
   # `.cargo/config.toml` points the build directory at ~/.cargo/build, which rust-cache doesn't
   # know; keep it under target/ on CI so it's cached and cleaned with the rest.
   CARGO_BUILD_BUILD_DIR: ${{ github.workspace }}/target/build-dir
-  # The coverage gate's exclusions, with their reasons in docs/rust-port.md ("Coverage").
+  # The coverage gate's exclusions, with their reasons in docs/architecture.md ("Coverage").
   COVERAGE_IGNORE: '(^|/)src/main\.rs$|(^|/)src/services/database_provisioner/mysql\.rs$'
   # Mutation score gate: (caught + timeout) / (caught + timeout + missed), unviable excluded.
   MUTANTS_MIN_SCORE: '75'

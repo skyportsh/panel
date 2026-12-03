@@ -5,7 +5,7 @@
 use laravel::config::Section;
 
 /// The panel version reported to daemons and the API. `APP_VERSION` overrides it; otherwise it is
-/// the crate version, which tracks the PHP panel's `composer.json` version.
+/// the crate version (`Cargo.toml`), which the release workflow tags.
 pub const PANEL_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The daemon protocol version the panel speaks (`config('app.protocol_version')`).

@@ -22,7 +22,9 @@ fn database(env: &Env) -> Database {
     // The PHP schema stores whole seconds, so keep timestamps at second precision.
     connection.time_precision = 0;
     if settings.is_sqlite() {
-        connection = connection.initialize("PRAGMA foreign_keys = ON");
+        for pragma in SQLITE_PRAGMAS {
+            connection = connection.initialize(*pragma);
+        }
     }
     database.add_connection(settings.connection.clone(), connection);
 
@@ -31,6 +33,16 @@ fn database(env: &Env) -> Database {
 
     database
 }
+
+/// Run on every new SQLite connection. WAL lets readers work while a write is in progress, and
+/// the busy timeout makes a writer wait for the lock instead of failing at once with
+/// "database is locked". `synchronous = NORMAL` is the durable setting for WAL.
+pub const SQLITE_PRAGMAS: &[&str] = &[
+    "PRAGMA foreign_keys = ON",
+    "PRAGMA journal_mode = WAL",
+    "PRAGMA synchronous = NORMAL",
+    "PRAGMA busy_timeout = 5000",
+];
 
 /// The PHP-style database variables.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -105,7 +117,20 @@ impl DatabaseEnv {
 
 #[cfg(test)]
 mod tests {
-    use super::DatabaseEnv;
+    use super::{DatabaseEnv, SQLITE_PRAGMAS};
+
+    #[test]
+    fn sqlite_connections_use_wal_with_a_busy_timeout() {
+        assert_eq!(
+            SQLITE_PRAGMAS,
+            [
+                "PRAGMA foreign_keys = ON",
+                "PRAGMA journal_mode = WAL",
+                "PRAGMA synchronous = NORMAL",
+                "PRAGMA busy_timeout = 5000",
+            ]
+        );
+    }
 
     fn env(connection: &str) -> DatabaseEnv {
         DatabaseEnv {

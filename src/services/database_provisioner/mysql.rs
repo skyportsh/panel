@@ -3,7 +3,7 @@
 //! Everything here needs a reachable database server, so the tests swap in
 //! [`FakeDatabaseProvisioner`](super::FakeDatabaseProvisioner) and test the statements themselves
 //! (`create_statements` and the rest) instead. This file is left out of the coverage and mutation
-//! runs for that reason (see `docs/rust-port.md`).
+//! runs for that reason (see `docs/architecture.md`).
 
 use std::time::Duration;
 

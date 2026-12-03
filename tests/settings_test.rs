@@ -366,7 +366,7 @@ async fn the_password_can_be_updated_with_method_spoofing_and_is_recorded(app: A
 
 #[laravel::test]
 // PHP renders its Inertia error page for a 405. The framework answers a wrong method before any
-// middleware runs, so the Rust panel sends the framework's plain 405 page (see docs/rust-port.md).
+// middleware runs, so the Rust panel sends the framework's plain 405 page (see docs/architecture.md).
 async fn wrong_methods_on_settings_pages_are_rejected(app: Application) -> laravel::Result<()> {
     let user = user().await?;
 

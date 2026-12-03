@@ -1,5 +1,5 @@
 //! The PHP panel's `.env.example`, as `environment:setup` copies it and as existing installs have
-//! it, boots the Rust panel unchanged (docs/rust-port.md: "Keep `.env` as it is").
+//! it, boots the Rust panel unchanged (docs/architecture.md: "Keep `.env` as it is").
 
 use std::path::PathBuf;
 

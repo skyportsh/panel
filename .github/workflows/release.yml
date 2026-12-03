@@ -18,7 +18,7 @@ jobs:
       - name: Read version
         id: version
         run: |
-          version=$(jq -r '.version' composer.json)
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
 

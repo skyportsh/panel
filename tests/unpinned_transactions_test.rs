@@ -62,3 +62,15 @@ async fn configure_token_issues_a_token_on_an_unpinned_database(app: Application
 
     Ok(())
 }
+
+/// Production SQLite connections run in WAL mode, so readers don't wait for a writer.
+#[laravel::test(app = production_like)]
+async fn sqlite_connections_use_write_ahead_logging() -> laravel::Result<()> {
+    let modes = laravel::db::default_connection()?
+        .query("PRAGMA journal_mode")
+        .select_as::<String>()
+        .await?;
+
+    assert_eq!(modes, ["wal"]);
+    Ok(())
+}

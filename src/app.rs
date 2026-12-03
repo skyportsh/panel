@@ -38,7 +38,7 @@ fn builder() -> ApplicationBuilder {
         .with_services(|app| {
             register_drivers(app);
             // The PHP panel's `Password::defaults()`. It also requires uncompromised passwords in
-            // production, which has no Rust equivalent yet (see docs/rust-port.md).
+            // production, which has no Rust equivalent yet (see docs/architecture.md).
             app.instance(PasswordRule::min(12).mixed_case().letters().numbers().symbols());
             app.instance_as::<dyn DatabaseProvisioner>(std::sync::Arc::new(MysqlProvisioner));
         })
