@@ -1,7 +1,7 @@
 //! Ports of `tests/Feature/Admin/UsersTest.php`: the user list, account changes, suspension,
 //! impersonation and deletion (with the owned servers removed from skyportd).
 
-use app::models::{Allocation, Node, Server, User};
+use app::models::{Allocation, Node, Server, ServerUser, User};
 use app::services::user_deletion;
 use app::testing::{DAEMON_TOKEN, admin, daemon_url, enrolled_node, fake_daemon, user};
 use laravel::auth::VerificationEmail;
@@ -227,6 +227,43 @@ async fn admins_can_create_users_and_admins(app: Application) -> laravel::Result
         .await?
         .expect("the admin should exist");
     assert!(created.is_admin);
+
+    Ok(())
+}
+
+/// PHP fires `Verified` for the new account, whose listener links the server invitations sent to
+/// its email.
+#[laravel::test]
+async fn creating_a_user_links_their_pending_invitations(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let server = Server::factory().create().await?;
+    let server_id = server.id;
+    let invitation = ServerUser::factory()
+        .state(move |subuser, _| {
+            subuser
+                .server_id(server_id)
+                .user_id(None::<i64>)
+                .email("invitee@example.com")
+                .permissions(json!(["control.console"]))
+        })
+        .create()
+        .await?;
+
+    app.post("/admin/users")
+        .acting_as(&admin)
+        .form([
+            ("name", "Invitee"),
+            ("email", "Invitee@Example.com"),
+            ("password", "StrongPass123!"),
+        ])
+        .await
+        .assert_session_has("success", "User created.");
+    let created = User::query()
+        .filter(User::email.eq("invitee@example.com"))
+        .first()
+        .await?
+        .expect("the user should exist");
+    assert_eq!(ServerUser::find_or_fail(invitation.id).await?.user_id, Some(created.id));
 
     Ok(())
 }

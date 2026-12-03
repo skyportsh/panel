@@ -82,9 +82,10 @@ pub struct StoreUser {
     is_admin: bool,
 }
 
-/// Creates an account that is already verified, as the PHP panel marks it.
+/// Creates an account that is already verified, as the PHP panel marks it, and links the
+/// server invitations waiting for its email (PHP's `Verified` listener).
 pub async fn store(Valid(input): Valid<StoreUser>) -> laravel::Result<Redirect> {
-    create!(User {
+    let user = create!(User {
         name: input.name,
         email: input.email,
         password: input.password,
@@ -92,6 +93,7 @@ pub async fn store(Valid(input): Valid<StoreUser>) -> laravel::Result<Redirect> 
         email_verified_at: laravel::now(),
     })
     .await?;
+    crate::services::server_subusers::link_pending_invitations(&user).await?;
 
     Ok(success("User created."))
 }
