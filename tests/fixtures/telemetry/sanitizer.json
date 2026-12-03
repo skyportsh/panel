@@ -1,0 +1,287 @@
+[
+    [
+        "SQLSTATE[28000] Access denied for user alice@example.com from 192.168.1.42 at /var/www/panel/app/Http/Controllers/AuthController.php (Connection: mysql, SQL: select * from users\nwhere password = 's3cr3t') {\"userId\":99,\"exception\":\"[object] (QueryException)\"}",
+        "SQLSTATE[28000] Access denied for user [email] from [ip] at [path] (SQL: [redacted])",
+        "SQLSTATE[28000] Access denied for user [email] from [ip] at [path] (SQL: [redacted])"
+    ],
+    [
+        "SQLSTATE[28000] Access denied for user bob@corp.org from 10.0.0.8 at /home/deploy/panel/app/Http/Controllers/UserController.php (Connection: mysql, SQL: select * from users\nwhere password = 'other') {\"userId\":100,\"exception\":\"[object] (QueryException)\"}",
+        "SQLSTATE[28000] Access denied for user [email] from [ip] at [path] (SQL: [redacted])",
+        "SQLSTATE[28000] Access denied for user [email] from [ip] at [path] (SQL: [redacted])"
+    ],
+    [
+        "Upstream failed at 14:22:09 with access_token=tok_abc db_password=\"mypass\" \"secret\":\"jsecret\" sk_live_51AbCdEf123456 ghp_1234567890abcdefghij1234567890 AKIAIOSFODNN7EXAMPLE https://admin:p@ssword@api.internal.local/cb#access_token=fragsecret redis://cache.local:6379?auth=redissecret APP_KEY=base64:ZmFrZWtleTEyMzQ1Njc4OTA= key=deadbeefdeadbeefdeadbeefdeadbeef at C:\\Users\\admin\\panel\\.env from 2001:db8:: and ::ffff:192.0.2.1",
+        "Upstream failed at 14:22:09 with access_token=[redacted] db_password=[redacted] secret:[redacted] [redacted] [redacted] [redacted] https://[credentials]@api.internal.local/cb?[redacted] redis://cache.local:6379?[redacted] APP_KEY=[redacted] key=[redacted] at [path] from [ip] and [ip]",
+        "Upstream failed at 14:22:09 with access_token=[redacted] db_password=[redacted] secret:[redacted] [redacted] [redacted] [redacted] https://[credentials]@api.internal.local/cb?[redacted] redis://cache.local:6379?[redacted] APP_KEY=[redacted] key=[redacted] at [path] from [ip] and [ip]"
+    ],
+    [
+        "Duplicate entry 'alice@example.com' for key 'users_email' Key (email)=(bob@example.com) SELECT * FROM users WHERE token='secret123' -----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----",
+        "Duplicate entry '[redacted]' for key 'users_email' Key ([redacted])=([redacted]) [sql redacted]",
+        "Duplicate entry '[redacted]' for key 'users_email' Key ([redacted])=([redacted]) [sql redacted]"
+    ],
+    [
+        "Failed with access_token=abc123 and Bearer mytoken123",
+        "Failed with access_token=[redacted] and Bearer [redacted]",
+        "Failed with access_token=[redacted] and Bearer [redacted]"
+    ],
+    [
+        "At 14:22:09 failed on fe80::1ff:fe23:4567:890a, 2001:db8:85a3::8a2e:370:7334 and [2001:db8::1:2]:8080",
+        "At 14:22:09 failed on [ip], [ip] and [[ip]]:8080",
+        "At 14:22:09 failed on [ip], [ip] and [[ip]]:8080"
+    ],
+    [
+        "Auth failed password=\"my_super_secret_pass",
+        "Auth failed password=[redacted]",
+        "Auth failed password=[redacted]"
+    ],
+    [
+        "Payload \"password\":\"abc\\\"leaked_tail\" done",
+        "Payload password:[redacted] done",
+        "Payload password:[redacted] done"
+    ],
+    [
+        "Leak secret_key=my_super_secret_123 password_confirmation=MyRealPass99 jwt_secret_key=topsecretval password_hash=$2y$10$abcdef",
+        "Leak secret_key=[redacted] password_confirmation=[redacted] jwt_secret_key=[redacted] password_hash=[redacted]",
+        "Leak secret_key=[redacted] password_confirmation=[redacted] jwt_secret_key=[redacted] password_hash=[redacted]"
+    ],
+    [
+        "{\"userId\":42,\"foo\":\"bar\"}",
+        "",
+        ""
+    ],
+    [
+        "   {\"userId\":42}",
+        "",
+        ""
+    ],
+    [
+        "Authorization: Token super_secret_999 | Authorization: ApiKey my_key_888 | Authorization: AWS4-HMAC-SHA256 Credential=AKIA123/sig",
+        "Authorization: [redacted] [redacted] | Authorization: [redacted] [redacted] | Authorization: [redacted] [redacted]",
+        "Authorization: [redacted] [redacted] | Authorization: [redacted] [redacted] | Authorization: [redacted] [redacted]"
+    ],
+    [
+        "Cookie: theme=dark; laravel_session=sess_secret_777",
+        "Cookie: [redacted]",
+        "Cookie: [redacted]"
+    ],
+    [
+        "JWE eyJhbGciOiJkaXIifQ.eyJlbmMiOiJBMjU2In0.iv12345678.cipher123456.tag123456 unsigned eyJhbGciOiJub25lIn0.eyJzdWIiOiIxMjM0NSJ9. end",
+        "JWE [jwt] unsigned [jwt] end",
+        "JWE [jwt] unsigned [jwt] end"
+    ],
+    [
+        "Disk full",
+        "Disk full",
+        "Disk full"
+    ],
+    [
+        "Validation failed: 'password' => 'my_real_secret_123', [\"api_key\" => \"super_secret_key_999\"]",
+        "Validation failed: password => [redacted], [api_key => [redacted]]",
+        "Validation failed: password =[redacted] [redacted], [api_key =[redacted] [redacted]]"
+    ],
+    [
+        "Set-Cookie: session=\"my_secret_cookie_val\"; Path=/; HttpOnly",
+        "Set-Cookie: [redacted]",
+        "Set-Cookie: [redacted]"
+    ],
+    [
+        "Cookie: theme=\"dark\"; custom_auth=leakme456",
+        "Cookie: [redacted]",
+        "Cookie: [redacted]"
+    ],
+    [
+        "Authorization: Digest username=\"Mufasa\", nonce=\"dcd98b7102dd2f\", cnonce=\"0a4f113b\"",
+        "Authorization: [redacted] [redacted]",
+        "Authorization: [redacted] [redacted]"
+    ],
+    [
+        "Token mismatch exception during Basic validation failed",
+        "Token mismatch exception during Basic validation failed",
+        "Token mismatch exception during Basic validation failed"
+    ],
+    [
+        "Failed connecting to https://root:supersecret@10.20.30.40/api?token=leaked123 for admin@skyport.sh in /var/www/skyport/app/Jobs/SyncJob.php {\"userId\":7,\"token\":\"raw-secret\"}",
+        "Failed connecting to https://[credentials]@[ip]/api?[redacted] for [email] in [path]",
+        "Failed connecting to https://[credentials]@[ip]/api?[redacted] for [email] in [path]"
+    ],
+    [
+        "Failed connecting to https://root:anotherpass@10.20.30.41/api?token=leaked456 for ops@skyport.sh in /var/www/skyport/app/Jobs/OtherJob.php {\"userId\":8,\"token\":\"raw-secret-2\"}",
+        "Failed connecting to https://[credentials]@[ip]/api?[redacted] for [email] in [path]",
+        "Failed connecting to https://[credentials]@[ip]/api?[redacted] for [email] in [path]"
+    ],
+    [
+        "Basic Token abc123 and Token Basic xyz9876 and ApiKey abcdefghijklmnopqrst and Basic abc",
+        "Basic Token [redacted] and Token Basic [redacted] and ApiKey [redacted] and Basic abc",
+        "Basic Token [redacted] and Token Basic [redacted] and ApiKey [redacted] and Basic abc"
+    ],
+    [
+        "Authorization: Bearer abc.def-ghi/jkl+mno== then Bearer [redacted] again",
+        "Authorization: [redacted] [redacted] then Bearer [redacted] again",
+        "Authorization: [redacted] [redacted] then Bearer [redacted] again"
+    ],
+    [
+        "Digest  [redacted] and Digest [redacted] and AWS4-HMAC-SHA256 \"quoted \\\" value\" tail",
+        "Digest [redacted]] and Digest [redacted] and AWS4-HMAC-SHA256 [redacted]",
+        "Digest [redacted]] and Digest [redacted] and AWS4-HMAC-SHA256 [redacted]"
+    ],
+    [
+        "Digest \t[redacted] x",
+        "Digest [redacted]] x",
+        "Digest [redacted]] x"
+    ],
+    [
+        "Cookie=[redacted] Cookie: [redacted] Set-Cookie:   [redacted] cookie=abc",
+        "Cookie=[redacted] Cookie: [redacted] Set-Cookie: [redacted] cookie= [redacted]",
+        "Cookie=[redacted] Cookie: [redacted] Set-Cookie: [redacted] cookie= [redacted]"
+    ],
+    [
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signature.extra.more.segments eyabcdef.ghijklmn. eyJ.short",
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signature.extra.more.segments [jwt] eyJ.short",
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signature.extra.more.segments [jwt] eyJ.short"
+    ],
+    [
+        "x.eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig and eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig. end",
+        "x.[jwt] and eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig. end",
+        "x.[jwt] and eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig. end"
+    ],
+    [
+        "password => [redacted] and token:[redacted] and secret = [redacted] and session==[redacted]",
+        "password =[redacted] [redacted] and token:[redacted] and secret = [redacted] and session=[redacted]]",
+        "password =[redacted] [redacted] and token:[redacted] and secret = [redacted] and session=[redacted]]"
+    ],
+    [
+        "the 'password' => 'secret' and \"token\": \"abc\" plus api-key: value; dsn=mysql://u:p@h/db",
+        "the password => [redacted] and token: [redacted] plus api-key: [redacted]; dsn=[redacted]",
+        "the password =[redacted] [redacted] and token: [redacted] plus api-key: [redacted]; dsn=[redacted]"
+    ],
+    [
+        "https://[credentials]@host/path ftp://user@files.example.com/x git+ssh://git@github.com/a/b.git",
+        "https://[credentials]@host/path ftp://[credentials]@files.example.com/x git+ssh://[credentials]@github.com/a/b.git",
+        "https://[credentials]@host/path ftp://[credentials]@files.example.com/x git+ssh://[credentials]@github.com/a/b.git"
+    ],
+    [
+        "https://example.com/a?[redacted] https://example.com/b?x=1#frag https://example.com/c#only",
+        "https://example.com/a?[redacted] https://example.com/b?[redacted] https://example.com/c?[redacted]",
+        "https://example.com/a?[redacted] https://example.com/b?[redacted] https://example.com/c?[redacted]"
+    ],
+    [
+        "::1 is localhost and a::1b and 12:30:45 and fe80::1%eth0 and dead:beef:: and ::ffff:[ip] ::ffff:10.0.0.1",
+        "[ip] is localhost and [ip] and 12:30:45 and [ip]%eth0 and [ip] and [ip] [ip]",
+        "[ip] is localhost and [ip] and 12:30:45 and [ip]%eth0 and [ip] and [ip] [ip]"
+    ],
+    [
+        "see /var/log/syslog and src/app/main.php and http://x/y.php and C:/Windows/system32 and D:\\data\\x.txt",
+        "see [path] and src/app/main.php and http:/[path] and [path] and [path]",
+        "see [path] and src/app/main.php and http:/[path] and [path] and [path]"
+    ],
+    [
+        "paths /etc/passwd /Users/me/.ssh/id_rsa /tmp/x.log a/tmp/y /opt",
+        "paths [path] [path] [path] a/tmp/y /opt",
+        "paths [path] [path] [path] a/tmp/y /opt"
+    ],
+    [
+        "hex deadbeefdeadbeefdeadbeefdeadbeefcafe and DEADBEEFDEADBEEFDEADBEEFDEADBEEF and abc",
+        "hex [redacted] and [redacted] and abc",
+        "hex [redacted] and [redacted] and abc"
+    ],
+    [
+        "line one\nline two\t\ttabbed\r\nthree   spaces",
+        "line one line two tabbed three spaces",
+        "line one line two tabbed three spaces"
+    ],
+    [
+        "mixed APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAA== and sk-ant-abcdefghijklmnopqrstuvwxyz and SG.abcdefghijklmnop.qrstuvwxyzabcdefgh",
+        "mixed APP_KEY: [redacted] and [redacted] and [redacted]",
+        "mixed APP_KEY: [redacted] and [redacted] and [redacted]"
+    ],
+    [
+        "xoxb-1234567890-abcdef ptla_abcdefghijklmnopqrstu whsec_abc rk_live_123 github_pat_abcdefghijklmnopqrstuvwx",
+        "[redacted] [redacted] [redacted] [redacted] [redacted]",
+        "[redacted] [redacted] [redacted] [redacted] [redacted]"
+    ],
+    [
+        "UPDATE servers SET status = 1 WHERE id = 3; then more",
+        "[sql redacted]",
+        "[sql redacted]"
+    ],
+    [
+        "INSERT   INTO logs VALUES (1)",
+        "[sql redacted]",
+        "[sql redacted]"
+    ],
+    [
+        "Nothing to redact here at all.",
+        "Nothing to redact here at all.",
+        "Nothing to redact here at all."
+    ],
+    [
+        "Error {} ",
+        "Error",
+        "Error"
+    ],
+    [
+        "Error []",
+        "Error",
+        "Error"
+    ],
+    [
+        "Private -----BEGIN PRIVATE KEY-----MIIabc without end",
+        "Private [redacted]",
+        "Private [redacted]"
+    ],
+    [
+        "Key (id)=(5) and duplicate entry 'x'",
+        "Key ([redacted])=([redacted]) and Duplicate entry '[redacted]'",
+        "Key ([redacted])=([redacted]) and Duplicate entry '[redacted]'"
+    ],
+    [
+        "user@example.com:8080 and 255.255.255.255:65535 and 1.2.3.4.5",
+        "[email]:8080 and [ip] and [ip].5",
+        "[email]:8080 and [ip] and [ip].5"
+    ],
+    [
+        "Authorization:Bearer abc123",
+        "Authorization:[redacted] [redacted]",
+        "Authorization:[redacted] [redacted]"
+    ],
+    [
+        "Basic abcd",
+        "Basic abcd",
+        "Basic abcd"
+    ],
+    [
+        "Basic ab1d",
+        "Basic [redacted]",
+        "Basic [redacted]"
+    ],
+    [
+        "cookie: a=\"b\\\"c\"; d=e",
+        "cookie: [redacted]",
+        "cookie: [redacted]"
+    ],
+    [
+        "mysql://root:pa@ss@db.local:3306/panel?ssl=true",
+        "mysql://[credentials]@db.local:3306/panel?[redacted]",
+        "mysql://[credentials]@db.local:3306/panel?[redacted]"
+    ],
+    [
+        "Token=abc123",
+        "Token=[redacted]",
+        "Token=[redacted]"
+    ],
+    [
+        "authorization=\"Bearer x\"",
+        "authorization=[redacted]",
+        "authorization=[redacted]"
+    ],
+    [
+        "long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message ",
+        "long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long m",
+        "long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long message long m"
+    ],
+    [
+        "ünïcödé path /home/üser/file and émail josé@example.com",
+        "ünïcödé path [path] and émail josé@example.com",
+        "ünïcödé path [path] and émail josé@example.com"
+    ]
+]
