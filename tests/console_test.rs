@@ -1,5 +1,4 @@
-//! Ports of `CreateUserCommandTest`, `EnvironmentSetupCommandTest` and `EnvExampleTest`, and the
-//! schedule from `routes/console.php`.
+//! `user:create`, `environment:setup`, `.env.example` and the schedule.
 
 use std::path::{Path, PathBuf};
 
@@ -29,6 +28,57 @@ async fn user_create_prompts_for_the_password_with_hidden_input_by_default(app: 
     assert!(app::support::hashing::verify_password("StrongPass123!", user.password.as_str()).await);
     assert!(user.is_admin);
     assert!(user.email_verified_at.is_some());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn user_create_reads_the_password_from_a_file(app: Application) -> laravel::Result<()> {
+    let dir = std::env::temp_dir().join(format!("skyport-password-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let file = dir.join("password");
+    std::fs::write(&file, "FilePass123!\nignored second line\n")?;
+
+    app.command_args([
+        "user:create",
+        "--name",
+        "Installer",
+        "--email",
+        "installer@example.com",
+        "--password-file",
+        file.to_str().expect("utf-8 path"),
+        "--admin",
+        "--no-interaction",
+    ])
+    .await
+    .assert_successful()
+    .assert_error_output_missing("shell history");
+    std::fs::remove_dir_all(&dir)?;
+
+    let user = user_by_email("installer@example.com").await?.expect("the user exists");
+    assert!(app::support::hashing::verify_password("FilePass123!", user.password.as_str()).await);
+    assert!(user.is_admin);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn user_create_fails_when_the_password_file_is_missing(app: Application) -> laravel::Result<()> {
+    app.command_args([
+        "user:create",
+        "--name",
+        "Missing",
+        "--email",
+        "missing@example.com",
+        "--password-file",
+        "/nonexistent/skyport-password",
+        "--no-interaction",
+    ])
+    .await
+    .assert_exit_code(1)
+    .assert_error_output_contains("Couldn't read the password file");
+
+    assert!(user_by_email("missing@example.com").await?.is_none());
 
     Ok(())
 }

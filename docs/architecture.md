@@ -252,12 +252,12 @@ Console commands are subcommands of the panel binary (`./target/release/skyport-
 <command>`, or `cargo run -q -- <command>` while developing; `skyport-panel list` shows them all).
 They live in `src/console/` and are tested in `tests/console_test.rs` and `tests/telemetry_test.rs`.
 
-| Command | PHP | Notes |
-| --- | --- | --- |
-| `user:create [--name=] [--email=] [--password=] [--admin]` | `CreateUser` | Asks for what's missing. The password is asked for with hidden input; `--password` still works for automation but warns that it lands in shell history and the process list (71f4ff2). Without `--admin` it asks whether the user is an administrator (no, with `--no-interaction`). Same rules as PHP (name, unique email, password of 8+ characters); the user is created verified and pending server invitations to the email are linked. |
-| `environment:setup [--url=] [--db-connection=sqlite] [--db-host= --db-port= --db-database= --db-username= --db-password=] [--cache= --queue= --session=]` | `EnvironmentSetup` | Writes the production values into `.env` (from `.env.example` when missing); the `DB_*` options are written only for `mysql`, as in PHP. Hardened like eae7d8b: a value with a line break or NUL byte is refused before anything is written, other values are quoted and escaped, and the file is made `0600`. |
-| `telemetry:report [--event=heartbeat\|install] [--dry-run]` | `TelemetryReport`, `TelemetryService` | See below. |
-| `routes:parity`, `wayfinder:generate` | - | Port tooling (see [Routes and Wayfinder](#routes-and-wayfinder)). |
+| Command | Notes |
+| --- | --- |
+| `user:create [--name=] [--email=] [--password= \| --password-file=] [--admin]` | Asks for what's missing. The password is asked for with hidden input; `--password-file` reads it from the first line of a file (what the installer uses), and `--password` still works but warns that it lands in shell history and the process list. Without `--admin` it asks whether the user is an administrator (no, with `--no-interaction`). The name, a unique email and a password of 8+ characters are required; the user is created verified and pending server invitations to the email are linked. |
+| `environment:setup [--url=] [--db-connection=sqlite] [--db-host= --db-port= --db-database= --db-username= --db-password=] [--cache= --queue= --session=]` | Writes the production values into `.env` (from `.env.example` when missing); the `DB_*` options are written only for `mysql`. A value with a line break or NUL byte is refused before anything is written, other values are quoted and escaped, and the file is made `0600`. |
+| `telemetry:report [--event=heartbeat\|install] [--dry-run]` | See below. |
+| `wayfinder:generate` | Regenerates the front end's route helpers (see [Routes and Wayfinder](#routes-and-wayfinder)). |
 
 **A fresh install creates its first admin with `skyport-panel user:create`** (after `migrate`):
 

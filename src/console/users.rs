@@ -27,8 +27,11 @@ pub async fn create_user(
     #[arg(long)]
     email: Option<String>,
     /// The password (insecure: visible in shell history and the process list; omit to be prompted)
-    #[arg(long)]
+    #[arg(long, conflicts_with = "password_file")]
     password: Option<String>,
+    /// Read the password from this file (its first line), for automation without exposing it
+    #[arg(long, value_name = "PATH")]
+    password_file: Option<std::path::PathBuf>,
     /// Grant administrator privileges
     #[arg(long)]
     admin: bool,
@@ -44,14 +47,21 @@ pub async fn create_user(
     };
     // 71f4ff2: the password is asked for with hidden input; `--password` stays for automation,
     // with a warning, because argv ends up in shell history and the process list.
-    let password = match password {
-        Some(password) => {
+    let password = match (password, password_file) {
+        (_, Some(path)) => match std::fs::read_to_string(&path) {
+            Ok(contents) => contents.lines().next().unwrap_or_default().to_owned(),
+            Err(error) => {
+                console.error(format!("Couldn't read the password file {}: {error}", path.display()));
+                return Ok(1);
+            }
+        },
+        (Some(password), None) => {
             console.warn(
                 "Passing --password exposes it in your shell history and the process list. Omit it to be prompted securely, and rotate this password after first login.",
             );
             password
         }
-        None => console.password("Password (input hidden)").default("").await?,
+        (None, None) => console.password("Password (input hidden)").default("").await?,
     };
     // Without interaction the question takes its default, as PHP skips it with --no-interaction.
     let is_admin = admin
