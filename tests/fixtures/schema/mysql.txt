@@ -207,11 +207,17 @@ nodes.created_at timestamp null=YES default=NULL extra= collation=-
 nodes.daemon_port int(10) unsigned null=NO default=2800 extra= collation=-
 nodes.daemon_uuid varchar(255) null=YES default=NULL extra= collation=utf8mb4_unicode_ci
 nodes.daemon_version varchar(255) null=YES default=NULL extra= collation=utf8mb4_unicode_ci
+nodes.description text null=YES default=NULL extra= collation=utf8mb4_unicode_ci
+nodes.disk_mib int(10) unsigned null=NO default=0 extra= collation=-
+nodes.disk_overallocate int(10) unsigned null=NO default=0 extra= collation=-
 nodes.enrolled_at timestamp null=YES default=NULL extra= collation=-
 nodes.fqdn varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
 nodes.id bigint(20) unsigned null=NO default=NULL extra=auto_increment collation=-
 nodes.last_seen_at timestamp null=YES default=NULL extra= collation=-
 nodes.location_id bigint(20) unsigned null=NO default=NULL extra= collation=-
+nodes.maintenance_mode tinyint(1) null=NO default=0 extra= collation=-
+nodes.memory_mib int(10) unsigned null=NO default=0 extra= collation=-
+nodes.memory_overallocate int(10) unsigned null=NO default=0 extra= collation=-
 nodes.name varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
 nodes.sftp_port int(10) unsigned null=NO default=3128 extra= collation=-
 nodes.status varchar(255) null=NO default='draft' extra= collation=utf8mb4_unicode_ci

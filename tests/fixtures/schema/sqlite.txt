@@ -193,11 +193,17 @@ nodes.created_at datetime notnull=0 default=NULL pk=0
 nodes.daemon_port integer notnull=1 default='2800' pk=0
 nodes.daemon_uuid varchar notnull=0 default=NULL pk=0
 nodes.daemon_version varchar notnull=0 default=NULL pk=0
+nodes.description text notnull=0 default=NULL pk=0
+nodes.disk_mib integer notnull=1 default='0' pk=0
+nodes.disk_overallocate integer notnull=1 default='0' pk=0
 nodes.enrolled_at datetime notnull=0 default=NULL pk=0
 nodes.fqdn varchar notnull=1 default=NULL pk=0
 nodes.id integer notnull=1 default=NULL pk=1
 nodes.last_seen_at datetime notnull=0 default=NULL pk=0
 nodes.location_id integer notnull=1 default=NULL pk=0
+nodes.maintenance_mode tinyint(1) notnull=1 default='0' pk=0
+nodes.memory_mib integer notnull=1 default='0' pk=0
+nodes.memory_overallocate integer notnull=1 default='0' pk=0
 nodes.name varchar notnull=1 default=NULL pk=0
 nodes.sftp_port integer notnull=1 default='3128' pk=0
 nodes.status varchar notnull=1 default='draft' pk=0

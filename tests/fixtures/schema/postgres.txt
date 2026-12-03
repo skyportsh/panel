@@ -235,11 +235,17 @@ nodes.created_at timestamp without time zone null=YES default=NULL
 nodes.daemon_port integer null=NO default=2800
 nodes.daemon_uuid character varying(255) null=YES default=NULL
 nodes.daemon_version character varying(255) null=YES default=NULL
+nodes.description text null=YES default=NULL
+nodes.disk_mib integer null=NO default=0
+nodes.disk_overallocate integer null=NO default=0
 nodes.enrolled_at timestamp without time zone null=YES default=NULL
 nodes.fqdn character varying(255) null=NO default=NULL
 nodes.id bigint null=NO default=nextval('nodes_id_seq'::regclass)
 nodes.last_seen_at timestamp without time zone null=YES default=NULL
 nodes.location_id bigint null=NO default=NULL
+nodes.maintenance_mode boolean null=NO default=false
+nodes.memory_mib integer null=NO default=0
+nodes.memory_overallocate integer null=NO default=0
 nodes.name character varying(255) null=NO default=NULL
 nodes.sftp_port integer null=NO default=3128
 nodes.status character varying(255) null=NO default='draft'::character varying
