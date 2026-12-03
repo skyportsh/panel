@@ -8,15 +8,14 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
-use laravel::config::database::ConnectionConfig;
-use laravel::db::sqlx::AssertSqlSafe;
-use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use regex::Regex;
 
-use crate::daemon::is_valid_fqdn;
 use crate::models::{DatabaseHost, ServerDatabase};
+
+mod mysql;
+
+pub use mysql::MysqlProvisioner;
 
 /// What a provisioner call returns: `Err` holds a message safe to log.
 pub type Provisioned<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
@@ -96,181 +95,105 @@ fn quote(value: &str) -> String {
     format!("'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
 }
 
-/// The provisioner that talks to the database host over MySQL.
-pub struct MysqlProvisioner;
+/// The names of a server database on its host: the database, its account's user and the host
+/// the account may connect from.
+#[derive(Debug, Clone, Copy)]
+pub struct DatabaseNames<'a> {
+    pub database: &'a str,
+    pub username: &'a str,
+    pub remote: &'a str,
+}
 
-const TIMEOUT: Duration = Duration::from_secs(5);
-
-impl MysqlProvisioner {
-    fn connect(host: &DatabaseHost) -> Result<laravel::db::AnyConnection, String> {
-        check(is_valid_fqdn(&host.host), "The database host address is invalid.")?;
-        check(
-            (1..=65535).contains(&host.port),
-            "The database host port must be between 1 and 65535.",
-        )?;
-
-        let password = host.password.clone().into_inner();
-        let url = format!(
-            "mysql://{}:{}@{}:{}",
-            utf8_percent_encode(&host.username, NON_ALPHANUMERIC),
-            utf8_percent_encode(&password, NON_ALPHANUMERIC),
-            host.host,
-            host.port
-        );
-        let mut config = ConnectionConfig::new(url);
-        config.max_connections = 1;
-
-        laravel::db::manager()
-            .connect(config)
-            .map_err(|error| sanitize(&error.to_string(), &[&password]))
-    }
-
-    /// Runs `statements` in order, stopping at the first failure.
-    async fn run(host: &DatabaseHost, statements: &[String], secrets: &[&str]) -> Result<usize, (usize, String)> {
-        let connection = Self::connect(host).map_err(|message| (0, message))?;
-        let password = host.password.clone().into_inner();
-        let mut secrets = secrets.to_vec();
-        secrets.push(&password);
-
-        for (index, statement) in statements.iter().enumerate() {
-            let result =
-                tokio::time::timeout(TIMEOUT, connection.query(AssertSqlSafe(statement.clone())).unprepared()).await;
-            match result {
-                Ok(Ok(_)) => {}
-                Ok(Err(error)) => return Err((index, sanitize(&error.to_string(), &secrets))),
-                Err(_) => return Err((index, "The database host did not answer in time.".to_owned())),
-            }
+impl<'a> From<&'a ServerDatabase> for DatabaseNames<'a> {
+    fn from(database: &'a ServerDatabase) -> Self {
+        Self {
+            database: &database.database,
+            username: &database.username,
+            remote: &database.remote,
         }
-        connection.close().await;
-
-        Ok(statements.len())
     }
 }
 
-impl DatabaseProvisioner for MysqlProvisioner {
-    fn test_connection<'a>(&'a self, host: &'a DatabaseHost) -> Provisioned<'a> {
-        Box::pin(async move {
-            Self::run(host, &["SELECT 1".to_owned()], &[])
-                .await
-                .map(drop)
-                .map_err(|(_, message)| message)
-        })
+/// The statements that make a server database and its account, or why the names can't be used.
+pub fn create_statements(database: DatabaseNames<'_>, password: &str) -> Result<Vec<String>, String> {
+    check(
+        valid_database_name(database.database),
+        "The database name contains invalid characters.",
+    )?;
+    check(
+        valid_username(database.username),
+        "The database username contains invalid characters.",
+    )?;
+    check(valid_remote(database.remote), "The allowed connection host is invalid.")?;
+    check(valid_password(password), "The database password format is invalid.")?;
+
+    let (db, account) = (quote_identifier(database.database), account(database));
+    Ok(vec![
+        format!("CREATE DATABASE {db}"),
+        format!("CREATE USER {account} IDENTIFIED BY {}", quote(password)),
+        format!("GRANT ALL PRIVILEGES ON {db}.* TO {account}"),
+        "FLUSH PRIVILEGES".to_owned(),
+    ])
+}
+
+/// What undoes a create that failed at statement `failed_at` of [`create_statements`]: the
+/// account exists once statement 1 ran, the database once statement 0 ran.
+pub fn create_cleanup_statements(database: DatabaseNames<'_>, failed_at: usize) -> Vec<String> {
+    let mut cleanup = Vec::new();
+    if failed_at > 1 {
+        cleanup.push(format!("DROP USER IF EXISTS {}", account(database)));
     }
-
-    fn create_database<'a>(
-        &'a self,
-        host: &'a DatabaseHost,
-        database: &'a ServerDatabase,
-        password: &'a str,
-    ) -> Provisioned<'a> {
-        Box::pin(async move {
-            check(
-                valid_database_name(&database.database),
-                "The database name contains invalid characters.",
-            )?;
-            check(
-                valid_username(&database.username),
-                "The database username contains invalid characters.",
-            )?;
-            check(
-                valid_remote(&database.remote),
-                "The allowed connection host is invalid.",
-            )?;
-            check(valid_password(password), "The database password format is invalid.")?;
-
-            let (db, account) = (
-                format!("`{}`", database.database),
-                format!("{}@{}", quote(&database.username), quote(&database.remote)),
-            );
-            let statements = [
-                format!("CREATE DATABASE {db}"),
-                format!("CREATE USER {account} IDENTIFIED BY {}", quote(password)),
-                format!("GRANT ALL PRIVILEGES ON {db}.* TO {account}"),
-                "FLUSH PRIVILEGES".to_owned(),
-            ];
-            match Self::run(host, &statements, &[password]).await {
-                Ok(_) => Ok(()),
-                Err((failed_at, message)) => {
-                    // Undo what was made: the user exists after statement 1, the database after 0.
-                    let mut cleanup = Vec::new();
-                    if failed_at > 1 {
-                        cleanup.push(format!("DROP USER IF EXISTS {account}"));
-                    }
-                    if failed_at > 0 {
-                        cleanup.push(format!("DROP DATABASE IF EXISTS {db}"));
-                    }
-                    if !cleanup.is_empty() {
-                        let _ = Self::run(host, &cleanup, &[password]).await;
-                    }
-                    Err(message)
-                }
-            }
-        })
+    if failed_at > 0 {
+        cleanup.push(format!(
+            "DROP DATABASE IF EXISTS {}",
+            quote_identifier(database.database)
+        ));
     }
+    cleanup
+}
 
-    fn rotate_password<'a>(
-        &'a self,
-        host: &'a DatabaseHost,
-        database: &'a ServerDatabase,
-        password: &'a str,
-    ) -> Provisioned<'a> {
-        Box::pin(async move {
-            check(
-                valid_username(&database.username),
-                "The database username contains invalid characters.",
-            )?;
-            check(
-                valid_remote(&database.remote),
-                "The allowed connection host is invalid.",
-            )?;
-            check(valid_password(password), "The database password format is invalid.")?;
+/// The statements that give a database's account a new password.
+pub fn rotate_statements(database: DatabaseNames<'_>, password: &str) -> Result<Vec<String>, String> {
+    check(
+        valid_username(database.username),
+        "The database username contains invalid characters.",
+    )?;
+    check(valid_remote(database.remote), "The allowed connection host is invalid.")?;
+    check(valid_password(password), "The database password format is invalid.")?;
 
-            let statements = [
-                format!(
-                    "ALTER USER {}@{} IDENTIFIED BY {}",
-                    quote(&database.username),
-                    quote(&database.remote),
-                    quote(password)
-                ),
-                "FLUSH PRIVILEGES".to_owned(),
-            ];
-            Self::run(host, &statements, &[password])
-                .await
-                .map(drop)
-                .map_err(|(_, message)| message)
-        })
-    }
+    Ok(vec![
+        format!("ALTER USER {} IDENTIFIED BY {}", account(database), quote(password)),
+        "FLUSH PRIVILEGES".to_owned(),
+    ])
+}
 
-    fn drop_database<'a>(&'a self, host: &'a DatabaseHost, database: &'a ServerDatabase) -> Provisioned<'a> {
-        Box::pin(async move {
-            check(
-                valid_database_name(&database.database),
-                "The database name contains invalid characters.",
-            )?;
-            check(
-                valid_username(&database.username),
-                "The database username contains invalid characters.",
-            )?;
-            check(
-                valid_remote(&database.remote),
-                "The allowed connection host is invalid.",
-            )?;
+/// The statements that drop a database and its account.
+pub fn drop_statements(database: DatabaseNames<'_>) -> Result<Vec<String>, String> {
+    check(
+        valid_database_name(database.database),
+        "The database name contains invalid characters.",
+    )?;
+    check(
+        valid_username(database.username),
+        "The database username contains invalid characters.",
+    )?;
+    check(valid_remote(database.remote), "The allowed connection host is invalid.")?;
 
-            let statements = [
-                format!(
-                    "DROP USER IF EXISTS {}@{}",
-                    quote(&database.username),
-                    quote(&database.remote)
-                ),
-                format!("DROP DATABASE IF EXISTS `{}`", database.database),
-                "FLUSH PRIVILEGES".to_owned(),
-            ];
-            Self::run(host, &statements, &[])
-                .await
-                .map(drop)
-                .map_err(|(_, message)| message)
-        })
-    }
+    Ok(vec![
+        format!("DROP USER IF EXISTS {}", account(database)),
+        format!("DROP DATABASE IF EXISTS {}", quote_identifier(database.database)),
+        "FLUSH PRIVILEGES".to_owned(),
+    ])
+}
+
+/// The database's account, `'user'@'remote'`.
+fn account(database: DatabaseNames<'_>) -> String {
+    format!("{}@{}", quote(database.username), quote(database.remote))
+}
+
+/// A database name the validators above already restricted, as a MySQL identifier.
+fn quote_identifier(name: &str) -> String {
+    format!("`{name}`")
 }
 
 /// A call a [`FakeDatabaseProvisioner`] received: the operation, the database host's ID, the
@@ -435,6 +358,104 @@ mod tests {
             assert_eq!(password.len(), 24);
             assert!(valid_password(&password));
             assert!(password.chars().any(|c| c.is_ascii_digit()));
+        }
+    }
+
+    const NAMES: DatabaseNames<'static> = DatabaseNames {
+        database: "s1_players",
+        username: "u1_abcdefghij",
+        remote: "10.0.0.%",
+    };
+    const PASSWORD: &str = "abcdefghijkl1";
+
+    #[test]
+    fn databases_are_created_with_a_scoped_account() {
+        assert_eq!(
+            create_statements(NAMES, PASSWORD).unwrap(),
+            [
+                "CREATE DATABASE `s1_players`",
+                "CREATE USER 'u1_abcdefghij'@'10.0.0.%' IDENTIFIED BY 'abcdefghijkl1'",
+                "GRANT ALL PRIVILEGES ON `s1_players`.* TO 'u1_abcdefghij'@'10.0.0.%'",
+                "FLUSH PRIVILEGES",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failed_create_undoes_only_what_it_made() {
+        assert!(create_cleanup_statements(NAMES, 0).is_empty());
+        assert_eq!(
+            create_cleanup_statements(NAMES, 1),
+            ["DROP DATABASE IF EXISTS `s1_players`"]
+        );
+        let all = [
+            "DROP USER IF EXISTS 'u1_abcdefghij'@'10.0.0.%'",
+            "DROP DATABASE IF EXISTS `s1_players`",
+        ];
+        assert_eq!(create_cleanup_statements(NAMES, 2), all);
+        assert_eq!(create_cleanup_statements(NAMES, 3), all);
+    }
+
+    #[test]
+    fn passwords_are_rotated_and_databases_dropped() {
+        assert_eq!(
+            rotate_statements(NAMES, PASSWORD).unwrap(),
+            [
+                "ALTER USER 'u1_abcdefghij'@'10.0.0.%' IDENTIFIED BY 'abcdefghijkl1'",
+                "FLUSH PRIVILEGES",
+            ]
+        );
+        assert_eq!(
+            drop_statements(NAMES).unwrap(),
+            [
+                "DROP USER IF EXISTS 'u1_abcdefghij'@'10.0.0.%'",
+                "DROP DATABASE IF EXISTS `s1_players`",
+                "FLUSH PRIVILEGES",
+            ]
+        );
+    }
+
+    #[test]
+    fn unsafe_names_never_reach_sql() {
+        let injected = |database: &'static str, username: &'static str, remote: &'static str| DatabaseNames {
+            database,
+            username,
+            remote,
+        };
+        let bad_database = injected("x`; DROP DATABASE panel; --", "u1", "%");
+        let bad_user = injected("s1", "u1' OR '1", "%");
+        let bad_remote = injected("s1", "u1", "%' IDENTIFIED BY 'x");
+
+        assert_eq!(
+            create_statements(bad_database, PASSWORD).unwrap_err(),
+            "The database name contains invalid characters."
+        );
+        assert_eq!(
+            drop_statements(bad_database).unwrap_err(),
+            "The database name contains invalid characters."
+        );
+        for result in [
+            create_statements(bad_user, PASSWORD),
+            rotate_statements(bad_user, PASSWORD),
+            drop_statements(bad_user),
+        ] {
+            assert_eq!(
+                result.unwrap_err(),
+                "The database username contains invalid characters."
+            );
+        }
+        for result in [
+            create_statements(bad_remote, PASSWORD),
+            rotate_statements(bad_remote, PASSWORD),
+            drop_statements(bad_remote),
+        ] {
+            assert_eq!(result.unwrap_err(), "The allowed connection host is invalid.");
+        }
+        for result in [
+            create_statements(NAMES, "short1"),
+            rotate_statements(NAMES, "x' OR '1'='1aaaa"),
+        ] {
+            assert_eq!(result.unwrap_err(), "The database password format is invalid.");
         }
     }
 

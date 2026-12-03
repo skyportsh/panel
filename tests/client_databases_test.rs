@@ -525,3 +525,45 @@ async fn database_mutations_are_throttled(app: Application) -> laravel::Result<(
 
     Ok(())
 }
+
+/// `ServerDatabaseCleanupService::dropAllForServers`: every database of the servers is dropped on
+/// its host, best effort, and the failures are counted.
+#[laravel::test(app = with_fake_provisioner)]
+async fn cleanup_drops_every_database_of_the_servers_and_counts_failures(_app: Application) -> laravel::Result<()> {
+    use app::services::database_provisioner::drop_all_for_servers;
+
+    let (f, host) = database_fixture(5).await?;
+    let (server_id, host_id) = (f.server.id, host.id);
+    for name in ["s1_first", "s1_second"] {
+        ServerDatabase::factory()
+            .state(move |database, _| {
+                database
+                    .server_id(server_id)
+                    .database_host_id(host_id)
+                    .database(name.to_owned())
+            })
+            .create()
+            .await?;
+    }
+    let other = ServerDatabase::factory().create().await?;
+
+    assert_eq!(drop_all_for_servers(&[]).await?, 0);
+    assert!(provisioner().await?.calls().is_empty());
+
+    assert_eq!(drop_all_for_servers(&[server_id]).await?, 0);
+    let dropped: Vec<Option<String>> = provisioner()
+        .await?
+        .calls()
+        .into_iter()
+        .map(|call| {
+            assert_eq!((call.operation, call.host_id), ("drop", host_id));
+            call.database
+        })
+        .collect();
+    assert_eq!(dropped, [Some("s1_first".to_owned()), Some("s1_second".to_owned())]);
+
+    provisioner().await?.fail("drop", "Access denied");
+    assert_eq!(drop_all_for_servers(&[server_id, other.server_id]).await?, 3);
+
+    Ok(())
+}
