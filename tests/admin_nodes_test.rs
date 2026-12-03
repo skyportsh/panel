@@ -929,3 +929,41 @@ async fn bulk_allocation_deletes_are_all_or_nothing_and_node_scoped(app: Applica
 
     Ok(())
 }
+
+#[laravel::test]
+async fn bulk_allocation_deletes_keep_allocations_reserved_by_a_transfer(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let location = Location::factory().create().await?;
+    let node = node_at(&location).await?;
+    let free = allocation_on(&node).await?;
+    let reserved = allocation_on(&node).await?;
+    let other_server = Server::factory().create().await?;
+    let (node_id, reserved_id, other_server_id, source_node_id) =
+        (node.id, reserved.id, other_server.id, other_server.node_id);
+    ServerTransfer::factory()
+        .state(move |transfer, _| {
+            transfer
+                .server_id(other_server_id)
+                .source_node_id(source_node_id)
+                .target_node_id(node_id)
+                .target_allocation_id(reserved_id)
+                .status("transferring")
+        })
+        .create()
+        .await?;
+
+    app.delete(format!("/admin/nodes/{}/allocations/bulk-destroy", node.id))
+        .acting_as(&admin)
+        .from("/admin/nodes")
+        .json(json!({ "ids": [free.id, reserved.id] }))
+        .await
+        .assert_invalid(&["allocation"])
+        .assert_json_path(
+            "errors.allocation.0",
+            "1 allocation assigned to a server and cannot be deleted.",
+        );
+    assert!(Allocation::find(free.id).await?.is_some());
+    assert!(Allocation::find(reserved.id).await?.is_some());
+
+    Ok(())
+}

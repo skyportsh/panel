@@ -1,21 +1,19 @@
-//! `/admin/nodes` (`NodesController` and `NodeAllocationService`): nodes, their enrollment
-//! tokens and their allocations.
+//! `/admin/nodes` (`NodesController`): nodes, their enrollment tokens and their allocations, which
+//! go through `services::node_allocation` (PHP's `NodeAllocationService`).
 
 use laravel::inertia::{self, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::time::SignedDuration;
-use laravel::validation::{InvalidInput, Rule, Rules, ValidatesRequest};
+use laravel::validation::{Rule, Rules, ValidatesRequest};
 use serde_json::{Value, json};
 
 use super::{ValidNodeFqdn, counted, search_term, success};
 use crate::daemon;
-use crate::models::{Allocation, Location, Node, Server, ServerTransfer};
+use crate::models::{Allocation, Location, Node};
+use crate::services::node_allocation::{self, NewAllocations};
 use crate::services::node_configuration;
 use crate::support::time::{iso8601, iso8601_opt};
-
-/// The most ports one allocation request may add (`api.limits.max_allocation_range`).
-pub const MAX_ALLOCATION_RANGE: i64 = 1000;
 
 #[laravel::query]
 pub struct NodeFilters {
@@ -273,7 +271,7 @@ pub async fn bulk_destroy(Valid(input): Valid<BulkDestroyNodes>) -> laravel::Res
 // ---------------------------------------------------------------- allocations
 
 /// `StoreNodeAllocationRequest`. Its `after` checks (the ports the mode needs, their order and
-/// the range limit) run in [`store_allocations`] once these rules pass.
+/// the range limit) run in `node_allocation::create` once these rules pass.
 #[laravel::input]
 #[validate(authenticated)]
 pub struct StoreAllocations {
@@ -291,111 +289,31 @@ pub struct StoreAllocations {
     end_port: Option<i64>,
 }
 
-impl StoreAllocations {
-    /// The ports to allocate, or the `after` hook's errors.
-    fn ports(&self) -> Result<Vec<i64>, InvalidInput> {
-        let mut errors = InvalidInput::new();
-        if self.mode == "single" {
-            return match self.port {
-                Some(port) => Ok(vec![port]),
-                None => {
-                    errors.add("port", "Please choose a port.");
-                    Err(errors)
-                }
-            };
-        }
-
-        if self.start_port.is_none() {
-            errors.add("start_port", "Please choose a starting port.");
-        }
-        if self.end_port.is_none() {
-            errors.add("end_port", "Please choose an ending port.");
-        }
-        if let (Some(start), Some(end)) = (self.start_port, self.end_port) {
-            if end < start {
-                errors.add(
-                    "end_port",
-                    "The ending port must be greater than or equal to the starting port.",
-                );
-            } else if end - start + 1 > MAX_ALLOCATION_RANGE {
-                errors.add(
-                    "end_port",
-                    format!("Allocation port range cannot exceed {MAX_ALLOCATION_RANGE} ports per request."),
-                );
-            }
-        }
-
-        match (self.start_port, self.end_port) {
-            (Some(start), Some(end)) if errors.is_empty() => Ok((start..=end).collect()),
-            _ => Err(errors),
-        }
-    }
-}
-
-/// Adds the allocations that don't exist yet (`firstOrCreate` on node, bind IP and port). The
-/// alias defaults to the node's FQDN.
+/// Adds the allocations that don't exist yet (`NodeAllocationService::create`).
 pub async fn store_allocations(node: Node, Valid(input): Valid<StoreAllocations>) -> laravel::Result<Redirect> {
-    let ports = input.ports()?;
-    let alias = input
-        .ip_alias
-        .clone()
-        .filter(|alias| !alias.is_empty())
-        .unwrap_or_else(|| node.fqdn.clone());
-
-    for port in &ports {
-        let exists = Allocation::query()
-            .filter(Allocation::node_id.eq(node.id))
-            .filter(Allocation::bind_ip.eq(input.bind_ip.clone()))
-            .filter(Allocation::port.eq(*port))
-            .exists()
-            .await?;
-        if !exists {
-            create!(Allocation {
-                node_id: node.id,
-                bind_ip: input.bind_ip.clone(),
-                port: *port,
-                ip_alias: Some(alias.clone()),
-            })
-            .await?;
-        }
-    }
+    let allocations = node_allocation::create(
+        &node,
+        &NewAllocations {
+            mode: input.mode,
+            bind_ip: input.bind_ip,
+            ip_alias: input.ip_alias,
+            port: input.port,
+            start_port: input.start_port,
+            end_port: input.end_port,
+        },
+    )
+    .await?;
 
     Ok(success(format!(
         "{} created.",
-        counted(ports.len(), "allocation", "allocations")
+        counted(allocations.len(), "allocation", "allocations")
     )))
 }
 
-/// Whether an active transfer has reserved the allocation as its target.
-async fn reserved_by_transfer(allocation_id: i64) -> laravel::Result<bool> {
-    ServerTransfer::query()
-        .filter(ServerTransfer::target_allocation_id.eq(allocation_id))
-        .filter(ServerTransfer::status.is_in(ServerTransfer::ACTIVE_STATUSES))
-        .exists()
-        .await
-}
-
-/// Deletes one of the node's allocations, unless a server uses it or a transfer reserved it.
+/// Deletes one of the node's allocations, unless a server uses it or a transfer reserved it
+/// (`NodeAllocationService::delete`).
 pub async fn destroy_allocation(node: Node, allocation: Allocation) -> laravel::Result<Redirect> {
-    let refusal = if allocation.node_id != node.id {
-        Some("This allocation does not belong to this node.")
-    } else if allocation.server_id.is_some()
-        || Server::query()
-            .filter(Server::allocation_id.eq(allocation.id))
-            .exists()
-            .await?
-    {
-        Some("This allocation is assigned to a server and cannot be deleted.")
-    } else if reserved_by_transfer(allocation.id).await? {
-        Some("This allocation is reserved for an in-progress server transfer and cannot be deleted.")
-    } else {
-        None
-    };
-    if let Some(message) = refusal {
-        return Err(crate::http::handlers::invalid("allocation", message));
-    }
-
-    allocation.delete().await?;
+    node_allocation::delete(&node, &allocation).await?;
 
     Ok(success("Allocation deleted."))
 }
@@ -407,56 +325,13 @@ pub struct BulkDestroyAllocations {
     ids: Vec<i64>,
 }
 
-/// Deletes the node's allocations among `ids`; none when one of them is in use.
+/// Deletes the node's allocations among `ids`; none when one of them is in use
+/// (`NodeAllocationService::bulkDelete`).
 pub async fn bulk_destroy_allocations(
     node: Node,
     Valid(input): Valid<BulkDestroyAllocations>,
 ) -> laravel::Result<Redirect> {
-    let allocations = Allocation::query()
-        .filter(Allocation::id.is_in(&input.ids))
-        .filter(Allocation::node_id.eq(node.id))
-        .get()
-        .await?;
-    let ids: Vec<i64> = allocations.iter().map(|allocation| allocation.id).collect();
-
-    let primaries: Vec<i64> = Server::query()
-        .filter(Server::allocation_id.is_in(ids.clone()))
-        .get()
-        .await?
-        .into_iter()
-        .filter_map(|server| server.allocation_id)
-        .collect();
-    let reserved: Vec<i64> = ServerTransfer::query()
-        .filter(ServerTransfer::target_allocation_id.is_in(ids.clone()))
-        .filter(ServerTransfer::status.is_in(ServerTransfer::ACTIVE_STATUSES))
-        .get()
-        .await?
-        .into_iter()
-        .map(|transfer| transfer.target_allocation_id)
-        .collect();
-
-    let (in_use, free): (Vec<&Allocation>, Vec<&Allocation>) = allocations.iter().partition(|allocation| {
-        allocation.server_id.is_some() || primaries.contains(&allocation.id) || reserved.contains(&allocation.id)
-    });
-    if !in_use.is_empty() {
-        return Err(crate::http::handlers::invalid(
-            "allocation",
-            &format!(
-                "{} assigned to a server and cannot be deleted.",
-                counted(in_use.len(), "allocation", "allocations")
-            ),
-        ));
-    }
-
-    let free_ids: Vec<i64> = free.iter().map(|allocation| allocation.id).collect();
-    // The same conditions again, so a server that claimed one meanwhile keeps it.
-    let deleted = Allocation::query()
-        .filter(Allocation::id.is_in(free_ids))
-        .filter(Allocation::node_id.eq(node.id))
-        .filter(Allocation::server_id.is_null())
-        .filter(!Allocation::server.exists())
-        .delete()
-        .await?;
+    let deleted = node_allocation::bulk_delete(&node, &input.ids).await?;
 
     Ok(success(format!(
         "{} deleted.",
