@@ -1,5 +1,6 @@
 //! Port of `tests/Feature/Admin/ServersTest.php` and the admin server parts of
-//! `NodeFqdnSecurityTest.php`. Transfers are not ported yet (see `docs/rust-port.md`).
+//! `NodeFqdnSecurityTest.php`. Starting and cancelling transfers from the admin area is tested in
+//! `admin_server_transfer_test.rs`.
 
 use app::models::{Allocation, Cargo, Interconnect, Node, Server, ServerTransfer, ServerUser, User};
 use app::testing::{DAEMON_TOKEN, admin, daemon_url, enrolled_node, fake_daemon, user};
@@ -799,6 +800,87 @@ async fn admins_download_install_logs_and_request_reinstalls(app: Application) -
         .acting_as(&admin)
         .await
         .assert_session_has("warning", "Power controls are not available for this server yet.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn reinstalls_report_what_the_daemon_said(app: Application) -> laravel::Result<()> {
+    let http = fake_daemon();
+    let admin = admin().await?;
+    let node = enrolled_node().await?;
+    let (refused, _) = server_on(&node).await?;
+    let (silent, _) = server_on(&node).await?;
+    let (unreachable, _) = server_on(&node).await?;
+    let (mut moving, _) = server_on(&node).await?;
+    update!(moving { status: "transferring" }).await?;
+    let http = http
+        .with(
+            &daemon_url(&node, &format!("/api/daemon/servers/{}/power", refused.id)),
+            client::response()
+                .status(409)
+                .json(json!({ "message": "The server is already installing." })),
+        )
+        .with(
+            &daemon_url(&node, &format!("/api/daemon/servers/{}/power", silent.id)),
+            client::response().status(500).json(json!({})),
+        )
+        .with(
+            &daemon_url(&node, &format!("/api/daemon/servers/{}/power", unreachable.id)),
+            client::failed_connection(),
+        );
+
+    for (server, warning) in [
+        (&refused, "The server is already installing."),
+        (&silent, "The daemon rejected the power action."),
+        (&unreachable, "Failed to contact the daemon for this server."),
+        (
+            &moving,
+            "This server is being transferred to another node. Power actions are unavailable until the transfer completes.",
+        ),
+    ] {
+        app.post(format!("/admin/servers/{}/reinstall", server.id))
+            .acting_as(&admin)
+            .await
+            .assert_redirect()
+            .assert_session_has("warning", warning)
+            .assert_session_missing("success");
+    }
+    http.assert_sent_count(3);
+    http.assert_not_sent(|request| request.url().contains(&format!("/servers/{}/", moving.id)));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deletes_on_daemons_that_keep_the_files_still_count(_app: Application) -> laravel::Result<()> {
+    let http = fake_daemon();
+    let node = enrolled_node().await?;
+    let (old_daemon, _) = server_on(&node).await?;
+    let (unreadable, _) = server_on(&node).await?;
+    let (refused, _) = server_on(&node).await?;
+    let _http = http
+        .with(
+            &daemon_url(&node, &format!("/api/daemon/servers/{}", old_daemon.id)),
+            json!({ "ok": true }),
+        )
+        .with(
+            &daemon_url(&node, &format!("/api/daemon/servers/{}", unreadable.id)),
+            client::response().body("deleted"),
+        )
+        .with(
+            &daemon_url(&node, &format!("/api/daemon/servers/{}", refused.id)),
+            client::response().status(404).json(json!({})),
+        );
+
+    assert!(app::daemon::admin::delete_server(&old_daemon).await);
+    assert!(app::daemon::admin::delete_server(&unreadable).await);
+    assert!(!app::daemon::admin::delete_server(&refused).await);
+
+    // A server whose node is gone can't be reached.
+    let mut orphan = Server::find_or_fail(old_daemon.id).await?;
+    orphan.node_id = node.id + 1000;
+    assert!(!app::daemon::admin::delete_server(&orphan).await);
 
     Ok(())
 }
