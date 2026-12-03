@@ -256,6 +256,19 @@ async fn registration_validates_the_credential_shape(app: Application) -> larave
     app.post("/settings/passkeys")
         .acting_as(&user)
         .with_session(session.clone())
+        .json(json!({
+            "credential": {
+                "id": "a",
+                "rawId": 7,
+                "type": "public-key",
+                "response": { "attestationObject": "a", "clientDataJSON": "a", "transports": "usb" },
+            },
+        }))
+        .await
+        .assert_invalid(&["credential.rawId", "credential.response.transports"]);
+    app.post("/settings/passkeys")
+        .acting_as(&user)
+        .with_session(session.clone())
         .json(json!({ "name": "Key" }))
         .await
         .assert_invalid(&["credential"]);
@@ -564,6 +577,70 @@ async fn suspended_users_can_not_sign_in_with_a_passkey(app: Application) -> lar
         .assert_status(422)
         .assert_json_path("errors.passkey.0", "This account is suspended.")
         .assert_guest();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn sign_in_validates_the_credential_shape(app: Application) -> laravel::Result<()> {
+    let (session, _) = authentication_session(&app).await;
+
+    app.post("/login/passkeys")
+        .with_session(session.clone())
+        .json(json!({
+            "credential": {
+                "id": 5,
+                "rawId": "",
+                "type": "password",
+                "response": {
+                    "authenticatorData": "A".repeat(87_385),
+                    "signature": ["not", "a", "string"],
+                    "userHandle": "u".repeat(2049),
+                },
+            },
+        }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[
+            ("credential.id", "The credential.id field must be a string."),
+            ("credential.rawId", "The credential.rawId field is required."),
+            ("credential.type", "The selected credential.type is invalid."),
+            (
+                "credential.response.authenticatorData",
+                "The credential.response.authenticatorData field must not be greater than 87384 characters.",
+            ),
+            (
+                "credential.response.clientDataJSON",
+                "The credential.response.clientDataJSON field is required.",
+            ),
+            (
+                "credential.response.signature",
+                "The credential.response.signature field must be a string.",
+            ),
+            (
+                "credential.response.userHandle",
+                "The credential.response.userHandle field must not be greater than 2048 characters.",
+            ),
+        ]);
+
+    // A handle of exactly the limit is accepted by validation; the assertion then fails on its own.
+    app.post("/login/passkeys")
+        .with_session(session)
+        .json(json!({
+            "credential": {
+                "id": "a",
+                "rawId": "a",
+                "type": "public-key",
+                "response": {
+                    "authenticatorData": "a",
+                    "clientDataJSON": "a",
+                    "signature": "a",
+                    "userHandle": "u".repeat(2048),
+                },
+            },
+        }))
+        .await
+        .assert_valid(&["credential.response.userHandle"]);
 
     Ok(())
 }

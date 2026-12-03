@@ -7,6 +7,7 @@ use app::services::{password_resets, two_factor};
 use app::testing::{set_password_hash, user};
 use laravel::auth::{ResetPasswordEmail, VerificationEmail};
 use laravel::mail;
+use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
@@ -85,6 +86,32 @@ async fn users_with_two_factor_enabled_are_redirected_to_the_challenge(app: Appl
         .assert_redirect_to("/two-factor-challenge")
         .assert_session_has("login.id", user.id)
         .assert_guest();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn half_set_up_two_factor_does_not_challenge(app: Application) -> laravel::Result<()> {
+    // A secret that was never confirmed, as Fortify leaves it until the code is entered.
+    let mut unconfirmed = User::factory().with_two_factor().create().await?;
+    update!(unconfirmed {
+        two_factor_confirmed_at: None::<laravel::time::Timestamp>
+    })
+    .await?;
+    // A confirmation without a secret can't produce codes.
+    let mut secretless = User::factory().with_two_factor().create().await?;
+    update!(secretless {
+        two_factor_secret: None::<String>
+    })
+    .await?;
+
+    for user in [&unconfirmed, &secretless] {
+        app.post("/login")
+            .form([("email", user.email.as_str()), ("password", "password")])
+            .await
+            .assert_redirect_to("/home")
+            .assert_authenticated_as(user);
+    }
 
     Ok(())
 }
@@ -564,6 +591,187 @@ async fn managing_two_factor_requires_a_recent_password_confirmation(app: Applic
         .header("accept", "application/json")
         .await
         .assert_status(423);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn suspended_users_can_not_pass_the_challenge(app: Application) -> laravel::Result<()> {
+    let user = User::factory().with_two_factor().suspended().create().await?;
+    let code = two_factor::code_at("JBSWY3DPEHPK3PXP", laravel::now().timestamp().as_second() / 30).unwrap();
+
+    app.post("/two-factor-challenge")
+        .with_session(json!({ "login": { "id": user.id } }))
+        .form([("code", code.as_str())])
+        .await
+        .assert_redirect_to("/two-factor-challenge")
+        .assert_invalid(&["code"])
+        .assert_guest();
+    // A valid recovery code is still used up by the attempt, as in Fortify, but signs nobody in.
+    app.post("/two-factor-challenge")
+        .with_session(json!({ "login": { "id": user.id } }))
+        .form([("recovery_code", "recovery-code-1")])
+        .await
+        .assert_invalid(&["recovery_code"])
+        .assert_guest();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_challenge_needs_a_pending_login_and_a_secret(app: Application) -> laravel::Result<()> {
+    app.post("/two-factor-challenge")
+        .form([("code", "123456")])
+        .await
+        .assert_redirect_to("/login")
+        .assert_guest();
+
+    // A pending login of a user without two-factor never passes on a TOTP code.
+    let plain = user().await?;
+    app.post("/two-factor-challenge")
+        .with_session(json!({ "login": { "id": plain.id } }))
+        .form([("code", "123456")])
+        .await
+        .assert_invalid(&["code"])
+        .assert_guest();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_challenge_allows_five_attempts_a_minute(app: Application) -> laravel::Result<()> {
+    let user = User::factory().with_two_factor().create().await?;
+
+    for _ in 0..5 {
+        app.post("/two-factor-challenge")
+            .with_session(json!({ "login": { "id": user.id } }))
+            .form([("code", "000000")])
+            .await
+            .assert_invalid(&["code"]);
+    }
+    let code = two_factor::code_at("JBSWY3DPEHPK3PXP", laravel::now().timestamp().as_second() / 30).unwrap();
+    app.post("/two-factor-challenge")
+        .with_session(json!({ "login": { "id": user.id } }))
+        .form([("code", code.as_str())])
+        .await
+        .assert_status(429);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn recovery_codes_can_be_listed_and_regenerated(app: Application) -> laravel::Result<()> {
+    let user = User::factory().with_two_factor().create().await?;
+    let confirmed = json!({ CONFIRMED_AT: laravel::now().timestamp().as_second() });
+
+    app.get("/user/two-factor-recovery-codes")
+        .acting_as(&user)
+        .with_session(confirmed.clone())
+        .await
+        .assert_ok()
+        .assert_json(json!(["recovery-code-1"]));
+
+    app.post("/user/two-factor-recovery-codes")
+        .acting_as(&user)
+        .with_session(confirmed.clone())
+        .from("/settings/security")
+        .await
+        .assert_redirect_back()
+        .assert_session_has("status", "recovery-codes-generated");
+    let codes = two_factor::recovery_codes(&fresh(&user).await?);
+    assert_eq!(codes.len(), 8);
+    assert!(!codes.contains(&"recovery-code-1".to_owned()));
+
+    // JSON requests get an empty 200, as from Fortify.
+    app.post("/user/two-factor-recovery-codes")
+        .acting_as(&user)
+        .with_session(confirmed.clone())
+        .header("accept", "application/json")
+        .await
+        .assert_ok();
+    assert_ne!(two_factor::recovery_codes(&fresh(&user).await?), codes);
+
+    // `acting_as` signs in the user as given, so read them again for their new codes.
+    let regenerated = fresh(&user).await?;
+    app.get("/user/two-factor-recovery-codes")
+        .acting_as(&regenerated)
+        .with_session(confirmed.clone())
+        .await
+        .assert_json(json!(codes_of(&regenerated)));
+
+    // The recovery codes can't be read without a recent password confirmation.
+    app.get("/user/two-factor-recovery-codes")
+        .acting_as(&user)
+        .header("accept", "application/json")
+        .await
+        .assert_status(423);
+
+    Ok(())
+}
+
+fn codes_of(user: &User) -> Vec<String> {
+    two_factor::recovery_codes(user)
+}
+
+#[laravel::test]
+async fn two_factor_endpoints_answer_users_without_two_factor(app: Application) -> laravel::Result<()> {
+    let user = user().await?;
+    let confirmed = json!({ CONFIRMED_AT: laravel::now().timestamp().as_second() });
+
+    app.get("/user/two-factor-recovery-codes")
+        .acting_as(&user)
+        .with_session(confirmed.clone())
+        .await
+        .assert_json(json!([]));
+    app.get("/user/two-factor-qr-code")
+        .acting_as(&user)
+        .with_session(confirmed.clone())
+        .await
+        .assert_json(json!([]));
+    app.get("/user/two-factor-secret-key")
+        .acting_as(&user)
+        .with_session(confirmed.clone())
+        .header("accept", "application/json")
+        .await
+        .assert_status(404);
+    app.post("/user/confirmed-two-factor-authentication")
+        .acting_as(&user)
+        .with_session(confirmed)
+        .from("/settings/security")
+        .form([("code", "123456")])
+        .await
+        .assert_invalid_in("confirmTwoFactorAuthentication", &["code"]);
+    assert!(fresh(&user).await?.two_factor_confirmed_at.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn enabling_again_keeps_the_secret_unless_forced(app: Application) -> laravel::Result<()> {
+    let user = User::factory().with_two_factor().create().await?;
+    let confirmed = json!({ CONFIRMED_AT: laravel::now().timestamp().as_second() });
+
+    app.post("/user/two-factor-authentication")
+        .acting_as(&user)
+        .with_session(confirmed.clone())
+        .header("accept", "application/json")
+        .await
+        .assert_ok();
+    let kept = fresh(&user).await?;
+    assert_eq!(two_factor::decrypt_secret(&kept).as_deref(), Some("JBSWY3DPEHPK3PXP"));
+    assert!(kept.two_factor_confirmed_at.is_some());
+
+    app.post("/user/two-factor-authentication")
+        .acting_as(&user)
+        .with_session(confirmed)
+        .json(json!({ "force": true }))
+        .await
+        .assert_ok();
+    let replaced = fresh(&user).await?;
+    let secret = two_factor::decrypt_secret(&replaced).expect("a new secret");
+    assert_ne!(secret, "JBSWY3DPEHPK3PXP");
+    assert!(replaced.two_factor_confirmed_at.is_none());
+    assert_eq!(two_factor::recovery_codes(&replaced).len(), 8);
 
     Ok(())
 }

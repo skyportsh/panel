@@ -979,6 +979,187 @@ async fn child_keys_cannot_delegate_beyond_a_narrowed_parent(app: Application) -
     Ok(())
 }
 
+/// `ensureTargetKeyWithinDelegationEnvelope`: a narrow key can't change or delete a sibling that
+/// reaches further than itself in any one of server scope, IP allowlist, lifetime or rate limit.
+#[laravel::test]
+async fn keys_cannot_manage_siblings_broader_in_scope_ips_lifetime_or_rate_limit(
+    app: Application,
+) -> laravel::Result<()> {
+    let owner = app::testing::user().await?;
+    let server = server_for(&owner).await?;
+    let other = server_for(&owner).await?;
+    let limit = (laravel::now() + 5.days()).timestamp();
+    let narrow = |name: &str| NewApiKey {
+        name: name.to_owned(),
+        permissions: strings(&["server.read"]),
+        allowed_servers: Some(vec![server.id]),
+        allowed_ips: Some(strings(&["203.0.113.128/25"])),
+        expires_at: Some((laravel::now() + 1.days()).timestamp()),
+        rate_limit: Some(10),
+        ..NewApiKey::default()
+    };
+    let (_, delegator) = issue(
+        &owner,
+        NewApiKey {
+            name: "Delegator".to_owned(),
+            permissions: strings(&["account.api_keys.*", "server.read"]),
+            allowed_servers: Some(vec![server.id]),
+            allowed_ips: Some(strings(&["203.0.113.0/24"])),
+            expires_at: Some(limit),
+            rate_limit: Some(20),
+            ..NewApiKey::default()
+        },
+    )
+    .await?;
+    let from = ip("203.0.113.10");
+
+    let cases = [
+        (
+            NewApiKey {
+                allowed_servers: Some(vec![server.id, other.id]),
+                ..narrow("Wider servers")
+            },
+            "Cannot modify or revoke an API key scoped outside the authenticating key.",
+        ),
+        (
+            NewApiKey {
+                allowed_servers: None,
+                ..narrow("Every server")
+            },
+            "Cannot modify or revoke an API key scoped outside the authenticating key.",
+        ),
+        (
+            NewApiKey {
+                allowed_ips: Some(strings(&["198.51.100.7"])),
+                ..narrow("Other network")
+            },
+            "Cannot modify or revoke an API key with a broader IP allowlist than the authenticating key.",
+        ),
+        (
+            NewApiKey {
+                allowed_ips: None,
+                ..narrow("Any address")
+            },
+            "Cannot modify or revoke an API key with a broader IP allowlist than the authenticating key.",
+        ),
+        (
+            NewApiKey {
+                expires_at: Some((laravel::now() + 10.days()).timestamp()),
+                ..narrow("Outlives")
+            },
+            "Cannot modify or revoke an API key that outlives the authenticating key.",
+        ),
+        (
+            NewApiKey {
+                expires_at: None,
+                ..narrow("Never expires")
+            },
+            "Cannot modify or revoke an API key that outlives the authenticating key.",
+        ),
+        (
+            NewApiKey {
+                rate_limit: Some(50),
+                ..narrow("Faster")
+            },
+            "Cannot modify or revoke an API key with a higher rate limit than the authenticating key.",
+        ),
+        (
+            NewApiKey {
+                rate_limit: None,
+                ..narrow("Default rate")
+            },
+            "Cannot modify or revoke an API key with a higher rate limit than the authenticating key.",
+        ),
+    ];
+    for (attributes, message) in cases {
+        let name = attributes.name.clone();
+        let (target, _) = issue(&owner, attributes).await?;
+        app.patch(format!("/api/v1/client/account/api-keys/{}", target.id))
+            .with_ip(from)
+            .token(&delegator)
+            .json(json!({ "name": "Renamed" }))
+            .await
+            .assert_forbidden()
+            .assert_json_path("message", message);
+        app.delete(format!("/api/v1/client/account/api-keys/{}", target.id))
+            .with_ip(from)
+            .token(&delegator)
+            .await
+            .assert_forbidden()
+            .assert_json_path("message", message);
+        assert_eq!(ApiKey::find_or_fail(target.id).await?.name, name);
+    }
+
+    // A sibling inside every limit, at the limits themselves, can be managed.
+    let (inside, _) = issue(
+        &owner,
+        NewApiKey {
+            allowed_ips: Some(strings(&["203.0.113.0/24"])),
+            expires_at: Some(limit),
+            rate_limit: Some(20),
+            ..narrow("Inside")
+        },
+    )
+    .await?;
+    app.patch(format!("/api/v1/client/account/api-keys/{}", inside.id))
+        .with_ip(from)
+        .token(&delegator)
+        .json(json!({ "name": "Renamed" }))
+        .await
+        .assert_ok()
+        .assert_json_path("attributes.name", "Renamed");
+    app.delete(format!("/api/v1/client/account/api-keys/{}", inside.id))
+        .with_ip(from)
+        .token(&delegator)
+        .await
+        .assert_no_content();
+    assert!(ApiKey::find(inside.id).await?.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_user_forgets_their_cached_keys(app: Application) -> laravel::Result<()> {
+    let owner = app::testing::user().await?;
+    let (parent, parent_token) = client_key(&owner, &["account.*"]).await?;
+    let (child, child_token) = issue(
+        &owner,
+        NewApiKey {
+            name: "Child".to_owned(),
+            permissions: strings(&["account.read"]),
+            parent_id: Some(parent.id),
+            ..NewApiKey::default()
+        },
+    )
+    .await?;
+    app.get("/api/v1/client/account").token(&parent_token).await.assert_ok();
+    app.get("/api/v1/client/account").token(&child_token).await.assert_ok();
+    let cached = [
+        verified_cache_key(ApiKey::TYPE_CLIENT, &parent.identifier, &parent.token_hash),
+        verified_cache_key(ApiKey::TYPE_CLIENT, &child.identifier, &child.token_hash),
+    ];
+    for key in &cached {
+        assert!(cache::get::<Value>(key).await?.is_some());
+    }
+
+    let result = app::services::user_deletion::delete(&owner).await?;
+    assert_eq!(result.deleted_users, 1);
+
+    for key in &cached {
+        assert!(cache::get::<Value>(key).await?.is_none(), "{key} is still cached");
+    }
+    app.get("/api/v1/client/account")
+        .token(&parent_token)
+        .await
+        .assert_unauthorized();
+    app.get("/api/v1/client/account")
+        .token(&child_token)
+        .await
+        .assert_unauthorized();
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn deleting_a_parent_key_through_the_api_deletes_its_children(app: Application) -> laravel::Result<()> {
     let owner = app::testing::user().await?;

@@ -402,4 +402,29 @@ mod tests {
         assert!(!is_valid_fqdn(&"a".repeat(254)));
         assert!(!is_valid_fqdn(&format!("{}.com", "a".repeat(64))));
     }
+
+    #[test]
+    fn length_limits_are_inclusive() {
+        // 253 characters in labels of at most 63 is the longest valid name, one more is too long.
+        let label = "a".repeat(63);
+        let longest = format!("{label}.{label}.{label}.{}", "a".repeat(61));
+        assert_eq!(longest.len(), 253);
+        assert!(is_valid_fqdn(&longest));
+        assert!(!is_valid_fqdn(&format!("{longest}a")));
+        assert!(is_valid_fqdn(&format!("{label}.com")));
+        assert!(is_valid_fqdn("a"));
+    }
+
+    #[test]
+    fn numeric_and_hexadecimal_last_labels_are_refused_only_when_whole() {
+        assert!(is_valid_fqdn("node.1a"));
+        assert!(is_valid_fqdn("node.0x"));
+        assert!(is_valid_fqdn("node.0xg1"));
+        assert!(!is_valid_fqdn("node.0XFF"));
+        assert!(!is_valid_fqdn("1.2.3.4.5"));
+        assert!(is_valid_fqdn("255.255.255.255"));
+        assert!(!is_valid_fqdn("1.2.3.04"));
+        assert!(is_valid_fqdn("100.0.0.0"));
+        assert!(!is_valid_fqdn("169.254.0.1"));
+    }
 }

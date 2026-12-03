@@ -383,6 +383,72 @@ async fn users_manage_their_own_client_keys(app: Application) -> laravel::Result
 }
 
 #[laravel::test]
+async fn client_key_forms_enforce_their_limits(app: Application) -> laravel::Result<()> {
+    let user = user().await?;
+    let owned = server_of(&user).await?;
+    let attempt = |body: Value| {
+        app.post("/settings/api-keys")
+            .acting_as(&user)
+            .with_session(confirmed())
+            .from("/settings/api-keys")
+            .json(body)
+    };
+
+    let too_many_ips: Vec<String> = (1..=51).map(|host| format!("10.0.0.{host}")).collect();
+    attempt(json!({
+        "name": "x".repeat(121),
+        "permissions": ["server.read"],
+        "allowed_ips": too_many_ips,
+        "allowed_servers": [],
+        "rate_limit": 0,
+    }))
+    .await
+    .assert_invalid(&["name", "allowed_ips", "allowed_servers", "rate_limit"])
+    .assert_json_path(
+        "errors.name.0",
+        "The name field must not be greater than 120 characters.",
+    )
+    .assert_json_path(
+        "errors.allowed_ips.0",
+        "The allowed ips field must not have more than 50 items.",
+    )
+    .assert_json_path(
+        "errors.allowed_servers.0",
+        "The allowed servers field must have at least 1 items.",
+    )
+    .assert_json_path("errors.rate_limit.0", "The rate limit field must be at least 1.");
+
+    let too_many_servers: Vec<i64> = std::iter::repeat_n(owned.id, 251).collect();
+    attempt(json!({ "name": "Wide", "permissions": ["server.read"], "allowed_servers": too_many_servers }))
+        .await
+        .assert_invalid(&["allowed_servers"])
+        .assert_json_path(
+            "errors.allowed_servers.0",
+            "The allowed servers field must not have more than 250 items.",
+        );
+
+    attempt(json!({ "name": "Ghost", "permissions": ["server.read"], "allowed_servers": [owned.id, 999_999] }))
+        .await
+        .assert_invalid(&["allowed_servers.1"]);
+
+    // Exactly at the limits is fine.
+    let fifty_ips: Vec<String> = (1..=50).map(|host| format!("10.0.0.{host}")).collect();
+    attempt(json!({
+        "name": "x".repeat(120),
+        "permissions": ["server.read"],
+        "allowed_ips": fifty_ips,
+        "allowed_servers": [owned.id],
+        "rate_limit": 1,
+    }))
+    .await
+    .assert_redirect_to("/settings/api-keys")
+    .assert_session_has("new_api_key_name", "x".repeat(120));
+    assert_eq!(ApiKey::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn subusers_can_scope_keys_to_shared_servers(app: Application) -> laravel::Result<()> {
     let user = user().await?;
     let shared = server_of(&User::factory().create().await?).await?;

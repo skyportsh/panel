@@ -78,6 +78,68 @@ async fn health_returns_readiness_metadata_and_security_headers(app: Application
 }
 
 #[laravel::test]
+async fn api_responses_over_https_carry_hsts(app: Application) {
+    app.get("https://localhost/api/v1/health")
+        .await
+        .assert_ok()
+        .assert_header("strict-transport-security", "max-age=31536000; includeSubDomains");
+    app.get("/api/v1/health")
+        .await
+        .assert_header_missing("strict-transport-security");
+    // Error responses are hardened too, and never cached.
+    app.get("https://localhost/api/v1/client/account")
+        .await
+        .assert_unauthorized()
+        .assert_header("strict-transport-security", "max-age=31536000; includeSubDomains")
+        .assert_header("cache-control", "no-store, private")
+        .assert_header("www-authenticate", "Bearer realm=\"Skyport API\"");
+}
+
+fn behind_a_proxy() -> Application {
+    app_with(&[("TRUSTED_PROXIES", " 198.51.100.1 , ,")])
+}
+
+fn with_app_version() -> Application {
+    app_with(&[("APP_VERSION", "9.9.9-test")])
+}
+
+/// Without `TRUSTED_PROXIES`, nobody can claim HTTPS (or another client address) with forwarded
+/// headers.
+#[laravel::test]
+async fn forwarded_headers_are_ignored_without_trusted_proxies(app: Application) {
+    app.get("/api/v1/health")
+        .with_ip([198, 51, 100, 1])
+        .header("X-Forwarded-Proto", "https")
+        .await
+        .assert_ok()
+        .assert_header_missing("strict-transport-security");
+}
+
+#[laravel::test(app = behind_a_proxy)]
+async fn forwarded_headers_count_only_from_trusted_proxies(app: Application) {
+    app.get("/api/v1/health")
+        .with_ip([198, 51, 100, 1])
+        .header("X-Forwarded-Proto", "https")
+        .await
+        .assert_ok()
+        .assert_header("strict-transport-security", "max-age=31536000; includeSubDomains");
+    app.get("/api/v1/health")
+        .with_ip([203, 0, 113, 9])
+        .header("X-Forwarded-Proto", "https")
+        .await
+        .assert_ok()
+        .assert_header_missing("strict-transport-security");
+}
+
+#[laravel::test(app = with_app_version)]
+async fn app_version_overrides_the_reported_version(app: Application) {
+    assert_eq!(panel_version::current(), "9.9.9-test");
+    app.get("/api/v1/health")
+        .await
+        .assert_json_path("attributes.panel_version", "9.9.9-test");
+}
+
+#[laravel::test]
 async fn openapi_document_validates_and_supports_etags(app: Application) {
     let response = app.get("/api/v1/openapi.json").await;
     response
@@ -399,6 +461,262 @@ async fn child_keys_are_narrowed_by_their_ancestors(app: Application) -> laravel
 }
 
 #[laravel::test]
+async fn unscoped_children_inherit_the_ancestors_scope_and_expiry(_app: Application) -> laravel::Result<()> {
+    use app::services::api_key_authentication::authenticate;
+
+    let user = app::testing::user().await?;
+    let soon = (laravel::now() + 1.days()).timestamp();
+    let (root, _) = issue(
+        &user,
+        ApiKey::TYPE_CLIENT,
+        NewApiKey {
+            name: "Root".to_owned(),
+            permissions: strings(&["*"]),
+            allowed_servers: Some(vec![4, 5]),
+            expires_at: Some(soon),
+            ..NewApiKey::default()
+        },
+    )
+    .await?;
+    let (parent, _) = issue(
+        &user,
+        ApiKey::TYPE_CLIENT,
+        NewApiKey {
+            name: "Parent".to_owned(),
+            permissions: strings(&["*"]),
+            parent_id: Some(root.id),
+            expires_at: Some((laravel::now() + 10.days()).timestamp()),
+            ..NewApiKey::default()
+        },
+    )
+    .await?;
+    let (_, token) = issue(
+        &user,
+        ApiKey::TYPE_CLIENT,
+        NewApiKey {
+            name: "Child".to_owned(),
+            permissions: strings(&["server.read"]),
+            parent_id: Some(parent.id),
+            ..NewApiKey::default()
+        },
+    )
+    .await?;
+
+    let auth = authenticate(Some(&token), None, ApiKey::TYPE_CLIENT)
+        .await?
+        .expect("the child key authenticates");
+    // Wildcard ancestors don't narrow the permissions, a scoped one narrows an unscoped child, and
+    // the earliest expiry along the chain wins.
+    assert!(auth.key.has_permission("server.read"));
+    assert!(!auth.key.has_permission("server.delete"));
+    assert_eq!(auth.key.allowed_servers, Some(vec![4, 5]));
+    assert!(auth.key.allows_server(4));
+    assert!(!auth.key.allows_server(6));
+    assert_eq!(
+        auth.key.expires_at.map(|expires_at| expires_at.as_second()),
+        Some(soon.as_second())
+    );
+
+    Ok(())
+}
+
+/// Keys written straight to the table (as the PHP panel or a factory would) authenticate by
+/// identifier and secret hash, and their revocation, expiry and type are honoured.
+#[laravel::test]
+async fn stored_keys_authenticate_by_their_secret_hash(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().admin().create().await?;
+    // Each key needs its own secret: `token_hash` is unique.
+    let secret_of = |key: &ApiKey| {
+        let letter = if key.r#type == ApiKey::TYPE_APPLICATION {
+            'A'
+        } else if key.revoked_at.is_some() {
+            'R'
+        } else if key.expires_at.is_some() {
+            'E'
+        } else {
+            'S'
+        };
+        letter.to_string().repeat(ApiKey::SECRET_LENGTH)
+    };
+    let admin_id = admin.id;
+    let key = |factory: app::models::ApiKeyFactory, letter: char| {
+        factory
+            .with_secret(letter.to_string().repeat(ApiKey::SECRET_LENGTH))
+            .state(move |key, _| key.user_id(admin_id).permissions(json!(["*"])))
+    };
+    let token = |key: &ApiKey, prefix: &str| format!("{prefix}{}_{}", key.identifier, secret_of(key));
+
+    let valid = key(ApiKey::factory(), 'S').create().await?;
+    app.get("/api/v1/client/account")
+        .token(token(&valid, ApiKey::PREFIX_CLIENT))
+        .await
+        .assert_ok();
+    // The right identifier with another secret is refused.
+    app.get("/api/v1/client/account")
+        .token(format!("skp_c_{}_{}", valid.identifier, "T".repeat(48)))
+        .await
+        .assert_unauthorized()
+        .assert_json_path("message", "Invalid API credentials.");
+
+    let revoked = key(ApiKey::factory().revoked(), 'R').create().await?;
+    app.get("/api/v1/client/account")
+        .token(token(&revoked, ApiKey::PREFIX_CLIENT))
+        .await
+        .assert_unauthorized()
+        .assert_json_path("message", "This API key has been revoked.");
+
+    let expired = key(ApiKey::factory().expired(), 'E').create().await?;
+    app.get("/api/v1/client/account")
+        .token(token(&expired, ApiKey::PREFIX_CLIENT))
+        .await
+        .assert_unauthorized()
+        .assert_json_path("message", "This API key has expired.");
+
+    let application = key(ApiKey::factory().application(), 'A').create().await?;
+    assert_eq!(application.r#type, ApiKey::TYPE_APPLICATION);
+    app.get("/api/v1/application/users")
+        .token(token(&application, ApiKey::PREFIX_APPLICATION))
+        .await
+        .assert_ok();
+    // An application key's identifier presented as a client key is unknown there.
+    app.get("/api/v1/client/account")
+        .token(token(&application, ApiKey::PREFIX_CLIENT))
+        .await
+        .assert_unauthorized();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn broken_ancestor_chains_revoke_the_key(app: Application) -> laravel::Result<()> {
+    let admin = User::factory().admin().create().await?;
+    let (application, _) = issue(
+        &admin,
+        ApiKey::TYPE_APPLICATION,
+        NewApiKey {
+            name: "App".to_owned(),
+            permissions: strings(&["*"]),
+            ..NewApiKey::default()
+        },
+    )
+    .await?;
+    let (mut first, first_token) = client_key(&admin, &["account.read"]).await?;
+    let (second, second_token) = issue(
+        &admin,
+        ApiKey::TYPE_CLIENT,
+        NewApiKey {
+            name: "Second".to_owned(),
+            permissions: strings(&["account.read"]),
+            parent_id: Some(first.id),
+            ..NewApiKey::default()
+        },
+    )
+    .await?;
+
+    // A client key under an application key is refused.
+    let mut mixed = second.clone();
+    update!(mixed {
+        parent_id: Some(application.id)
+    })
+    .await?;
+    app.get("/api/v1/client/account")
+        .token(&second_token)
+        .await
+        .assert_unauthorized()
+        .assert_json_path("message", "This API key has been revoked.");
+
+    // So is a cycle.
+    update!(mixed {
+        parent_id: Some(first.id)
+    })
+    .await?;
+    update!(first {
+        parent_id: Some(second.id)
+    })
+    .await?;
+    for token in [&first_token, &second_token] {
+        app.get("/api/v1/client/account")
+            .token(token)
+            .await
+            .assert_unauthorized()
+            .assert_json_path("message", "This API key has been revoked.");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn ancestor_chains_deeper_than_sixteen_keys_revoke_the_key(app: Application) -> laravel::Result<()> {
+    let user = app::testing::user().await?;
+    let mut chain = Vec::new();
+    for _ in 0..18 {
+        chain.push(client_key(&user, &["account.read"]).await?);
+    }
+    for index in 1..chain.len() {
+        let parent_id = chain[index - 1].0.id;
+        let key = &mut chain[index].0;
+        update!(key {
+            parent_id: Some(parent_id)
+        })
+        .await?;
+    }
+
+    // Sixteen ancestors are allowed; the seventeenth is one too many.
+    app.get("/api/v1/client/account").token(&chain[16].1).await.assert_ok();
+    app.get("/api/v1/client/account")
+        .token(&chain[17].1)
+        .await
+        .assert_unauthorized()
+        .assert_json_path("message", "This API key has been revoked.");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn unknown_identifiers_are_remembered_and_owners_are_read_every_time(app: Application) -> laravel::Result<()> {
+    let user = app::testing::user().await?;
+    let (key, token) = client_key(&user, &["account.read"]).await?;
+    let unknown = format!("skp_c_{}_{}", "u".repeat(16), "Z".repeat(48));
+
+    app.get("/api/v1/client/account")
+        .token(&unknown)
+        .await
+        .assert_unauthorized();
+    assert_eq!(
+        cache::get::<bool>(&api_keys::negative_cache_key(ApiKey::TYPE_CLIENT, &"u".repeat(16))).await?,
+        Some(true)
+    );
+    app.get("/api/v1/client/account")
+        .token(&unknown)
+        .await
+        .assert_unauthorized()
+        .assert_json_path("message", "Invalid API credentials.");
+
+    // A cached key stops working as soon as its owner is gone.
+    app.get("/api/v1/client/account").token(&token).await.assert_ok();
+    assert!(
+        cache::get::<serde_json::Value>(&verified_cache_key(
+            ApiKey::TYPE_CLIENT,
+            &key.identifier,
+            &key.token_hash
+        ))
+        .await?
+        .is_some()
+    );
+    let id = user.id;
+    laravel::db::query!("delete from users where id = {id}")
+        .update()
+        .await?;
+    app.get("/api/v1/client/account")
+        .token(&token)
+        .await
+        .assert_unauthorized()
+        .assert_json_path("message", "Invalid API credentials.");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn ip_allowlists_are_enforced_and_last_use_is_debounced(app: Application) -> laravel::Result<()> {
     let user = app::testing::user().await?;
     let (key, token) = issue(
@@ -505,6 +823,45 @@ async fn repeated_failures_are_throttled_before_lookup(app: Application) -> lara
         .assert_too_many_requests();
 
     Ok(())
+}
+
+#[laravel::test]
+async fn repeated_failures_from_one_address_are_throttled_across_identifiers(app: Application) {
+    let ip = [198, 51, 100, 90];
+
+    for attempt in 0..30 {
+        let bad = format!("skp_c_{:0>16}_{}", attempt, "Z".repeat(48));
+        app.get("/api/v1/client/account")
+            .token(&bad)
+            .with_ip(ip)
+            .await
+            .assert_unauthorized();
+    }
+
+    // A new identifier from the same address is refused before it's looked up.
+    let fresh = format!("skp_c_{}_{}", "f".repeat(16), "Z".repeat(48));
+    let response = app.get("/api/v1/client/account").token(&fresh).with_ip(ip).await;
+    response
+        .assert_too_many_requests()
+        .assert_json_path("errors.0.code", "TooManyRequestsHttpException")
+        .assert_json_path(
+            "message",
+            "Too many failed API authentication attempts. Please retry later.",
+        );
+    let retry_after: u64 = response.header("retry-after").unwrap().parse().unwrap();
+    assert!((1..=60).contains(&retry_after), "{retry_after}");
+    // Even a request with no token at all.
+    app.get("/api/v1/client/account")
+        .with_ip(ip)
+        .await
+        .assert_too_many_requests();
+
+    // Other addresses are unaffected.
+    app.get("/api/v1/client/account")
+        .token(&fresh)
+        .with_ip([198, 51, 100, 91])
+        .await
+        .assert_unauthorized();
 }
 
 #[laravel::test]
