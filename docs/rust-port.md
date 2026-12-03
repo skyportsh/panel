@@ -11,6 +11,7 @@ This document is for whoever ports the next area. Read it top to bottom once, th
 - [Goals and compatibility promises](#goals-and-compatibility-promises)
 - [Switching an install from PHP to Rust](#switching-an-install-from-php-to-rust)
 - [Working on the port](#working-on-the-port)
+- [Testing](#testing)
 - [Module layout](#module-layout)
 - [Conventions](#conventions)
 - [Routes and Wayfinder](#routes-and-wayfinder)
@@ -65,6 +66,50 @@ The framework's own documentation is in
 `~/.cargo/registry/src/index.crates.io-*/laravel-rust-0.1.4/docs/*.md`, and the agent skills in
 `.agents/skills` (written by `laravel new --rust`, kept on purpose) summarise it. Read the docs
 before using an API; the source of the `laravel-rust-*-0.1.4` crates answers the rest.
+
+## Testing
+
+CI runs `.github/workflows/rust.yml`: format, clippy, build and `cargo test` on every push and pull
+request that touches Rust; line coverage of at least 90%; on pull requests, mutation testing of
+the changed lines with a score of at least 75%; and every Monday the full mutation run in 64
+round-robin shards, combined and gated at 75% by `.github/scripts/mutants-gate.sh`. The mutation
+score is (caught + timeout) / (caught + timeout + missed); unviable mutants (those that don't
+build) don't count.
+
+Locally, one heavy command at a time:
+
+```sh
+export PATH=~/.cargo/bin:$PATH
+CARGO_BUILD_JOBS=4 nice -n 10 cargo fmt --all --check
+CARGO_BUILD_JOBS=4 nice -n 10 cargo clippy --all-targets -- -D warnings
+
+# Coverage, with the exclusions below
+IGNORE='(^|/)src/main\.rs$|(^|/)src/services/database_provisioner/mysql\.rs$'
+CARGO_BUILD_JOBS=4 nice -n 10 cargo llvm-cov --ignore-filename-regex "$IGNORE" --summary-only
+CARGO_BUILD_JOBS=4 nice -n 10 cargo llvm-cov report --ignore-filename-regex "$IGNORE" --fail-under-lines 90
+
+# Mutation testing (.cargo/mutants.toml sets the profile and timeouts). Always one job, and one
+# file, diff or shard at a time: the whole crate is thousands of mutants of about 2-3 minutes each.
+memory_pressure | tail -1; df -h /     # want at least 30% free memory and 10 GB free disk
+CARGO_BUILD_JOBS=4 nice -n 10 cargo mutants --jobs 1 -f src/services/server_variables.rs
+git diff main > /tmp/pr.diff && CARGO_BUILD_JOBS=4 nice -n 10 cargo mutants --jobs 1 --in-diff /tmp/pr.diff
+CARGO_BUILD_JOBS=4 nice -n 10 cargo mutants --jobs 1 --sharding round-robin --shard 0/20
+.github/scripts/mutants-gate.sh 75 mutants.out/outcomes.json
+rm -rf mutants.out mutants.out.old     # and any leftover $TMPDIR/cargo-mutants-* directories
+```
+
+**Coverage exclusions** (`--ignore-filename-regex`), only for code tests can't run:
+
+- `src/main.rs`: the binary's entry point boots the server and the console; `cargo test` never
+  runs it. Everything it calls lives in the library and is tested there.
+- `src/services/database_provisioner/mysql.rs`: connects to a database host and runs the
+  statements. It needs a reachable MySQL server; the statements themselves are built and tested
+  in `database_provisioner.rs`, and the handlers are tested with `FakeDatabaseProvisioner`.
+
+**Mutation skips** are listed with their reasons in `.cargo/mutants.toml`: `src/main.rs`, the
+test helpers in `src/testing.rs`, the generated route manifest, the development seeder and the
+MySQL provisioner. A survivor that is a genuinely equivalent mutant gets an `exclude_re` entry
+with a comment there; anything else gets a test.
 
 ## Module layout
 
@@ -201,7 +246,7 @@ The Rust panel reimplements Fortify plus the panel's customisations:
 | Password/email change revokes other sessions and remember tokens | `services/user_sessions.rs` |
 | Account deletion revokes reset tokens (24bd395) | `services/user_deletion.rs` |
 | CSP with a per-request nonce (22fcd65) and the other security headers | `middleware/headers.rs` |
-| Passkeys (WebAuthn) | **todo**, see below |
+| Passkeys (WebAuthn): ES256/RS256 registration and sign-in, revoked on password reset | `services/passkeys.rs`, `handlers/auth/passkeys.rs`, `handlers/settings/passkeys.rs` |
 
 ## Known gaps and differences
 
@@ -232,18 +277,18 @@ Framework limitations and deliberate differences, with the workaround in place:
 - **Unconfirmed 2FA**: Fortify's `ensureStateIsValid` (dropping an unconfirmed secret when the
   security page is left) isn't ported; an unconfirmed secret simply stays until confirmed,
   disabled or replaced.
-- **Account deletion** is refused with 409 for users who own servers, until the daemon client
-  exists to delete their servers on skyportd (PHP's `UserDeletionService`).
+- **Rust migrations vs the PHP schema**: built without the schema dump (MySQL/PostgreSQL fresh
+  installs, or SQLite once a migration has run), the Rust migrations differ from the PHP schema:
+  `cargos.config_stop` and `install_container` are `varchar` instead of `text`;
+  `server_transfers.progress` and `archive_size_bytes` are nullable without the `0` default;
+  `nodes.daemon_uuid` lacks its unique index; `server_transfers` has an extra
+  `(server_id, status)` index. `tests/schema_test.rs`'s
+  `the_rust_migrations_alone_build_the_php_schema` is ignored until the migrations are fixed.
 - **Framework routes**: `/broadcasting/auth` and `/_workflow/resume` are registered by the
   framework and aren't PHP routes.
 - **`/storage/{path}` (GET and PUT)** is not applicable: the framework serves local storage through
   its own disk mount (`/storage/private/local`, with signed URLs), and the PHP panel never issues
   temporary URLs, so the checklist marks both routes `n/a`.
-- **Passkeys** (`app/Support/WebAuthn`, `PasskeyController`, `PasskeyAuthenticationController`,
-  about 1,100 lines of PHP) and the **API keys settings page** are not ported. The login page
-  hides the passkey button (`canUsePasskeys` is false) until `/login/passkeys/*` exist. The PHP
-  implementation verifies ES256 and RS256 attestations with CBOR decoding, so expect to add
-  `ciborium`, `p256` and `rsa`.
 
 ## Porting the remaining areas
 
