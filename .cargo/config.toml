@@ -1,7 +1,11 @@
 include = [{ path = "config.local.toml", optional = true }]
 
 [build]
-build-dir = "{cargo-cache-home}/build/laravel-rust"
+# One build directory per checkout. A directory shared between checkouts made cargo run another
+# checkout's test binaries, whose `CARGO_MANIFEST_DIR` points at that checkout's
+# `storage/app/testing_*.sqlite`, so two test runs used the same test databases at once and tests
+# failed to boot with "database is locked".
+build-dir = "{cargo-cache-home}/build/{workspace-path-hash}"
 # The panel is often built next to other Rust projects on a developer machine: cap parallel rustc jobs.
 jobs = 4
 
