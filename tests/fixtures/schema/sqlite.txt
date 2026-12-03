@@ -305,6 +305,7 @@ servers.name varchar notnull=1 default=NULL pk=0
 servers.node_id integer notnull=1 default=NULL pk=0
 servers.startup_command_override text notnull=0 default=NULL pk=0
 servers.status varchar notnull=1 default='pending' pk=0
+servers.suspended_at datetime notnull=0 default=NULL pk=0
 servers.updated_at datetime notnull=0 default=NULL pk=0
 servers.user_id integer notnull=1 default=NULL pk=0
 servers.variables text notnull=0 default=NULL pk=0

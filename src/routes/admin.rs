@@ -69,6 +69,9 @@ pub fn routes(route: &mut Router) {
         route.get("/admin/servers", servers::index);
         route.get("/admin/servers/{server}/install-log", servers::install_log);
         route.post("/admin/servers/{server}/reinstall", servers::reinstall);
+        route.get("/admin/servers/{server}", servers::show);
+        route.post("/admin/servers/{server}/suspend", servers::suspend);
+        route.post("/admin/servers/{server}/unsuspend", servers::unsuspend);
         route.post("/admin/servers", servers::store);
         route.patch("/admin/servers/{server}", servers::update);
         route.patch("/admin/servers/{server}/startup", servers::update_startup);

@@ -1,0 +1,508 @@
+import { Link, router, useForm } from '@inertiajs/react';
+import { Download, PauseCircle, RotateCcw } from 'lucide-react';
+import { useState } from 'react';
+import { ConfirmDeleteDialog } from '@/components/admin/data-table';
+import {
+    ActionRow,
+    DetailList,
+    RecordPage,
+    RecordSection,
+} from '@/components/admin/record-page';
+import {
+    AllocationsTab,
+    formatCpuLimit,
+    formatLimit,
+    hasFailureWarning,
+    ServerFormFields,
+    StartupTab,
+    statusLabel,
+    TransferTab,
+} from '@/components/admin/server-parts';
+import type {
+    AdminServer,
+    AllocationOption,
+    CargoOption,
+    NodeOption,
+    ServerFormData,
+    UserOption,
+} from '@/components/admin/server-parts';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { toast } from '@/components/ui/sonner';
+import { Spinner } from '@/components/ui/spinner';
+import { useFlashWarning } from '@/hooks/use-flash-warning';
+import { formatDate, formatRelativeTime } from '@/lib/format';
+import { formatServerAddress } from '@/lib/server-runtime';
+import { cn } from '@/lib/utils';
+import {
+    destroy,
+    index as adminServers,
+    installLog,
+    reinstall,
+    show,
+    suspend,
+    unsuspend,
+    update,
+} from '@/routes/admin/servers';
+
+type Props = {
+    server: AdminServer;
+    users: UserOption[];
+    nodes: NodeOption[];
+    allocations: AllocationOption[];
+    cargo: CargoOption[];
+    tab: string;
+};
+
+const TABS = [
+    { id: 'overview', label: 'Overview' },
+    { id: 'settings', label: 'Settings' },
+    { id: 'allocations', label: 'Allocations' },
+    { id: 'startup', label: 'Startup' },
+    { id: 'transfer', label: 'Transfer' },
+    { id: 'danger', label: 'Danger' },
+];
+
+type Confirming = 'reinstall' | 'suspend' | 'delete' | null;
+
+function showErrors(errors: Record<string, string>) {
+    Object.values(errors).forEach((message) => toast.error(message));
+}
+
+function StatusPill({ server }: { server: AdminServer }) {
+    if (server.suspended_at) {
+        return (
+            <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
+                <PauseCircle className="size-3" />
+                Suspended
+            </span>
+        );
+    }
+
+    return (
+        <span
+            className={cn(
+                'rounded-full px-2 py-0.5 text-xs font-medium',
+                server.status === 'running'
+                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                    : server.status === 'install_failed'
+                      ? 'bg-destructive/10 text-destructive'
+                      : 'bg-muted text-muted-foreground',
+            )}
+        >
+            {statusLabel(server.status)}
+        </span>
+    );
+}
+
+export default function ShowServer({
+    server,
+    users,
+    nodes,
+    allocations,
+    cargo,
+    tab,
+}: Props) {
+    useFlashWarning();
+    const [confirming, setConfirming] = useState<Confirming>(null);
+    const [working, setWorking] = useState(false);
+    const isSuspended = Boolean(server.suspended_at);
+
+    const form = useForm<ServerFormData>({
+        name: server.name,
+        user_id: server.user.id,
+        node_id: server.node.id,
+        cargo_id: server.cargo.id,
+        allocation_id: server.allocation?.id ?? '',
+        memory_mib: server.memory_mib,
+        cpu_limit: server.cpu_limit,
+        disk_mib: server.disk_mib,
+        backup_limit: server.backup_limit,
+        allocation_limit: server.allocation_limit ?? '',
+        database_limit: server.database_limit,
+    });
+
+    const act = (method: 'post' | 'delete', url: string, success?: string) => {
+        setWorking(true);
+        router.visit(url, {
+            method,
+            preserveScroll: true,
+            onSuccess: (page) => {
+                setConfirming(null);
+                if (success && !hasFailureWarning(page.props)) {
+                    toast.success(success);
+                }
+            },
+            onError: showErrors,
+            onFinish: () => setWorking(false),
+        });
+    };
+
+    const save = (event: React.FormEvent) => {
+        event.preventDefault();
+        form.patch(update.url(server.id), {
+            preserveScroll: true,
+            onSuccess: (page) => {
+                if (!hasFailureWarning(page.props)) {
+                    toast.success('Server updated');
+                }
+            },
+            onError: showErrors,
+        });
+    };
+
+    const extraAllocations = Math.max(
+        0,
+        server.allocations.length - (server.allocation ? 1 : 0),
+    );
+
+    return (
+        <RecordPage
+            title={server.name}
+            subtitle={
+                <>
+                    {server.cargo.name} on{' '}
+                    <Link
+                        href={`/admin/nodes/${server.node.id}`}
+                        className="hover:text-foreground"
+                    >
+                        {server.node.name}
+                    </Link>{' '}
+                    · owned by{' '}
+                    <Link
+                        href={`/admin/users/${server.user.id}`}
+                        className="hover:text-foreground"
+                    >
+                        {server.user.name}
+                    </Link>
+                </>
+            }
+            back={{ href: adminServers.url(), label: 'Servers' }}
+            breadcrumbs={[
+                { title: 'Admin', href: '/admin' },
+                { title: 'Servers', href: adminServers.url() },
+                { title: server.name, href: show.url(server.id) },
+            ]}
+            badges={<StatusPill server={server} />}
+            actions={
+                <Link
+                    href={`/server/${server.id}/console`}
+                    className={buttonVariants({
+                        size: 'sm',
+                        variant: 'outline',
+                    })}
+                >
+                    Open console
+                </Link>
+            }
+            tabs={TABS}
+            tab={tab}
+            overlays={
+                <>
+                    <ConfirmDeleteDialog
+                        open={confirming === 'reinstall'}
+                        onOpenChange={(open) => !open && setConfirming(null)}
+                        title={`Reinstall ${server.name}?`}
+                        description="This deletes the server's files and runs the cargo installer again. The server starts once the reinstall succeeds."
+                        confirmLabel="Reinstall"
+                        loading={working}
+                        onConfirm={() =>
+                            act(
+                                'post',
+                                reinstall.url(server.id),
+                                `${server.name} reinstall requested`,
+                            )
+                        }
+                    />
+                    <ConfirmDeleteDialog
+                        open={confirming === 'suspend'}
+                        onOpenChange={(open) => !open && setConfirming(null)}
+                        title={`${isSuspended ? 'Unsuspend' : 'Suspend'} ${server.name}?`}
+                        description={
+                            isSuspended
+                                ? 'The owner and subusers get their access back. The server stays stopped until someone starts it.'
+                                : 'The server is stopped, and its owner and subusers lose access (panel, API, SFTP and console) until it is unsuspended.'
+                        }
+                        confirmLabel={isSuspended ? 'Unsuspend' : 'Suspend'}
+                        loading={working}
+                        onConfirm={() =>
+                            act(
+                                'post',
+                                (isSuspended ? unsuspend : suspend).url(
+                                    server.id,
+                                ),
+                            )
+                        }
+                    />
+                    <ConfirmDeleteDialog
+                        open={confirming === 'delete'}
+                        onOpenChange={(open) => !open && setConfirming(null)}
+                        title={`Delete ${server.name}?`}
+                        description="This can't be undone. The server, its files on the node and its databases are removed. If skyportd can't be reached, the server is removed from the panel anyway."
+                        loading={working}
+                        onConfirm={() => act('delete', destroy.url(server.id))}
+                    />
+                </>
+            }
+        >
+            {(active) => (
+                <>
+                    {active === 'overview' && (
+                        <div className="space-y-4">
+                            {server.status === 'install_failed' && (
+                                <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4">
+                                    <div className="flex flex-wrap items-start justify-between gap-4">
+                                        <div>
+                                            <p className="text-sm font-semibold text-destructive">
+                                                The install failed
+                                            </p>
+                                            <p className="mt-1 text-sm text-muted-foreground">
+                                                Download the install log, then
+                                                reinstall to rebuild the server
+                                                from scratch.
+                                            </p>
+                                        </div>
+                                        <div className="flex gap-2">
+                                            <a
+                                                href={installLog.url(server.id)}
+                                                className={buttonVariants({
+                                                    size: 'table',
+                                                    variant: 'outline',
+                                                })}
+                                            >
+                                                <Download className="h-3.5 w-3.5" />
+                                                Install log
+                                            </a>
+                                            <Button
+                                                size="table"
+                                                variant="destructive"
+                                                onClick={() =>
+                                                    setConfirming('reinstall')
+                                                }
+                                            >
+                                                <RotateCcw className="h-3.5 w-3.5" />
+                                                Reinstall
+                                            </Button>
+                                        </div>
+                                    </div>
+                                    {server.last_error && (
+                                        <p className="mt-3 rounded-md bg-background/80 px-3 py-2 font-mono text-xs text-foreground">
+                                            {server.last_error}
+                                        </p>
+                                    )}
+                                </div>
+                            )}
+                            <div className="grid gap-4 lg:grid-cols-3">
+                                <RecordSection
+                                    title="Details"
+                                    className="lg:col-span-2"
+                                >
+                                    <DetailList
+                                        items={[
+                                            {
+                                                label: 'Server ID',
+                                                value: `#${server.id}`,
+                                            },
+                                            {
+                                                label: 'Owner',
+                                                value: `${server.user.name} · ${server.user.email}`,
+                                            },
+                                            {
+                                                label: 'Node',
+                                                value: server.node.name,
+                                            },
+                                            {
+                                                label: 'Cargo',
+                                                value: server.cargo.name,
+                                            },
+                                            {
+                                                label: 'Address',
+                                                value: formatServerAddress(
+                                                    server.allocation,
+                                                ),
+                                            },
+                                            {
+                                                label: 'Docker image',
+                                                value:
+                                                    server.docker_image_override ||
+                                                    server.docker_image ||
+                                                    'Cargo default',
+                                            },
+                                            {
+                                                label: 'Created',
+                                                value: formatDate(
+                                                    server.created_at,
+                                                    true,
+                                                ),
+                                            },
+                                            {
+                                                label: 'Last updated',
+                                                value: formatRelativeTime(
+                                                    server.updated_at,
+                                                ),
+                                            },
+                                        ]}
+                                    />
+                                </RecordSection>
+                                <RecordSection title="Limits">
+                                    <DetailList
+                                        items={[
+                                            {
+                                                label: 'Memory',
+                                                value: formatLimit(
+                                                    server.memory_mib,
+                                                    'MiB',
+                                                ),
+                                            },
+                                            {
+                                                label: 'CPU',
+                                                value: formatCpuLimit(
+                                                    server.cpu_limit,
+                                                ),
+                                            },
+                                            {
+                                                label: 'Disk',
+                                                value: formatLimit(
+                                                    server.disk_mib,
+                                                    'MiB',
+                                                ),
+                                            },
+                                            {
+                                                label: 'Databases',
+                                                value:
+                                                    server.database_limit <= 0
+                                                        ? 'Disabled'
+                                                        : `${server.databases_count ?? 0} / ${server.database_limit}`,
+                                            },
+                                            {
+                                                label: 'Backups',
+                                                value: String(
+                                                    server.backup_limit,
+                                                ),
+                                            },
+                                            {
+                                                label: 'Extra allocations',
+                                                value: `${extraAllocations}${server.allocation_limit != null ? ` / ${server.allocation_limit}` : ''}`,
+                                            },
+                                        ]}
+                                    />
+                                </RecordSection>
+                            </div>
+                        </div>
+                    )}
+
+                    {active === 'settings' && (
+                        <form onSubmit={save} className="max-w-3xl space-y-4">
+                            <RecordSection
+                                title="Server"
+                                description="Ownership, primary allocation and resource limits. Resource changes apply at once if the server is offline, otherwise at its next restart. The node and cargo can't be changed yet."
+                            >
+                                <ServerFormFields
+                                    data={form.data}
+                                    setData={form.setData}
+                                    errors={form.errors}
+                                    users={users}
+                                    nodes={nodes}
+                                    allocations={allocations}
+                                    cargo={cargo}
+                                    lockPlacement
+                                />
+                            </RecordSection>
+                            <div className="flex justify-end">
+                                <Button
+                                    type="submit"
+                                    disabled={form.processing}
+                                >
+                                    {form.processing && <Spinner />}
+                                    Save changes
+                                </Button>
+                            </div>
+                        </form>
+                    )}
+
+                    {active === 'allocations' && (
+                        <AllocationsTab
+                            server={server}
+                            allocations={allocations}
+                        />
+                    )}
+
+                    {active === 'startup' && (
+                        <StartupTab
+                            server={server}
+                            variables={
+                                cargo.find(
+                                    (item) => item.id === server.cargo.id,
+                                )?.variables ?? []
+                            }
+                            onClose={() => {}}
+                        />
+                    )}
+
+                    {active === 'transfer' && (
+                        <TransferTab
+                            server={server}
+                            nodes={nodes}
+                            allocations={allocations}
+                            onClose={() => {}}
+                        />
+                    )}
+
+                    {active === 'danger' && (
+                        <RecordSection title="Danger zone">
+                            <div className="divide-y divide-border/60">
+                                <ActionRow
+                                    title={
+                                        isSuspended ? 'Unsuspend' : 'Suspend'
+                                    }
+                                    description={
+                                        isSuspended
+                                            ? 'Give the owner and subusers their access back.'
+                                            : 'Stop the server and lock its owner and subusers out until it is unsuspended.'
+                                    }
+                                >
+                                    <Button
+                                        size="sm"
+                                        variant={
+                                            isSuspended
+                                                ? 'outline'
+                                                : 'destructive'
+                                        }
+                                        onClick={() => setConfirming('suspend')}
+                                    >
+                                        {isSuspended ? 'Unsuspend' : 'Suspend'}
+                                    </Button>
+                                </ActionRow>
+                                <ActionRow
+                                    title="Reinstall"
+                                    description="Delete the server's files and run the cargo installer again."
+                                >
+                                    <Button
+                                        size="sm"
+                                        variant="destructive"
+                                        onClick={() =>
+                                            setConfirming('reinstall')
+                                        }
+                                    >
+                                        Reinstall
+                                    </Button>
+                                </ActionRow>
+                                <ActionRow
+                                    title="Delete server"
+                                    description="Remove the server and its files. If skyportd is down, it's removed from the panel anyway."
+                                >
+                                    <Button
+                                        size="sm"
+                                        variant="destructive"
+                                        onClick={() => setConfirming('delete')}
+                                    >
+                                        Delete
+                                    </Button>
+                                </ActionRow>
+                            </div>
+                        </RecordSection>
+                    )}
+                </>
+            )}
+        </RecordPage>
+    );
+}

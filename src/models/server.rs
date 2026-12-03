@@ -31,6 +31,8 @@ pub struct Server {
     pub startup_command_override: Option<String>,
     #[default]
     pub status: String,
+    /// When an admin suspended the server; its users can't reach it meanwhile.
+    pub suspended_at: Option<Timestamp>,
     pub variables: Option<serde_json::Value>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
@@ -90,6 +92,10 @@ pub struct TransferLockState {
 impl Server {
     pub fn is_transferring(&self) -> bool {
         self.status == "transferring"
+    }
+
+    pub fn is_suspended(&self) -> bool {
+        self.suspended_at.is_some()
     }
 
     /// The newest active transfer.

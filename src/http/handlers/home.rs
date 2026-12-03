@@ -79,7 +79,8 @@ pub async fn index(user: Authenticated<User>, query: Query<HomeQuery>, request: 
 
     let page = page.map(|server: Server| -> Value {
         let is_owner = server.user_id == user.id;
-        let full_access = is_owner || user.is_admin;
+        let closed = server.is_suspended() && !user.is_admin;
+        let full_access = (is_owner || user.is_admin) && !closed;
         let subuser = subusers.get(&server.id);
         let owner = owners.get(&server.user_id);
         json!({
@@ -88,11 +89,12 @@ pub async fn index(user: Authenticated<User>, query: Query<HomeQuery>, request: 
                 "ip_alias": allocation.ip_alias,
                 "port": allocation.port,
             })),
-            "can_console": full_access || subuser.is_some_and(|subuser| subuser.has_permission("control.console")),
+            "can_console": !closed && (full_access || subuser.is_some_and(|subuser| subuser.has_permission("control.console"))),
             "cpu_limit": server.cpu_limit,
             "entry_url": entry_url(server.id, full_access, subuser),
             "id": server.id,
             "is_owner": is_owner,
+            "is_suspended": server.is_suspended(),
             "memory_mib": server.memory_mib,
             "name": server.name,
             "status": server.status,

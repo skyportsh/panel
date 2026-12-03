@@ -15,6 +15,15 @@ export const bulkDestroy = defineRoute<NoArgs, ['delete']>(['delete'], '/admin/s
 /** DELETE /admin/servers/{server} (App\Http\Controllers\Admin\ServersController@destroy) */
 export const destroy = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['delete']>(['delete'], '/admin/servers/{server}', ['server'])
 
+/** GET /admin/servers/{server} (App\Http\Controllers\Admin\ServersController@show) */
+export const show = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['get', 'head']>(['get', 'head'], '/admin/servers/{server}', ['server'])
+
+/** POST /admin/servers/{server}/suspend (App\Http\Controllers\Admin\ServersController@suspend) */
+export const suspend = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['post']>(['post'], '/admin/servers/{server}/suspend', ['server'])
+
+/** POST /admin/servers/{server}/unsuspend (App\Http\Controllers\Admin\ServersController@unsuspend) */
+export const unsuspend = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['post']>(['post'], '/admin/servers/{server}/unsuspend', ['server'])
+
 /** PATCH /admin/servers/{server} (App\Http\Controllers\Admin\ServersController@update) */
 export const update = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['patch']>(['patch'], '/admin/servers/{server}', ['server'])
 
@@ -35,6 +44,9 @@ const servers = {
     store: store,
     bulkDestroy: bulkDestroy,
     destroy: destroy,
+    show: show,
+    suspend: suspend,
+    unsuspend: unsuspend,
     update: update,
     installLog: installLog,
     reinstall: reinstall,

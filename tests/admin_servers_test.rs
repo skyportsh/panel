@@ -1069,3 +1069,104 @@ async fn resizing_a_server_respects_its_nodes_limits(app: Application) -> larave
 
     Ok(())
 }
+
+// ---------------------------------------------------------------- record page and suspension
+
+#[laravel::test]
+async fn admins_see_a_servers_record_page(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let node = online_node().await?;
+    let (server, allocation) = server_on(&node).await?;
+
+    app.get(format!("/admin/servers/{}?tab=startup", server.id))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("admin/servers/show")
+        .equals("server.id", server.id)
+        .equals("server.allocation.id", allocation.id)
+        .equals("server.suspended_at", Value::Null)
+        .equals("tab", "startup")
+        .has("users")
+        .has("nodes")
+        .has("allocations")
+        .has("cargo");
+
+    app.get(format!("/admin/servers/{}", server.id))
+        .acting_as(&user().await?)
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_suspend_servers_which_stops_them(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let node = online_node().await?;
+    let (server, _) = server_on(&node).await?;
+    let power = daemon_url(&node, &format!("/api/daemon/servers/{}/power", server.id));
+    let http = fake_daemon().with(&power, json!({ "ok": true }));
+
+    app.post(format!("/admin/servers/{}/suspend", server.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect()
+        .assert_session_has("success", format!("{} has been suspended.", server.name))
+        .assert_session_missing("warning");
+    assert!(Server::find_or_fail(server.id).await?.is_suspended());
+    http.assert_sent(|request| request.url().ends_with(&power) && request.data()["signal"] == "kill");
+
+    app.post(format!("/admin/servers/{}/suspend", server.id))
+        .acting_as(&admin)
+        .await
+        .assert_session_has("success", format!("{} is already suspended.", server.name));
+
+    app.post(format!("/admin/servers/{}/unsuspend", server.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect()
+        .assert_session_has("success", format!("{} has been unsuspended.", server.name));
+    assert!(!Server::find_or_fail(server.id).await?.is_suspended());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn suspending_warns_when_skyportd_cannot_stop_the_server(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let node = online_node().await?;
+    let (server, _) = server_on(&node).await?;
+    let power = daemon_url(&node, &format!("/api/daemon/servers/{}/power", server.id));
+    let _http = fake_daemon().with(&power, client::response().status(500).json(json!({})));
+
+    app.post(format!("/admin/servers/{}/suspend", server.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect()
+        .assert_session_has(
+            "warning",
+            "skyportd could not be reached to stop the server. It may keep running until it's stopped from the node.",
+        );
+    assert!(Server::find_or_fail(server.id).await?.is_suspended());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_server_from_its_page_returns_to_the_list(app: Application) -> laravel::Result<()> {
+    let _http = fake_daemon();
+    let admin = admin().await?;
+    let node = online_node().await?;
+    let (server, _) = server_on(&node).await?;
+
+    app.delete(format!("/admin/servers/{}", server.id))
+        .acting_as(&admin)
+        .from(&format!("/admin/servers/{}?tab=danger", server.id))
+        .await
+        .assert_redirect_to("/admin/servers");
+    assert!(Server::find(server.id).await?.is_none());
+
+    Ok(())
+}

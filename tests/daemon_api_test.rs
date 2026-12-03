@@ -2070,3 +2070,35 @@ async fn successful_logins_do_not_count_against_the_source(app: Application) -> 
 
     Ok(())
 }
+
+#[laravel::test]
+async fn suspended_servers_refuse_sftp_except_to_admins(app: Application) -> laravel::Result<()> {
+    let setup = sftp_setup().await?;
+    let sub = sftp_user("sub@example.com", "subpass").await?;
+    subuser(&setup.server, &sub, json!(["file.sftp"])).await?;
+    create!(User::factory().admin() {
+        email: "admin@example.com",
+        password: "adminpass",
+    })
+    .await?;
+    let mut server = setup.server.clone();
+    update!(server {
+        suspended_at: Some(laravel::now().timestamp())
+    })
+    .await?;
+
+    for (username, password) in [
+        (owner(&setup), "secret123"),
+        (format!("sub@example.com.{}", setup.server.id), "subpass"),
+    ] {
+        login(&app, &username, password)
+            .await
+            .assert_forbidden()
+            .assert_exact_json(json!({ "message": "Invalid credentials." }));
+    }
+    login(&app, &format!("admin@example.com.{}", setup.server.id), "adminpass")
+        .await
+        .assert_ok();
+
+    Ok(())
+}

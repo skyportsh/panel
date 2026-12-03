@@ -291,6 +291,7 @@ servers.name varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_
 servers.node_id bigint(20) unsigned null=NO default=NULL extra= collation=-
 servers.startup_command_override text null=YES default=NULL extra= collation=utf8mb4_unicode_ci
 servers.status varchar(255) null=NO default='pending' extra= collation=utf8mb4_unicode_ci
+servers.suspended_at timestamp null=YES default=NULL extra= collation=-
 servers.updated_at timestamp null=YES default=NULL extra= collation=-
 servers.user_id bigint(20) unsigned null=NO default=NULL extra= collation=-
 servers.variables longtext null=YES default=NULL extra= collation=utf8mb4_bin

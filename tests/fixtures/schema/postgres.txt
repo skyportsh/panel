@@ -363,6 +363,7 @@ servers.name character varying(255) null=NO default=NULL
 servers.node_id bigint null=NO default=NULL
 servers.startup_command_override text null=YES default=NULL
 servers.status character varying(255) null=NO default='pending'::character varying
+servers.suspended_at timestamp without time zone null=YES default=NULL
 servers.updated_at timestamp without time zone null=YES default=NULL
 servers.user_id bigint null=NO default=NULL
 servers.variables json null=YES default=NULL
