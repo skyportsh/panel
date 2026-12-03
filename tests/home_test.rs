@@ -83,6 +83,71 @@ async fn admins_can_toggle_to_all_servers_and_the_scope_is_remembered(app: Appli
 }
 
 #[laravel::test]
+async fn searching_stays_within_the_users_servers(app: Application) -> laravel::Result<()> {
+    let user = user().await?;
+    let mut own = server_for(&user, "Minecraft Survival").await?;
+    let node_id = own.node_id;
+    let allocation = app::models::Allocation::factory()
+        .state(move |allocation, _| {
+            allocation
+                .node_id(node_id)
+                .bind_ip("203.0.113.10")
+                .ip_alias(Some("play.example.test".to_owned()))
+                .port(25565)
+        })
+        .create()
+        .await?;
+    update!(own {
+        allocation_id: Some(allocation.id)
+    })
+    .await?;
+    server_for(&user, "Valheim").await?;
+    let stranger = User::factory()
+        .state(|user, _| user.name("Minecraft Fan"))
+        .create()
+        .await?;
+    server_for(&stranger, "Minecraft Creative").await?;
+
+    app.get("/home?search=Minecraft")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("filters.search", "Minecraft")
+        .has_count("servers.data", 1)
+        .equals("servers.data.0.id", own.id)
+        .equals("servers.data.0.allocation.bind_ip", "203.0.113.10")
+        .equals("servers.data.0.allocation.ip_alias", "play.example.test")
+        .equals("servers.data.0.allocation.port", 25565);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_search_all_servers_by_name_or_owner(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let owner = User::factory()
+        .state(|user, _| user.name("Alice Example"))
+        .create()
+        .await?;
+    let by_owner = server_for(&owner, "Lobby").await?;
+    let by_name = server_for(&app::testing::user().await?, "Alice Wonderland").await?;
+    server_for(&app::testing::user().await?, "Unrelated").await?;
+
+    app.get("/home?scope=all&search=Alice")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .has_count("servers.data", 2)
+        .equals("servers.data.0.id", by_name.id)
+        .equals("servers.data.1.id", by_owner.id)
+        .equals("servers.data.1.user.name", "Alice Example")
+        .equals("servers.data.1.is_owner", false)
+        .equals("servers.data.1.can_console", true);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn non_admins_can_not_use_the_all_scope(app: Application) -> laravel::Result<()> {
     let user = user().await?;
     server_for(&app::testing::user().await?, "Theirs").await?;
@@ -233,6 +298,21 @@ async fn the_port_checklist_in_the_docs_is_up_to_date(app: Application) {
         docs.contains(checklist.trim()),
         "docs/rust-port.md's route checklist is stale: run `cargo run -q -- routes:parity` and paste it in"
     );
+}
+
+#[laravel::test]
+async fn the_parity_command_prints_the_checklist(app: Application) {
+    let checklist = app::console::routes::parity_markdown(&app);
+    let first_heading = checklist
+        .lines()
+        .find(|line| line.starts_with("### "))
+        .expect("a heading");
+
+    app.command("routes:parity")
+        .await
+        .assert_successful()
+        .assert_output_contains(first_heading)
+        .assert_output_contains("(1/1 done)");
 }
 
 const FRAMEWORK_ROUTES: [&str; 2] = ["/broadcasting/auth", "/_workflow/resume"];

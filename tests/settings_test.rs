@@ -63,6 +63,22 @@ async fn profile_page_is_displayed(app: Application) -> laravel::Result<()> {
 }
 
 #[laravel::test]
+async fn the_preferences_page_is_for_signed_in_users(app: Application) -> laravel::Result<()> {
+    let user = user().await?;
+
+    app.get("/settings/preferences").await.assert_redirect_to("/login");
+    app.get("/settings/preferences")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("settings/preferences")
+        .equals("auth.user.email", user.email.as_str());
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn the_name_can_be_updated_without_a_password(app: Application) -> laravel::Result<()> {
     let user = user().await?;
 

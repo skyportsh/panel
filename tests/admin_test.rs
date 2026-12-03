@@ -370,6 +370,67 @@ async fn admins_see_the_settings(app: Application) -> laravel::Result<()> {
     Ok(())
 }
 
+fn telemetry_forced_on() -> Application {
+    app::testing::configure()
+        .with_env("SKYPORT_TELEMETRY_ENABLED", " On ")
+        .create()
+}
+
+fn telemetry_forced_off() -> Application {
+    app::testing::configure()
+        .with_env("SKYPORT_TELEMETRY_ENABLED", "nope")
+        .create()
+}
+
+#[laravel::test]
+async fn telemetry_follows_the_stored_setting_without_an_override(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    app.get("/admin/settings")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("settings.telemetry_enabled", true);
+
+    app_settings::set_telemetry_enabled(false).await?;
+    app.get("/admin/settings")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("settings.telemetry_enabled", false);
+
+    Ok(())
+}
+
+/// `SKYPORT_TELEMETRY_ENABLED` wins over the stored setting, read like PHP's
+/// `FILTER_VALIDATE_BOOLEAN`.
+#[laravel::test(app = telemetry_forced_on)]
+async fn the_telemetry_override_turns_it_on(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    app_settings::set_telemetry_enabled(false).await?;
+
+    app.get("/admin/settings")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("settings.telemetry_enabled", true);
+
+    Ok(())
+}
+
+#[laravel::test(app = telemetry_forced_off)]
+async fn the_telemetry_override_turns_it_off(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    app_settings::set_telemetry_enabled(true).await?;
+
+    app.get("/admin/settings")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("settings.telemetry_enabled", false);
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn admins_can_rename_the_panel(app: Application) -> laravel::Result<()> {
     let admin = admin().await?;

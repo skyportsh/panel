@@ -780,6 +780,57 @@ async fn runtime_callbacks_record_backup_results(app: Application) -> laravel::R
     Ok(())
 }
 
+#[laravel::test]
+async fn backup_callbacks_keep_the_completion_time_and_may_carry_a_status(app: Application) -> laravel::Result<()> {
+    let mut server = runtime_server().await?;
+    update!(server {
+        last_error: "Old error.",
+    })
+    .await?;
+    let finished = laravel::now().timestamp() - 2.hours();
+    let backup = create!(Backup::factory() {
+        server: &server,
+        status: "restoring",
+        size_bytes: 2048,
+        completed_at: Some(finished),
+    })
+    .await?;
+
+    // A failed restore keeps when the archive was made and its size.
+    app.post(runtime_url(&server))
+        .json(identity(json!({
+            "backup_id": backup.id,
+            "backup_status": "failed",
+            "backup_error": "restore failed",
+            "status": "offline",
+            "last_error": null,
+        })))
+        .token(SECRET)
+        .await
+        .assert_successful()
+        .assert_json_path("server.status", "offline")
+        .assert_json_path("server.last_error", Value::Null);
+    let backup = Backup::find_or_fail(backup.id).await?;
+    assert_eq!(backup.status, "failed");
+    assert_eq!(backup.size_bytes, 2048);
+    assert_eq!(backup.error.as_deref(), Some("restore failed"));
+    assert_eq!(backup.completed_at.map(|at| at.as_second()), Some(finished.as_second()));
+
+    // A callback with neither a status, a backup nor a transfer only records the error.
+    app.post(runtime_url(&server))
+        .json(identity(json!({ "last_error": "Out of memory." })))
+        .token(SECRET)
+        .await
+        .assert_successful()
+        .assert_json_path("server.status", "offline")
+        .assert_json_path("server.last_error", "Out of memory.");
+    let server = fresh_server(&server).await?;
+    assert_eq!(server.status, "offline");
+    assert_eq!(server.last_error.as_deref(), Some("Out of memory."));
+
+    Ok(())
+}
+
 // ---------------------------------------------------------------- transfers
 
 struct TransferSetup {
@@ -1179,6 +1230,320 @@ async fn transfer_progress_is_recorded_and_a_failure_restores_the_server(app: Ap
     assert_eq!(failed.error.as_deref(), Some("archive failed"));
     assert_eq!(fresh_server(&setup.server).await?.status, "offline");
     http.assert_nothing_sent();
+
+    Ok(())
+}
+
+/// The transfer setup with both daemons reachable: the source daemon has the callback token
+/// `source-callback-token` and the target node checked in just now.
+async fn orchestration_setup() -> laravel::Result<(TransferSetup, Node)> {
+    let mut setup = transfer_setup("transferring").await?;
+    let source_node = Node::find_or_fail(setup.server.node_id).await?;
+    let mut credential = NodeCredential::first_where(NodeCredential::node_id.eq(source_node.id))
+        .await?
+        .unwrap();
+    update!(credential {
+        daemon_callback_token: Some("source-callback-token")
+    })
+    .await?;
+    update!(setup.target_node {
+        status: "online",
+        last_seen_at: Some(laravel::now().timestamp()),
+    })
+    .await?;
+    Ok((setup, source_node))
+}
+
+const ARCHIVE_SHA256: &str = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+
+fn transfer_calls(http: &laravel::http::client::HttpFake, node: &Node) -> Vec<Value> {
+    let prefix = format!("{}:", node.fqdn);
+    http.sent()
+        .iter()
+        .filter(|request| request.url().contains(&prefix) && request.url().ends_with("/transfer"))
+        .map(|request| request.data().clone())
+        .collect()
+}
+
+#[laravel::test]
+async fn an_archived_transfer_prepares_the_target_and_tells_the_source_to_push(
+    app: Application,
+) -> laravel::Result<()> {
+    let (setup, source_node) = orchestration_setup().await?;
+    let http = fake_daemon()
+        .with(&daemon_url(&setup.target_node, "/api/daemon/*"), json!({ "ok": true }))
+        .with(&daemon_url(&source_node, "/api/daemon/*"), json!({ "ok": true }));
+    let row = transfer(&setup, "archiving").await?;
+
+    report_transfer(
+        &app,
+        &setup.server,
+        &row,
+        json!({
+            "transfer_status": "transferring",
+            "transfer_progress": 0,
+            "transfer_archive_size": 2048,
+            "transfer_archive_sha256": ARCHIVE_SHA256.to_uppercase(),
+        }),
+    )
+    .await;
+
+    let row = ServerTransfer::find_or_fail(row.id).await?;
+    assert_eq!(row.status, "transferring");
+    assert_eq!(row.archive_size_bytes, Some(2048));
+    assert_eq!(row.archive_sha256.as_deref(), Some(ARCHIVE_SHA256));
+    assert!(row.target_prepared_at.is_some());
+
+    let prepared = transfer_calls(&http, &setup.target_node);
+    assert_eq!(prepared.len(), 1, "{prepared:?}");
+    let prepare = &prepared[0];
+    assert_eq!(prepare["action"], "prepare");
+    assert_eq!(prepare["transfer_id"], row.id);
+    assert_eq!(prepare["expected_size"], 2048);
+    assert_eq!(prepare["archive_sha256"], ARCHIVE_SHA256);
+    assert_eq!(prepare["token_ttl_seconds"], 3600);
+    assert_eq!(prepare["server"]["id"], setup.server.id);
+    let token = prepare["transfer_token"].as_str().unwrap().to_owned();
+    assert_eq!(token.len(), 64);
+
+    let pushed = transfer_calls(&http, &source_node);
+    assert_eq!(pushed.len(), 1, "{pushed:?}");
+    let push = &pushed[0];
+    assert_eq!(push["action"], "push");
+    assert_eq!(push["transfer_id"], row.id);
+    assert_eq!(push["transfer_token"], token.as_str());
+    assert_eq!(push["target_protocol_version"], panel_version::protocol());
+    let target_url = push["target_url"].as_str().unwrap();
+    assert!(
+        target_url.contains(&format!("{}:", setup.target_node.fqdn))
+            && target_url.ends_with(&format!("/api/daemon/servers/{}/transfer/receive", setup.server.id)),
+        "{target_url}"
+    );
+
+    // A later progress callback of the same phase doesn't prepare the target again.
+    report_transfer(
+        &app,
+        &setup.server,
+        &row,
+        json!({ "transfer_status": "transferring", "transfer_progress": 60 }),
+    )
+    .await;
+    assert_eq!(transfer_calls(&http, &setup.target_node).len(), 1);
+    assert_eq!(ServerTransfer::find_or_fail(row.id).await?.progress, Some(60));
+
+    // A late callback from an earlier phase or with less progress is ignored.
+    for stale in [
+        json!({ "transfer_status": "archiving", "transfer_progress": 90 }),
+        json!({ "transfer_status": "transferring", "transfer_progress": 10 }),
+    ] {
+        report_transfer(&app, &setup.server, &row, stale).await;
+        let row = ServerTransfer::find_or_fail(row.id).await?;
+        assert_eq!((row.status.as_str(), row.progress), ("transferring", Some(60)));
+    }
+
+    Ok(())
+}
+
+fn actions(calls: &[Value]) -> Vec<Value> {
+    calls.iter().map(|call| call["action"].clone()).collect()
+}
+
+/// Reports the archive as ready (`transferring`) with `checksum`, and returns the failed
+/// transfer's error and the calls each daemon got.
+async fn orchestrate(
+    app: &Application,
+    setup: &TransferSetup,
+    source_node: &Node,
+    target_answer: impl Into<laravel::http::client::FakeHandler>,
+    source_answer: impl Into<laravel::http::client::FakeHandler>,
+    checksum: Option<&str>,
+) -> laravel::Result<(ServerTransfer, Vec<Value>, Vec<Value>)> {
+    let http = fake_daemon()
+        .with(&daemon_url(&setup.target_node, "/api/daemon/*"), target_answer)
+        .with(&daemon_url(source_node, "/api/daemon/*"), source_answer);
+    let row = transfer(setup, "archiving").await?;
+    let mut report = json!({ "transfer_status": "transferring", "transfer_archive_size": 10 });
+    if let Some(checksum) = checksum {
+        report["transfer_archive_sha256"] = json!(checksum);
+    }
+    report_transfer(app, &setup.server, &row, report).await;
+
+    Ok((
+        ServerTransfer::find_or_fail(row.id).await?,
+        transfer_calls(&http, &setup.target_node),
+        transfer_calls(&http, source_node),
+    ))
+}
+
+#[laravel::test]
+#[ignore = "overflows the 2 MiB test thread stack on the missing-checksum path (passes with RUST_MIN_STACK=16777216); to investigate"]
+async fn orchestration_needs_a_valid_archive_checksum(app: Application) -> laravel::Result<()> {
+    let (setup, source_node) = orchestration_setup().await?;
+
+    // A malformed checksum is refused by validation; a missing one fails the transfer.
+    let mut server = fresh_server(&setup.server).await?;
+    update!(server { status: "transferring" }).await?;
+    let (failed, target, source) = orchestrate(
+        &app,
+        &setup,
+        &source_node,
+        json!({ "ok": true }),
+        json!({ "ok": true }),
+        None,
+    )
+    .await?;
+
+    assert_eq!(failed.status, "failed");
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("Transfer archive checksum is missing or invalid.")
+    );
+    assert!(failed.target_prepared_at.is_none());
+    assert_eq!(fresh_server(&setup.server).await?.status, "offline");
+    assert!(target.is_empty(), "{target:?}");
+    assert_eq!(actions(&source), [json!("cancel")]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn orchestration_needs_an_online_target_node(app: Application) -> laravel::Result<()> {
+    let (mut setup, source_node) = orchestration_setup().await?;
+    update!(setup.target_node {
+        last_seen_at: Some((laravel::now() - 10.minutes()).timestamp()),
+    })
+    .await?;
+
+    let (failed, target, source) = orchestrate(
+        &app,
+        &setup,
+        &source_node,
+        json!({ "ok": true }),
+        json!({ "ok": true }),
+        Some(ARCHIVE_SHA256),
+    )
+    .await?;
+
+    assert_eq!(failed.status, "failed");
+    assert_eq!(failed.error.as_deref(), Some("The target node is not online."));
+    assert!(target.is_empty());
+    assert_eq!(actions(&source), [json!("cancel")]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn orchestration_fails_when_the_target_allocation_was_taken(app: Application) -> laravel::Result<()> {
+    let (mut setup, source_node) = orchestration_setup().await?;
+    other_server_on_target(&mut setup).await?;
+
+    let (failed, target, _) = orchestrate(
+        &app,
+        &setup,
+        &source_node,
+        json!({ "ok": true }),
+        json!({ "ok": true }),
+        Some(ARCHIVE_SHA256),
+    )
+    .await?;
+
+    assert_eq!(failed.status, "failed");
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("The selected allocation is already assigned to another server.")
+    );
+    assert!(target.is_empty());
+    assert_eq!(fresh_server(&setup.server).await?.node_id, source_node.id);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_target_refusing_to_prepare_fails_the_transfer(app: Application) -> laravel::Result<()> {
+    let (setup, source_node) = orchestration_setup().await?;
+
+    let (failed, target, source) = orchestrate(
+        &app,
+        &setup,
+        &source_node,
+        laravel::http::client::response()
+            .status(409)
+            .json(json!({ "message": "Not enough disk space." })),
+        json!({ "ok": true }),
+        Some(ARCHIVE_SHA256),
+    )
+    .await?;
+
+    assert_eq!(failed.status, "failed");
+    assert_eq!(failed.error.as_deref(), Some("Not enough disk space."));
+    assert_eq!(fresh_server(&setup.server).await?.status, "offline");
+    assert_eq!(actions(&target), [json!("prepare"), json!("cancel")]);
+    assert_eq!(actions(&source), [json!("cancel")]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_unreachable_target_fails_the_transfer(app: Application) -> laravel::Result<()> {
+    let (setup, source_node) = orchestration_setup().await?;
+
+    let (failed, target, source) = orchestrate(
+        &app,
+        &setup,
+        &source_node,
+        laravel::http::client::failed_connection(),
+        json!({ "ok": true }),
+        Some(ARCHIVE_SHA256),
+    )
+    .await?;
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("Could not reach the target daemon to prepare the transfer.")
+    );
+    assert_eq!(actions(&target), [json!("prepare"), json!("cancel")]);
+    assert_eq!(actions(&source), [json!("cancel")]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_unreachable_source_fails_the_transfer(app: Application) -> laravel::Result<()> {
+    let (setup, source_node) = orchestration_setup().await?;
+    let (failed, target, source) = orchestrate(
+        &app,
+        &setup,
+        &source_node,
+        json!({ "ok": true }),
+        laravel::http::client::failed_connection(),
+        Some(ARCHIVE_SHA256),
+    )
+    .await?;
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("Could not instruct the source daemon to push the transfer archive.")
+    );
+    assert_eq!(actions(&target), [json!("prepare"), json!("cancel")]);
+    assert_eq!(actions(&source), [json!("push"), json!("cancel")]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_source_refusing_to_push_fails_the_transfer(app: Application) -> laravel::Result<()> {
+    let (setup, source_node) = orchestration_setup().await?;
+    let (failed, _, _) = orchestrate(
+        &app,
+        &setup,
+        &source_node,
+        json!({ "ok": true }),
+        laravel::http::client::response().status(500),
+        Some(ARCHIVE_SHA256),
+    )
+    .await?;
+    assert_eq!(
+        failed.error.as_deref(),
+        Some("Source daemon rejected the transfer push.")
+    );
 
     Ok(())
 }

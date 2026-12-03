@@ -290,6 +290,13 @@ async fn cannot_delete_a_rule_belonging_to_another_server(app: Application) -> l
         .assert_status(422);
     assert!(FirewallRule::find(other.id).await?.is_some());
 
+    // The service refuses it too, whichever handler calls it.
+    let error = app::services::server_firewall::delete(&f.server, FirewallRule::find_or_fail(other.id).await?)
+        .await
+        .expect_err("another server's rule");
+    assert_eq!(error.status(), 422);
+    assert!(FirewallRule::find(other.id).await?.is_some());
+
     Ok(())
 }
 

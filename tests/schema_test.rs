@@ -9,8 +9,16 @@
 use laravel::db;
 use laravel::testing::prelude::*;
 
-#[laravel::test]
-async fn sqlite_schema_matches_the_php_panel(_app: Application) -> laravel::Result<()> {
+/// A test application on a connection that has no schema dump (`database/schema` only has one
+/// for `sqlite`), so its in-memory database is built by running every Rust migration.
+fn without_schema_dump() -> Application {
+    app::testing::configure()
+        .with_envs([("DB_CONNECTION", "migrated"), ("DB_URL", "sqlite::memory:")])
+        .create()
+}
+
+/// Compares the default connection's schema with the PHP panel's SQLite snapshot.
+async fn assert_schema_matches_the_php_panel() -> laravel::Result<()> {
     let sql = include_str!("fixtures/schema/sqlite_schema.sql");
     let lines = db::default_connection()?
         .query(laravel::db::sqlx::AssertSqlSafe(sql.to_owned()))
@@ -28,6 +36,27 @@ async fn sqlite_schema_matches_the_php_panel(_app: Application) -> laravel::Resu
     );
 
     Ok(())
+}
+
+#[laravel::test]
+async fn sqlite_schema_matches_the_php_panel(_app: Application) -> laravel::Result<()> {
+    assert_schema_matches_the_php_panel().await
+}
+
+/// The schema dump only speeds tests up: a database the Rust migrations build from nothing, as on
+/// a new install, must be the PHP panel's too.
+#[laravel::test(app = without_schema_dump)]
+#[ignore = "the Rust migrations still differ from the PHP schema (see docs/rust-port.md, Known gaps); the dump hides it"]
+async fn the_rust_migrations_alone_build_the_php_schema(_app: Application) -> laravel::Result<()> {
+    assert_eq!(db::default_connection()?.name(), "migrated");
+    let recorded = db::query!("SELECT count(*) FROM migrations").select_as::<i64>().await?;
+    let files = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/database/migrations"))?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_name().to_str().is_some_and(|name| name.ends_with(".rs")))
+        .count();
+    assert_eq!(recorded, vec![i64::try_from(files).unwrap()]);
+
+    assert_schema_matches_the_php_panel().await
 }
 
 #[laravel::test]

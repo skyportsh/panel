@@ -125,18 +125,14 @@ fn regex_is_closed(rule: &str, complete: &Regex) -> bool {
 }
 
 /// A PCRE pattern with delimiters (`/^\d+$/i`) as a Rust regex.
+///
+/// [`parse_rules`] keeps a pattern only when it ends with its opening delimiter, as PHP's parser
+/// does, so bracket pairs such as `(^a+$)` never reach this.
 fn php_regex(pattern: &str) -> Option<Regex> {
     let delimiter = pattern.chars().next()?;
-    let closing = match delimiter {
-        '(' => ')',
-        '{' => '}',
-        '[' => ']',
-        '<' => '>',
-        other => other,
-    };
     let body = &pattern[delimiter.len_utf8()..];
-    let end = body.rfind(closing)?;
-    let flags: String = body[end + closing.len_utf8()..]
+    let end = body.rfind(delimiter)?;
+    let flags: String = body[end + delimiter.len_utf8()..]
         .chars()
         .filter(|flag| matches!(flag, 'i' | 'm' | 's' | 'x' | 'u'))
         .filter(|flag| *flag != 'u')
@@ -293,5 +289,88 @@ mod tests {
             messages(r"not_regex:/^x$/i", json!("X")),
             ["The Jar field format is invalid."]
         );
+    }
+
+    #[test]
+    fn checks_the_remaining_rules() {
+        assert_eq!(messages("numeric", json!("ten")), ["The Jar field must be a number."]);
+        assert!(messages("numeric", json!(" 10.5 ")).is_empty());
+        assert_eq!(
+            messages("alpha", json!("ab1")),
+            ["The Jar field must only contain letters."]
+        );
+        assert!(messages("alpha", json!("abc")).is_empty());
+        assert_eq!(
+            messages("alpha_num", json!("a-1")),
+            ["The Jar field must only contain letters and numbers."]
+        );
+        assert!(messages("alpha_num", json!("a1")).is_empty());
+        assert_eq!(
+            messages("alpha_dash", json!("a b")),
+            ["The Jar field must only contain letters, numbers, dashes, and underscores."]
+        );
+        assert_eq!(
+            messages("string|min:3", json!("ab")),
+            ["The Jar field must be at least 3 characters."]
+        );
+        assert!(messages("string|min:3", json!("abc")).is_empty());
+        assert_eq!(
+            messages("integer|min:3", json!("2")),
+            ["The Jar field must be at least 3."]
+        );
+        assert!(messages("integer|max:3", json!(3)).is_empty());
+        assert_eq!(
+            messages("string|size:2", json!("abc")),
+            ["The Jar field must be 2 characters."]
+        );
+        assert!(messages("string|size:2", json!("ab")).is_empty());
+        assert_eq!(messages("numeric|size:2", json!("2.5")), ["The Jar field must be 2."]);
+        assert!(messages("numeric|between:1,5", json!("1")).is_empty());
+        assert!(messages("numeric|between:1,5", json!("5")).is_empty());
+        assert_eq!(
+            messages("string|between:2, 3", json!("a")),
+            ["The Jar field must be between 2 and 3 characters."]
+        );
+        assert_eq!(messages("not_in:a,b", json!("a")), ["The selected Jar is invalid."]);
+        assert!(messages("not_in:a,b", json!("c")).is_empty());
+        assert!(messages("in:a,b", json!("b")).is_empty());
+        assert!(messages("boolean", json!(true)).is_empty());
+        assert!(messages("boolean", json!("0")).is_empty());
+        // A rule with an unreadable limit is skipped, like any rule it can't apply.
+        assert!(messages("max:lots|min:|between:1", json!("abcdef")).is_empty());
+        // Blank values only fail `required`.
+        assert!(messages("integer|min:3", json!("  ")).is_empty());
+        assert_eq!(messages("required|integer", json!(" ")), ["The Jar field is required."]);
+    }
+
+    #[test]
+    fn regular_expressions_take_any_php_delimiter_and_flags() {
+        // Like PHP's parser, a pattern must end with its opening delimiter: a bracket pair such as
+        // `(^a+$)` never closes, so it swallows the rest of the rules and is dropped.
+        for rule in ["regex:(^a+$)", "regex:{^a+$}", "regex:[^a+$]", "regex:<^a+$>i"] {
+            assert_eq!(parse_rules(&format!("required|{rule}|max:5")), ["required"], "{rule}");
+        }
+        assert!(messages("regex:%^a+$%", json!("aaa")).is_empty());
+        assert!(messages("regex:#^a+$#", json!("aaa")).is_empty());
+        assert_eq!(
+            messages("regex:#^a+$#", json!("AAA")),
+            ["The Jar field format is invalid."]
+        );
+        assert!(messages("regex:#^a+$#iu", json!("AAA")).is_empty());
+        assert!(messages("regex:/^a.b$/s", json!("a\nb")).is_empty());
+        assert_eq!(
+            messages("regex:/^a.b$/", json!("a\nb")),
+            ["The Jar field format is invalid."]
+        );
+        // A pattern Rust's regex engine can't compile isn't enforced.
+        assert!(messages("regex:/(?<=a)b/", json!("b")).is_empty());
+    }
+
+    #[test]
+    fn unclosed_patterns_swallow_the_rest_of_the_rule_string() {
+        assert_eq!(parse_rules("regex:/a|b/|max:2"), ["regex:/a|b/", "max:2"]);
+        assert_eq!(parse_rules("not_regex:/a|b/i|string"), ["not_regex:/a|b/i", "string"]);
+        assert_eq!(parse_rules("required|regex:"), ["required"]);
+        assert!(parse_rules("regex:x|string").is_empty());
     }
 }
