@@ -9,7 +9,7 @@ use sha2::Sha256;
 
 use crate::config::skyport::{PROTOCOL_VERSION, Skyport};
 use crate::daemon::{self, DaemonClient, DaemonError};
-use crate::models::{SERVER_USER_PERMISSIONS, Server};
+use crate::models::{Server, ServerUser};
 use crate::support::time::iso8601;
 
 /// The permission the daemon checks for reinstalls; only owners and admins hold it (as `*`).
@@ -31,7 +31,7 @@ pub async fn dispatch(server: &Server, signal: &str) -> laravel::Result<Result<S
         ));
     }
 
-    match daemon::api::power(server, signal).await {
+    match daemon::server::power(server, signal).await {
         Ok(()) => {}
         Err(DaemonError::NotConfigured) => {
             return Ok(Err("Power controls are not available for this server yet.".into()));
@@ -56,8 +56,8 @@ pub fn daemon_permissions(permissions: &[String]) -> Vec<String> {
 
     let mut allowed: Vec<String> = Vec::new();
     for permission in permissions {
-        let known =
-            SERVER_USER_PERMISSIONS.contains(&permission.as_str()) || permission == PERMISSION_CONTROL_REINSTALL;
+        let known = ServerUser::available_permissions().contains(&permission.as_str())
+            || permission == PERMISSION_CONTROL_REINSTALL;
         if known && !allowed.contains(permission) {
             allowed.push(permission.clone());
         }

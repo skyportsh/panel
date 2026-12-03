@@ -17,9 +17,10 @@ use laravel::queue::{Attempt, Queueable, job};
 use laravel::time::ToSpan;
 use serde_json::json;
 
-use crate::daemon::{DaemonClient, DaemonError, api as daemon_api};
+use crate::daemon::{self, DaemonClient, DaemonError, api as daemon_api};
 use crate::models::{Allocation, Node, NodeCredential, Server, ServerTransfer};
-use crate::services::{panel_version, server_configuration};
+use crate::services::server_configuration::{self, MISSING_PRIMARY_ALLOCATION, node_online};
+use crate::services::{panel_version, server_management};
 
 /// `source_cleanup_outcome` once the server's copy was deleted from the node it left.
 pub const CLEANUP_REMOVED: &str = "removed";
@@ -47,16 +48,6 @@ pub fn phase_rank(status: Option<&str>) -> Option<usize> {
     ServerTransfer::ACTIVE_STATUSES
         .iter()
         .position(|active| *active == status)
-}
-
-/// Whether the node reported in during the last two minutes (PHP's `Node::isOnline`).
-pub fn node_is_online(node: &Node) -> bool {
-    if node.status == "draft" || node.status == "configured" {
-        return false;
-    }
-    let cutoff = (laravel::now() - 2.minutes()).timestamp();
-
-    node.last_seen_at.is_some_and(|seen| seen > cutoff)
 }
 
 /// Whether another server holds the allocation, as its primary allocation or assigned to it.
@@ -90,14 +81,7 @@ pub async fn allocation_unavailability(
     if allocation_assigned_to_another_server(allocation, except_server_id).await? {
         return Ok(Some("The selected allocation is already assigned to another server."));
     }
-    let mut reserved = ServerTransfer::query().filter(
-        ServerTransfer::target_allocation_id.eq(allocation.id)
-            & ServerTransfer::status.is_in(ServerTransfer::ACTIVE_STATUSES),
-    );
-    if let Some(except) = except_server_id {
-        reserved = reserved.filter(ServerTransfer::server_id.ne(except));
-    }
-    if reserved.exists().await? {
+    if server_management::reserved_by_transfer(allocation.id, except_server_id).await? {
         return Ok(Some(
             "The selected allocation is reserved for an in-progress server transfer.",
         ));
@@ -149,7 +133,7 @@ pub async fn initiate(
         }
 
         let target_node = Node::find_or_fail(target_node_id).await?;
-        if !node_is_online(&target_node) {
+        if !node_online(&target_node) {
             laravel::abort!(422, "The target node is not online.");
         }
         if target_node.daemon_uuid.as_deref().is_none_or(str::is_empty) || !has_callback_token(&target_node).await? {
@@ -660,7 +644,7 @@ async fn initiate_transfer_to_target(transfer_id: i64) -> laravel::Result<()> {
             .await?;
             return Ok(Err(true));
         };
-        let Some(target_node) = target_node.filter(node_is_online) else {
+        let Some(target_node) = target_node.filter(node_online) else {
             fail_locked(&mut locked, Some(server), "The target node is not online.").await?;
             return Ok(Err(true));
         };
@@ -729,11 +713,8 @@ async fn initiate_transfer_to_target(transfer_id: i64) -> laravel::Result<()> {
     target_server.node_id = plan.target_node.id;
     target_server.allocation_id = Some(plan.target_allocation.id);
     target_server.status = "offline".to_owned();
-    let server_payload = match server_configuration::payload(&target_server).await? {
-        Ok(payload) => payload,
-        Err(message) => {
-            return abort_orchestration(&plan.transfer, message).await;
-        }
+    let Some(server_payload) = server_configuration::payload(&target_server).await? else {
+        return abort_orchestration(&plan.transfer, MISSING_PRIMARY_ALLOCATION).await;
     };
     let transfer_token = hex::encode(rand::random::<[u8; 32]>());
 
@@ -895,36 +876,21 @@ async fn cancel_nodes(transfer: &ServerTransfer, roles: &[NodeRole]) -> laravel:
 
 /// Pushes the moved server's configuration to its new daemon; best effort.
 async fn push_to_target_daemon(server: &Server) -> laravel::Result<()> {
-    let Some(node) = Node::find(server.node_id).await? else {
-        return Ok(());
-    };
-    let Ok(daemon) = DaemonClient::for_node(&node).await else {
-        return Ok(());
-    };
-    if let Ok(payload) = server_configuration::payload(server).await? {
-        let _ = daemon_api::sync_server(&daemon, payload, 10).await;
-    }
+    let _ = daemon::server::push(server, None).await;
 
     Ok(())
 }
 
 /// `None` once the source node holds nothing of the server, otherwise why the purge failed.
 async fn purge_from_source_node(source_node: &Node, server_id: i64) -> laravel::Result<Option<String>> {
-    let daemon = match DaemonClient::for_node(source_node).await {
-        Ok(daemon) => daemon,
-        Err(DaemonError::Other(error)) => return Err(error),
-        Err(_) => {
-            return Ok(Some(
-                "The source node is not configured for daemon communication.".to_owned(),
-            ));
-        }
-    };
-
-    match daemon_api::delete_server(&daemon, server_id).await {
-        Ok(response) if daemon_api::volume_was_purged(&response) => Ok(None),
+    match daemon::admin::delete_server_from_node(source_node, server_id).await {
+        Ok(response) if daemon::admin::volume_was_purged(&response) => Ok(None),
         Ok(_) => Ok(Some(
             "The source node runs an older skyportd that keeps server files on deletion. Update skyportd there; the cleanup is retried automatically."
                 .to_owned(),
+        )),
+        Err(DaemonError::NotConfigured | DaemonError::InvalidUrl(_)) => Ok(Some(
+            "The source node is not configured for daemon communication.".to_owned(),
         )),
         Err(error @ DaemonError::Rejected(_)) => {
             let status = error.response().map(|response| response.status().as_u16()).unwrap_or(0);

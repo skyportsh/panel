@@ -39,7 +39,6 @@ pub use passkey::{Passkey, PasskeyFactory};
 pub use server::{Server, ServerFactory};
 pub use server_database::{ServerDatabase, ServerDatabaseFactory};
 pub use server_transfer::{ServerTransfer, ServerTransferFactory};
-pub use server_user::AVAILABLE_PERMISSIONS as SERVER_USER_PERMISSIONS;
 pub use server_user::{ServerUser, ServerUserFactory};
 pub use user::{User, UserFactory};
 pub use user_activity::{UserActivity, UserActivityFactory};

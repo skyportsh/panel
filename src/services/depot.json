@@ -1,0 +1,692 @@
+{
+    "source_url": "https://github.com/skyportsh/depot",
+    "categories": [
+        {
+            "key": "minecraft",
+            "label": "Minecraft",
+            "description": "Vanilla, modded and proxy Java Minecraft servers."
+        },
+        {
+            "key": "game",
+            "label": "Games",
+            "description": "Dedicated game servers running on the depot images."
+        },
+        {
+            "key": "runtime",
+            "label": "Runtimes",
+            "description": "Generic language runtimes for custom workloads."
+        }
+    ],
+    "items": [
+        {
+            "key": "minecraft-vanilla",
+            "category": "minecraft",
+            "icon": "cube",
+            "name": "Minecraft: Vanilla",
+            "author": "skyport",
+            "description": "Official Mojang Minecraft Java server. Latest release by default; pick any version.",
+            "startup": "java -Xms128M -Xmx{{SERVER_MEMORY}}M -Dterminal.jline=false -Dterminal.ansi=true -jar {{SERVER_JARFILE}}",
+            "docker_images": {
+                "Java 25": "ghcr.io/skyportsh/images:java_25",
+                "Java 21": "ghcr.io/skyportsh/images:java_21",
+                "Java 17": "ghcr.io/skyportsh/images:java_17"
+            },
+            "features": [
+                "eula"
+            ],
+            "config_files": "{\"server.properties\":{\"parser\":\"properties\",\"find\":{\"server-ip\":\"0.0.0.0\",\"server-port\":\"{{server.build.default.port}}\",\"query.port\":\"{{server.build.default.port}}\"}}}",
+            "config_startup": "{\"done\":\")! For help, type\"}",
+            "config_logs": "{}",
+            "config_stop": "stop",
+            "install_container": "ghcr.io/skyportsh/installers:debian",
+            "install_entrypoint": "bash",
+            "install_script": "#!/bin/bash\nset -eo pipefail\n\napt update\napt install -y curl jq\n\ncd /mnt/server\n\nif [ -z \"${MINECRAFT_VERSION}\" ] || [ \"${MINECRAFT_VERSION}\" == \"latest\" ]; then\n    MINECRAFT_VERSION=$(curl -fsSL https://launchermeta.mojang.com/mc/game/version_manifest.json | jq -r '.latest.release')\nfi\n\nMANIFEST_URL=$(curl -fsSL https://launchermeta.mojang.com/mc/game/version_manifest.json | jq -r --arg V \"${MINECRAFT_VERSION}\" '.versions[] | select(.id==$V) | .url')\n\nif [ -z \"${MANIFEST_URL}\" ] || [ \"${MANIFEST_URL}\" == \"null\" ]; then\n    echo \"Could not resolve Minecraft version ${MINECRAFT_VERSION}.\"\n    exit 1\nfi\n\nVERSION_JSON=$(curl -fsSL \"${MANIFEST_URL}\")\nDOWNLOAD_URL=$(echo \"${VERSION_JSON}\" | jq -r '.downloads.server.url // empty')\nEXPECTED_SHA1=$(echo \"${VERSION_JSON}\" | jq -r '.downloads.server.sha1 // empty')\n\nif [[ ! \"${DOWNLOAD_URL}\" =~ ^https:// ]] || [[ ! \"${EXPECTED_SHA1}\" =~ ^[0-9a-f]{40}$ ]]; then\n    echo \"Minecraft ${MINECRAFT_VERSION} has no verifiable server download.\"\n    exit 1\nfi\n\ncurl -fsSL -o \"${SERVER_JARFILE}\" \"${DOWNLOAD_URL}\"\n\n# Mojang publishes the server jar's SHA-1 in the version manifest\n# (launchermeta), separately from the jar host (piston-data).\nif ! echo \"${EXPECTED_SHA1}  ${SERVER_JARFILE}\" | sha1sum -c -; then\n    echo \"Checksum mismatch for the Minecraft server jar; aborting.\"\n    rm -f \"${SERVER_JARFILE}\"\n    exit 1\nfi\n\necho \"eula=true\" > eula.txt",
+            "variables": [
+                {
+                    "name": "Server Jar File",
+                    "description": "Filename the server jar is saved to.",
+                    "env_variable": "SERVER_JARFILE",
+                    "default_value": "server.jar",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|regex:/^([\\w\\d._-]+)(\\.jar)$/",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Minecraft Version",
+                    "description": "Vanilla version to install. Use \"latest\" for the newest release.",
+                    "env_variable": "MINECRAFT_VERSION",
+                    "default_value": "latest",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|string|max:32",
+                    "field_type": "text"
+                }
+            ]
+        },
+        {
+            "key": "minecraft-paper",
+            "category": "minecraft",
+            "icon": "leaf",
+            "name": "Minecraft: Paper",
+            "author": "skyport",
+            "description": "High-performance Spigot fork with plugin support and aggressive optimisations.",
+            "startup": "java -Xms128M -Xmx{{SERVER_MEMORY}}M -Dterminal.jline=false -Dterminal.ansi=true -jar {{SERVER_JARFILE}}",
+            "docker_images": {
+                "Java 25": "ghcr.io/skyportsh/images:java_25",
+                "Java 21": "ghcr.io/skyportsh/images:java_21",
+                "Java 17": "ghcr.io/skyportsh/images:java_17"
+            },
+            "features": [
+                "eula"
+            ],
+            "config_files": "{\"server.properties\":{\"parser\":\"properties\",\"find\":{\"server-ip\":\"0.0.0.0\",\"server-port\":\"{{server.build.default.port}}\",\"query.port\":\"{{server.build.default.port}}\"}}}",
+            "config_startup": "{\"done\":\")! For help, type\"}",
+            "config_logs": "{}",
+            "config_stop": "stop",
+            "install_container": "ghcr.io/skyportsh/installers:debian",
+            "install_entrypoint": "bash",
+            "install_script": "#!/bin/bash\nset -eo pipefail\n\napt update\napt install -y curl jq\n\ncd /mnt/server\n\nAPI=\"https://fill.papermc.io/v3/projects/paper\"\n\nif [ -z \"${MINECRAFT_VERSION}\" ] || [ \"${MINECRAFT_VERSION}\" == \"latest\" ]; then\n    # Newest stable version (skip release candidates and pre-releases).\n    MINECRAFT_VERSION=$(curl -fsSL \"${API}\" | jq -r '[.versions[][] | select(test(\"-(rc|pre|snapshot)\") | not)] | .[0]')\nfi\n\nif [ -z \"${BUILD_NUMBER}\" ] || [ \"${BUILD_NUMBER}\" == \"latest\" ]; then\n    # Newest stable build of that version.\n    BUILD_JSON=$(curl -fsSL \"${API}/versions/${MINECRAFT_VERSION}/builds\" | jq -c '[.[] | select(.channel == \"STABLE\")] | .[0]')\nelse\n    BUILD_JSON=$(curl -fsSL \"${API}/versions/${MINECRAFT_VERSION}/builds/${BUILD_NUMBER}\")\nfi\n\nDOWNLOAD_URL=$(echo \"${BUILD_JSON}\" | jq -r '.downloads[\"server:default\"].url')\nEXPECTED_SHA256=$(echo \"${BUILD_JSON}\" | jq -r '.downloads[\"server:default\"].checksums.sha256')\n\nif [ -z \"${DOWNLOAD_URL}\" ] || [ \"${DOWNLOAD_URL}\" == \"null\" ]; then\n    echo \"Could not resolve a Paper download for version ${MINECRAFT_VERSION} (build ${BUILD_NUMBER:-latest}).\"\n    exit 1\nfi\n\ncurl -fsSL -o \"${SERVER_JARFILE}\" \"${DOWNLOAD_URL}\"\n\nif ! echo \"${EXPECTED_SHA256}  ${SERVER_JARFILE}\" | sha256sum -c -; then\n    echo \"Checksum mismatch for the downloaded Paper jar.\"\n    rm -f \"${SERVER_JARFILE}\"\n    exit 1\nfi\n\necho \"eula=true\" > eula.txt",
+            "variables": [
+                {
+                    "name": "Server Jar File",
+                    "description": "Filename the Paper jar is saved to.",
+                    "env_variable": "SERVER_JARFILE",
+                    "default_value": "server.jar",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|regex:/^([\\w\\d._-]+)(\\.jar)$/",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Minecraft Version",
+                    "description": "Paper Minecraft version. Use \"latest\" for the newest available.",
+                    "env_variable": "MINECRAFT_VERSION",
+                    "default_value": "latest",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|string|max:32",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Build Number",
+                    "description": "Specific Paper build number, or \"latest\".",
+                    "env_variable": "BUILD_NUMBER",
+                    "default_value": "latest",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|string|max:32",
+                    "field_type": "text"
+                }
+            ]
+        },
+        {
+            "key": "minecraft-forge",
+            "category": "minecraft",
+            "icon": "hammer",
+            "name": "Minecraft: Forge",
+            "author": "skyport",
+            "description": "Forge mod-loader server. Drop mods into /mods after install.",
+            "startup": "java -Xms128M -Xmx{{SERVER_MEMORY}}M -Dterminal.jline=false -Dterminal.ansi=true @user_jvm_args.txt @libraries/net/minecraftforge/forge/{{MINECRAFT_VERSION}}-{{FORGE_VERSION}}/unix_args.txt nogui",
+            "docker_images": {
+                "Java 21": "ghcr.io/skyportsh/images:java_21",
+                "Java 17": "ghcr.io/skyportsh/images:java_17"
+            },
+            "features": [
+                "eula"
+            ],
+            "config_files": "{\"server.properties\":{\"parser\":\"properties\",\"find\":{\"server-ip\":\"0.0.0.0\",\"server-port\":\"{{server.build.default.port}}\",\"query.port\":\"{{server.build.default.port}}\"}}}",
+            "config_startup": "{\"done\":\")! For help, type\"}",
+            "config_logs": "{}",
+            "config_stop": "stop",
+            "install_container": "ghcr.io/skyportsh/installers:debian",
+            "install_entrypoint": "bash",
+            "install_script": "#!/bin/bash\nset -eo pipefail\n\napt update\napt install -y curl jq openjdk-21-jre-headless\n\ncd /mnt/server\n\nINSTALLER_URL=\"https://maven.minecraftforge.net/net/minecraftforge/forge/${MINECRAFT_VERSION}-${FORGE_VERSION}/forge-${MINECRAFT_VERSION}-${FORGE_VERSION}-installer.jar\"\ncurl -fsSL -o forge-installer.jar \"${INSTALLER_URL}\"\n\n# Forge publishes no hash outside its Maven, so verify against the Maven\n# .sha1 sidecar; this catches corrupted or swapped downloads but not a\n# compromise of maven.minecraftforge.net itself.\nEXPECTED_SHA1=$(curl -fsSL \"${INSTALLER_URL}.sha1\" | tr -d '[:space:]')\n\nif [[ ! \"${EXPECTED_SHA1}\" =~ ^[0-9a-f]{40}$ ]] || ! echo \"${EXPECTED_SHA1}  forge-installer.jar\" | sha1sum -c -; then\n    echo \"Checksum verification failed for the Forge installer; aborting.\"\n    rm -f forge-installer.jar\n    exit 1\nfi\n\njava -jar forge-installer.jar --installServer\nrm -f forge-installer.jar forge-installer.jar.log\necho \"eula=true\" > eula.txt",
+            "variables": [
+                {
+                    "name": "Minecraft Version",
+                    "description": "Minecraft base version (e.g. 1.20.1).",
+                    "env_variable": "MINECRAFT_VERSION",
+                    "default_value": "1.20.1",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|string|max:32",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Forge Version",
+                    "description": "Forge build for the selected Minecraft version (e.g. 47.2.20).",
+                    "env_variable": "FORGE_VERSION",
+                    "default_value": "47.2.20",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|string|max:32",
+                    "field_type": "text"
+                }
+            ]
+        },
+        {
+            "key": "minecraft-fabric",
+            "category": "minecraft",
+            "icon": "puzzle",
+            "name": "Minecraft: Fabric",
+            "author": "skyport",
+            "description": "Lightweight Fabric mod-loader server. Drop mods into /mods after install.",
+            "startup": "java -Xms128M -Xmx{{SERVER_MEMORY}}M -Dterminal.jline=false -Dterminal.ansi=true -jar {{SERVER_JARFILE}} nogui",
+            "docker_images": {
+                "Java 25": "ghcr.io/skyportsh/images:java_25",
+                "Java 21": "ghcr.io/skyportsh/images:java_21",
+                "Java 17": "ghcr.io/skyportsh/images:java_17"
+            },
+            "features": [
+                "eula"
+            ],
+            "config_files": "{\"server.properties\":{\"parser\":\"properties\",\"find\":{\"server-ip\":\"0.0.0.0\",\"server-port\":\"{{server.build.default.port}}\",\"query.port\":\"{{server.build.default.port}}\"}}}",
+            "config_startup": "{\"done\":\")! For help, type\"}",
+            "config_logs": "{}",
+            "config_stop": "stop",
+            "install_container": "ghcr.io/skyportsh/installers:debian",
+            "install_entrypoint": "bash",
+            "install_script": "#!/bin/bash\nset -euo pipefail\n\napt update\napt install -y curl jq\n\ncd /mnt/server\n\nAPI=\"https://meta.fabricmc.net/v2/versions\"\nMINECRAFT_VERSION=\"${MINECRAFT_VERSION:-latest}\"\nLOADER_VERSION=\"${LOADER_VERSION:-latest}\"\n\n# Newest stable entry of a Fabric meta listing.\nlatest_stable() {\n    curl -fsSL \"${API}/$1\" | jq -r 'map(select(.stable))[0].version'\n}\n\nif [ \"${MINECRAFT_VERSION}\" == \"latest\" ]; then\n    MINECRAFT_VERSION=$(latest_stable game)\nfi\n\nif [ \"${LOADER_VERSION}\" == \"latest\" ]; then\n    LOADER_VERSION=$(latest_stable loader)\nfi\n\nINSTALLER_VERSION=$(latest_stable installer)\n\necho \"Installing Fabric ${LOADER_VERSION} for Minecraft ${MINECRAFT_VERSION}.\"\n# The Fabric server launcher is generated on demand by meta.fabricmc.net and\n# has no published checksum, so it can only be fetched over HTTPS with --fail.\n# The launcher verifies the Mojang server jar it downloads on first start.\ncurl -fsSL -o \"${SERVER_JARFILE}\" \"${API}/loader/${MINECRAFT_VERSION}/${LOADER_VERSION}/${INSTALLER_VERSION}/server/jar\"\n\nmkdir -p mods\necho \"eula=true\" > eula.txt",
+            "variables": [
+                {
+                    "name": "Server Jar File",
+                    "description": "Filename the Fabric jar is saved to.",
+                    "env_variable": "SERVER_JARFILE",
+                    "default_value": "server.jar",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|regex:/^([\\w\\d._-]+)(\\.jar)$/",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Minecraft Version",
+                    "description": "Minecraft version. Use \"latest\" for the newest release.",
+                    "env_variable": "MINECRAFT_VERSION",
+                    "default_value": "latest",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|regex:/^[\\w.+-]+$/|max:32",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Loader Version",
+                    "description": "Fabric loader version, or \"latest\".",
+                    "env_variable": "LOADER_VERSION",
+                    "default_value": "latest",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|regex:/^[\\w.+-]+$/|max:32",
+                    "field_type": "text"
+                }
+            ]
+        },
+        {
+            "key": "minecraft-neoforge",
+            "category": "minecraft",
+            "icon": "hammer",
+            "name": "Minecraft: NeoForge",
+            "author": "skyport",
+            "description": "NeoForge mod-loader server for Minecraft 1.20.2 and newer. Drop mods into /mods after install.",
+            "startup": "java -Xms128M -Xmx{{SERVER_MEMORY}}M -Dterminal.jline=false -Dterminal.ansi=true @user_jvm_args.txt @unix_args.txt nogui",
+            "docker_images": {
+                "Java 25": "ghcr.io/skyportsh/images:java_25",
+                "Java 21": "ghcr.io/skyportsh/images:java_21",
+                "Java 17": "ghcr.io/skyportsh/images:java_17"
+            },
+            "features": [
+                "eula"
+            ],
+            "config_files": "{\"server.properties\":{\"parser\":\"properties\",\"find\":{\"server-ip\":\"0.0.0.0\",\"server-port\":\"{{server.build.default.port}}\",\"query.port\":\"{{server.build.default.port}}\"}}}",
+            "config_startup": "{\"done\":\")! For help, type\"}",
+            "config_logs": "{}",
+            "config_stop": "stop",
+            "install_container": "ghcr.io/skyportsh/installers:debian",
+            "install_entrypoint": "bash",
+            "install_script": "#!/bin/bash\nset -euo pipefail\n\napt update\napt install -y curl jq tar\n\ncd /mnt/server\n\nMAVEN=\"https://maven.neoforged.net\"\nMINECRAFT_VERSION=\"${MINECRAFT_VERSION:-latest}\"\nNEOFORGE_VERSION=\"${NEOFORGE_VERSION:-latest}\"\n\nif [ \"${NEOFORGE_VERSION}\" == \"latest\" ]; then\n    # NeoForge versions start with the Minecraft version they target:\n    # 1.21.1 -> 21.1.x, 1.21 -> 21.0.x, 26.3 -> 26.3.0.x, 26.1.2 -> 26.1.2.x.\n    PREFIX=\"\"\n\n    if [ \"${MINECRAFT_VERSION}\" != \"latest\" ]; then\n        IFS=. read -r MAJOR MINOR PATCH <<< \"${MINECRAFT_VERSION}\"\n\n        if [ \"${MAJOR}\" == \"1\" ]; then\n            PREFIX=\"${MINOR}.${PATCH:-0}.\"\n        else\n            PREFIX=\"${MAJOR}.${MINOR}.${PATCH:-0}.\"\n        fi\n    fi\n\n    VERSIONS=$(curl -fsSL \"${MAVEN}/api/maven/versions/releases/net/neoforged/neoforge\" \\\n        | jq -r --arg prefix \"${PREFIX}\" '.versions[] | select(startswith($prefix) and (startswith(\"0.\") | not))')\n\n    # Newest release, or the newest beta when that version has no release yet.\n    NEOFORGE_VERSION=$(echo \"${VERSIONS}\" | grep -E '^[0-9.]+$' | sort -V | tail -n 1 || true)\n\n    if [ -z \"${NEOFORGE_VERSION}\" ]; then\n        NEOFORGE_VERSION=$(echo \"${VERSIONS}\" | grep -E '^[0-9.]+-beta$' | sort -V | tail -n 1 || true)\n    fi\nfi\n\nif [ -z \"${NEOFORGE_VERSION}\" ]; then\n    echo \"No NeoForge release found for Minecraft ${MINECRAFT_VERSION}.\"\n    exit 1\nfi\n\n# The installer runs on a temporary JRE matching the newest Minecraft requirement.\ncase \"$(uname -m)\" in\n    x86_64) JAVA_ARCH=\"x64\" ;;\n    aarch64 | arm64) JAVA_ARCH=\"aarch64\" ;;\n    *) echo \"Unsupported architecture: $(uname -m)\"; exit 1 ;;\nesac\n\n# Adoptium's API publishes the JRE archive's SHA-256 separately from the\n# GitHub release asset that hosts it.\nJRE_ASSET=$(curl -fsSL \"https://api.adoptium.net/v3/assets/latest/25/hotspot?architecture=${JAVA_ARCH}&image_type=jre&os=linux&vendor=eclipse\")\nJRE_URL=$(echo \"${JRE_ASSET}\" | jq -r '.[0].binary.package.link // empty')\nJRE_SHA256=$(echo \"${JRE_ASSET}\" | jq -r '.[0].binary.package.checksum // empty')\n\nif [[ ! \"${JRE_URL}\" =~ ^https:// ]] || [[ ! \"${JRE_SHA256}\" =~ ^[0-9a-f]{64}$ ]]; then\n    echo \"Could not resolve a verifiable Java runtime download.\"\n    exit 1\nfi\n\ncurl -fsSL -o /tmp/jre.tar.gz \"${JRE_URL}\"\n\nif ! echo \"${JRE_SHA256}  /tmp/jre.tar.gz\" | sha256sum -c -; then\n    echo \"Checksum mismatch for the Java runtime; aborting.\"\n    exit 1\nfi\n\nmkdir -p /tmp/jre\ntar -xzf /tmp/jre.tar.gz -C /tmp/jre --strip-components=1\nrm -f /tmp/jre.tar.gz\n\necho \"Installing NeoForge ${NEOFORGE_VERSION}.\"\nINSTALLER_URL=\"${MAVEN}/releases/net/neoforged/neoforge/${NEOFORGE_VERSION}/neoforge-${NEOFORGE_VERSION}-installer.jar\"\ncurl -fsSL -o neoforge-installer.jar \"${INSTALLER_URL}\"\n\n# NeoForge only publishes hashes as Maven sidecars on the same host, so this\n# guards against corrupted or swapped downloads, not a compromised Maven.\nEXPECTED_SHA256=$(curl -fsSL \"${INSTALLER_URL}.sha256\" | tr -d '[:space:]')\n\nif [[ ! \"${EXPECTED_SHA256}\" =~ ^[0-9a-f]{64}$ ]] || ! echo \"${EXPECTED_SHA256}  neoforge-installer.jar\" | sha256sum -c -; then\n    echo \"Checksum verification failed for the NeoForge installer; aborting.\"\n    rm -f neoforge-installer.jar\n    exit 1\nfi\n\n/tmp/jre/bin/java -jar neoforge-installer.jar --install-server .\n\n# A fixed path keeps the startup command independent from the installed version.\ncp \"libraries/net/neoforged/neoforge/${NEOFORGE_VERSION}/unix_args.txt\" unix_args.txt\nrm -f neoforge-installer.jar neoforge-installer.jar.log run.sh run.bat\n\ntouch user_jvm_args.txt\nmkdir -p mods\necho \"eula=true\" > eula.txt",
+            "variables": [
+                {
+                    "name": "Minecraft Version",
+                    "description": "Minecraft version (e.g. 1.21.1 or 26.3). Ignored when a NeoForge version is set.",
+                    "env_variable": "MINECRAFT_VERSION",
+                    "default_value": "latest",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|regex:/^[\\w.+-]+$/|max:32",
+                    "field_type": "text"
+                },
+                {
+                    "name": "NeoForge Version",
+                    "description": "Exact NeoForge version (e.g. 21.1.200), or \"latest\".",
+                    "env_variable": "NEOFORGE_VERSION",
+                    "default_value": "latest",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|regex:/^[\\w.+-]+$/|max:32",
+                    "field_type": "text"
+                }
+            ]
+        },
+        {
+            "key": "minecraft-velocity",
+            "category": "minecraft",
+            "icon": "network",
+            "name": "Minecraft: Velocity",
+            "author": "skyport",
+            "description": "Modern, high-performance Minecraft proxy from PaperMC. Configure backends in velocity.toml.",
+            "startup": "java -Xms128M -Xmx{{SERVER_MEMORY}}M -XX:+UseG1GC -XX:G1HeapRegionSize=4M -XX:+UnlockExperimentalVMOptions -XX:+ParallelRefProcEnabled -XX:MaxInlineLevel=15 -Dterminal.jline=false -Dterminal.ansi=true -jar {{SERVER_JARFILE}} --port {{SERVER_PORT}}",
+            "docker_images": {
+                "Java 25": "ghcr.io/skyportsh/images:java_25",
+                "Java 21": "ghcr.io/skyportsh/images:java_21",
+                "Java 17": "ghcr.io/skyportsh/images:java_17"
+            },
+            "features": [],
+            "config_files": "{}",
+            "config_startup": "{\"done\":\"Done (\"}",
+            "config_logs": "{}",
+            "config_stop": "shutdown",
+            "install_container": "ghcr.io/skyportsh/installers:debian",
+            "install_entrypoint": "bash",
+            "install_script": "#!/bin/bash\nset -euo pipefail\n\napt update\napt install -y curl jq\n\ncd /mnt/server\n\nAPI=\"https://fill.papermc.io/v3/projects/velocity\"\nVELOCITY_VERSION=\"${VELOCITY_VERSION:-latest}\"\nBUILD_NUMBER=\"${BUILD_NUMBER:-latest}\"\n\nif [ \"${VELOCITY_VERSION}\" == \"latest\" ]; then\n    # Newest version that is not a snapshot.\n    VELOCITY_VERSION=$(curl -fsSL \"${API}\" | jq -r '[.versions[][] | select(test(\"SNAPSHOT\") | not)] | .[0]')\nfi\n\nif [ \"${BUILD_NUMBER}\" == \"latest\" ]; then\n    # Newest stable build, or the newest build for versions without one.\n    BUILD_JSON=$(curl -fsSL \"${API}/versions/${VELOCITY_VERSION}/builds\" | jq -c 'map(select(.channel == \"STABLE\"))[0] // .[0]')\nelse\n    BUILD_JSON=$(curl -fsSL \"${API}/versions/${VELOCITY_VERSION}/builds/${BUILD_NUMBER}\")\nfi\n\nDOWNLOAD_URL=$(echo \"${BUILD_JSON}\" | jq -r '.downloads[\"server:default\"].url // empty')\nEXPECTED_SHA256=$(echo \"${BUILD_JSON}\" | jq -r '.downloads[\"server:default\"].checksums.sha256 // empty')\n\nif [ -z \"${DOWNLOAD_URL}\" ]; then\n    echo \"Could not resolve a Velocity download for version ${VELOCITY_VERSION} (build ${BUILD_NUMBER}).\"\n    exit 1\nfi\n\necho \"Installing Velocity ${VELOCITY_VERSION}.\"\ncurl -fsSL -o \"${SERVER_JARFILE}\" \"${DOWNLOAD_URL}\"\necho \"${EXPECTED_SHA256}  ${SERVER_JARFILE}\" | sha256sum -c -",
+            "variables": [
+                {
+                    "name": "Server Jar File",
+                    "description": "Filename the Velocity jar is saved to.",
+                    "env_variable": "SERVER_JARFILE",
+                    "default_value": "velocity.jar",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|regex:/^([\\w\\d._-]+)(\\.jar)$/",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Velocity Version",
+                    "description": "Velocity version, or \"latest\". Velocity 4 requires Java 25.",
+                    "env_variable": "VELOCITY_VERSION",
+                    "default_value": "latest",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|regex:/^[\\w.+-]+$/|max:32",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Build Number",
+                    "description": "Specific Velocity build number, or \"latest\".",
+                    "env_variable": "BUILD_NUMBER",
+                    "default_value": "latest",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|regex:/^[\\w.+-]+$/|max:32",
+                    "field_type": "text"
+                }
+            ]
+        },
+        {
+            "key": "minecraft-bungeecord",
+            "category": "minecraft",
+            "icon": "network",
+            "name": "Minecraft: BungeeCord",
+            "author": "skyport",
+            "description": "Classic SpigotMC proxy linking several Minecraft servers. Configure backends in config.yml.",
+            "startup": "java -Xms128M -Xmx{{SERVER_MEMORY}}M -Dterminal.jline=false -Dterminal.ansi=true -jar {{SERVER_JARFILE}}",
+            "docker_images": {
+                "Java 25": "ghcr.io/skyportsh/images:java_25",
+                "Java 21": "ghcr.io/skyportsh/images:java_21",
+                "Java 17": "ghcr.io/skyportsh/images:java_17"
+            },
+            "features": [],
+            "config_files": "{\"config.yml\":{\"parser\":\"file\",\"find\":{\"host:\":\"host: 0.0.0.0:{{server.build.default.port}}\",\"query_port:\":\"query_port: {{server.build.default.port}}\"}}}",
+            "config_startup": "{\"done\":\"Listening on \"}",
+            "config_logs": "{}",
+            "config_stop": "end",
+            "install_container": "ghcr.io/skyportsh/installers:debian",
+            "install_entrypoint": "bash",
+            "install_script": "#!/bin/bash\nset -euo pipefail\n\napt update\napt install -y curl\n\ncd /mnt/server\n\nBUNGEE_BUILD=\"${BUNGEE_BUILD:-latest}\"\n\nif [ \"${BUNGEE_BUILD}\" == \"latest\" ]; then\n    BUNGEE_BUILD=\"lastStableBuild\"\nfi\n\necho \"Installing BungeeCord (${BUNGEE_BUILD}).\"\n# BungeeCord is only distributed as a Jenkins artifact and its CI API is not\n# reachable for automated fingerprint lookups, so there is no upstream hash to\n# verify; the jar is fetched over HTTPS with --fail only.\ncurl -fsSL -o \"${SERVER_JARFILE}\" \"https://ci.md-5.net/job/BungeeCord/${BUNGEE_BUILD}/artifact/bootstrap/target/BungeeCord.jar\"\n\n# Seed the listener so the panel can bind it to the allocated port on boot.\n# BungeeCord fills in every other setting on its first start.\nif [ ! -f config.yml ]; then\n    cat > config.yml <<'YAML'\nlisteners:\n- host: 0.0.0.0:25577\n  query_port: 25577\nYAML\nfi",
+            "variables": [
+                {
+                    "name": "Server Jar File",
+                    "description": "Filename the BungeeCord jar is saved to.",
+                    "env_variable": "SERVER_JARFILE",
+                    "default_value": "bungeecord.jar",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|regex:/^([\\w\\d._-]+)(\\.jar)$/",
+                    "field_type": "text"
+                },
+                {
+                    "name": "BungeeCord Build",
+                    "description": "Jenkins build number, or \"latest\" for the last stable build.",
+                    "env_variable": "BUNGEE_BUILD",
+                    "default_value": "latest",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|regex:/^(latest|\\d+)$/",
+                    "field_type": "text"
+                }
+            ]
+        },
+        {
+            "key": "game-rust",
+            "category": "game",
+            "icon": "flame",
+            "name": "Rust",
+            "author": "skyport",
+            "description": "Facepunch Rust dedicated server, installed via SteamCMD.",
+            "startup": "./RustDedicated -batchmode +server.port {{SERVER_PORT}} +server.identity \"rust\" +rcon.port {{RCON_PORT}} +rcon.web true +server.hostname \"{{HOSTNAME}}\" +server.level \"{{LEVEL}}\" +server.description \"{{DESCRIPTION}}\" +server.url \"{{SERVER_URL}}\" +server.headerimage \"{{SERVER_IMG}}\" +server.maxplayers {{MAX_PLAYERS}} +rcon.password \"{{RCON_PASS}}\" +server.saveinterval {{SAVEINTERVAL}} +app.port {{APP_PORT}}",
+            "docker_images": {
+                "Rust": "ghcr.io/skyportsh/games:rust"
+            },
+            "features": [],
+            "config_files": "{}",
+            "config_startup": "{\"done\":\"Server startup complete\"}",
+            "config_logs": "{}",
+            "config_stop": "quit",
+            "install_container": "ghcr.io/skyportsh/installers:debian",
+            "install_entrypoint": "bash",
+            "install_script": "#!/bin/bash\nset -eo pipefail\n\napt update\napt install -y curl tar lib32gcc-s1\n\nmkdir -p /mnt/server/steamcmd\ncd /mnt/server/steamcmd\n# The SteamCMD bootstrap archive has no published checksum from Valve; it is fetched\n# over HTTPS with --fail, and SteamCMD then validates the game files it installs.\ncurl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz\n\n# SteamCMD often fails on its first run while self-updating or before appinfo is cached, so prime and retry.\n./steamcmd.sh +quit || true\nfor attempt in 1 2 3; do\n    if ./steamcmd.sh +@sSteamCmdForcePlatformType linux +force_install_dir /mnt/server +login anonymous +app_info_update 1 +app_update 258550 validate +quit; then\n        exit 0\n    fi\n    echo \"SteamCMD attempt ${attempt} failed.\"\n    sleep 3\ndone\nexit 1",
+            "variables": [
+                {
+                    "name": "Hostname",
+                    "description": "Server name shown in the in-game browser.",
+                    "env_variable": "HOSTNAME",
+                    "default_value": "A Skyport Rust Server",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|string|max:64",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Level",
+                    "description": "Map procedural generation seed/level.",
+                    "env_variable": "LEVEL",
+                    "default_value": "Procedural Map",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|string|max:64",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Max Players",
+                    "description": "Maximum players allowed online at once.",
+                    "env_variable": "MAX_PLAYERS",
+                    "default_value": "40",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|integer|min:1|max:512",
+                    "field_type": "text"
+                },
+                {
+                    "name": "RCON Password",
+                    "description": "Password for RCON access.",
+                    "env_variable": "RCON_PASS",
+                    "default_value": "CHANGEME",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|string|min:6|max:64",
+                    "field_type": "text"
+                },
+                {
+                    "name": "RCON Port",
+                    "description": "Port the RCON listener binds to.",
+                    "env_variable": "RCON_PORT",
+                    "default_value": "28016",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|integer|min:1024|max:65535",
+                    "field_type": "text"
+                },
+                {
+                    "name": "App Port",
+                    "description": "Rust+ companion app port.",
+                    "env_variable": "APP_PORT",
+                    "default_value": "28082",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|integer|min:1024|max:65535",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Save Interval",
+                    "description": "Seconds between automatic world saves.",
+                    "env_variable": "SAVEINTERVAL",
+                    "default_value": "300",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|integer|min:60|max:3600",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Description",
+                    "description": "Long-form description displayed in the server browser.",
+                    "env_variable": "DESCRIPTION",
+                    "default_value": "Powered by Skyport",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "nullable|string|max:255",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Server URL",
+                    "description": "Optional homepage URL.",
+                    "env_variable": "SERVER_URL",
+                    "default_value": "https://skyport.dev",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "nullable|url|max:255",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Header Image",
+                    "description": "URL to a 512x256 PNG header image.",
+                    "env_variable": "SERVER_IMG",
+                    "default_value": "",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "nullable|url|max:255",
+                    "field_type": "text"
+                }
+            ]
+        },
+        {
+            "key": "game-garrysmod",
+            "category": "game",
+            "icon": "puzzle",
+            "name": "Garry's Mod",
+            "author": "skyport",
+            "description": "Source-engine sandbox. Installs the Garry's Mod dedicated server (app 4020) via SteamCMD.",
+            "startup": "./srcds_run -game garrysmod -console -port {{SERVER_PORT}} +map {{SRCDS_MAP}} +maxplayers {{MAX_PLAYERS}} +gamemode {{GAMEMODE}} $( [ -z \"{{WORKSHOP_ID}}\" ] || printf %s \"+host_workshop_collection {{WORKSHOP_ID}}\" ) $( [ \"{{LUA_REFRESH}}\" == \"1\" ] || printf %s \"-disableluarefresh\" )",
+            "docker_images": {
+                "Source": "ghcr.io/skyportsh/games:source"
+            },
+            "features": [],
+            "config_files": "{}",
+            "config_startup": "{\"done\":\"VAC secure mode is activated\"}",
+            "config_logs": "{}",
+            "config_stop": "quit",
+            "install_container": "ghcr.io/skyportsh/installers:debian",
+            "install_entrypoint": "bash",
+            "install_script": "#!/bin/bash\nset -eo pipefail\n\napt update\napt install -y curl tar lib32gcc-s1 lib32stdc++6\n\nmkdir -p /mnt/server/steamcmd\ncd /mnt/server/steamcmd\n# The SteamCMD bootstrap archive has no published checksum from Valve; it is fetched\n# over HTTPS with --fail, and SteamCMD then validates the game files it installs.\ncurl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz\n\n# SteamCMD often fails on its first run while self-updating or before appinfo is cached, so prime and retry.\n./steamcmd.sh +quit || true\nfor attempt in 1 2 3; do\n    if ./steamcmd.sh +@sSteamCmdForcePlatformType linux +force_install_dir /mnt/server +login anonymous +app_info_update 1 +app_update 4020 validate +quit; then\n        exit 0\n    fi\n    echo \"SteamCMD attempt ${attempt} failed.\"\n    sleep 3\ndone\nexit 1",
+            "variables": [
+                {
+                    "name": "Map",
+                    "description": "Initial map to load.",
+                    "env_variable": "SRCDS_MAP",
+                    "default_value": "gm_construct",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|string|max:64",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Max Players",
+                    "description": "Maximum number of players.",
+                    "env_variable": "MAX_PLAYERS",
+                    "default_value": "32",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|integer|min:1|max:128",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Gamemode",
+                    "description": "Initial gamemode (sandbox, ttt, darkrp, …).",
+                    "env_variable": "GAMEMODE",
+                    "default_value": "sandbox",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|string|max:32",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Workshop Collection ID",
+                    "description": "Optional Steam Workshop collection ID to download and mount on startup.",
+                    "env_variable": "WORKSHOP_ID",
+                    "default_value": "",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "nullable|regex:/^\\d+$/|max:32",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Lua Auto-Refresh",
+                    "description": "Automatically reload modified Lua files on disk (1 = enabled, 0 = disabled).",
+                    "env_variable": "LUA_REFRESH",
+                    "default_value": "1",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|in:0,1",
+                    "field_type": "text"
+                }
+            ]
+        },
+        {
+            "key": "game-tf2",
+            "category": "game",
+            "icon": "crosshair",
+            "name": "Team Fortress 2",
+            "author": "skyport",
+            "description": "Team Fortress 2 dedicated server (app 232250) via SteamCMD.",
+            "startup": "./srcds_run -game tf -console -port {{SERVER_PORT}} +map {{SRCDS_MAP}} +maxplayers {{MAX_PLAYERS}}",
+            "docker_images": {
+                "Source": "ghcr.io/skyportsh/games:source"
+            },
+            "features": [],
+            "config_files": "{}",
+            "config_startup": "{\"done\":\"VAC secure mode is activated\"}",
+            "config_logs": "{}",
+            "config_stop": "quit",
+            "install_container": "ghcr.io/skyportsh/installers:debian",
+            "install_entrypoint": "bash",
+            "install_script": "#!/bin/bash\nset -eo pipefail\n\napt update\napt install -y curl tar lib32gcc-s1 lib32stdc++6\n\nmkdir -p /mnt/server/steamcmd\ncd /mnt/server/steamcmd\n# The SteamCMD bootstrap archive has no published checksum from Valve; it is fetched\n# over HTTPS with --fail, and SteamCMD then validates the game files it installs.\ncurl -fsSL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar -xz\n\n# SteamCMD often fails on its first run while self-updating or before appinfo is cached, so prime and retry.\n./steamcmd.sh +quit || true\nfor attempt in 1 2 3; do\n    if ./steamcmd.sh +@sSteamCmdForcePlatformType linux +force_install_dir /mnt/server +login anonymous +app_info_update 1 +app_update 232250 validate +quit; then\n        exit 0\n    fi\n    echo \"SteamCMD attempt ${attempt} failed.\"\n    sleep 3\ndone\nexit 1",
+            "variables": [
+                {
+                    "name": "Map",
+                    "description": "Initial map to load.",
+                    "env_variable": "SRCDS_MAP",
+                    "default_value": "cp_badlands",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|string|max:64",
+                    "field_type": "text"
+                },
+                {
+                    "name": "Max Players",
+                    "description": "Maximum number of players.",
+                    "env_variable": "MAX_PLAYERS",
+                    "default_value": "24",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|integer|min:1|max:64",
+                    "field_type": "text"
+                }
+            ]
+        },
+        {
+            "key": "game-hytale",
+            "category": "game",
+            "icon": "gem",
+            "name": "Hytale",
+            "author": "skyport",
+            "description": "Hytale runtime image scaffold. Drop your build into /mnt/server after install.",
+            "startup": "./start.sh",
+            "docker_images": {
+                "Hytale": "ghcr.io/skyportsh/games:hytale"
+            },
+            "features": [],
+            "config_files": "{}",
+            "config_startup": "{\"done\":\"Server ready\"}",
+            "config_logs": "{}",
+            "config_stop": "stop",
+            "install_container": "ghcr.io/skyportsh/installers:debian",
+            "install_entrypoint": "bash",
+            "install_script": "#!/bin/bash\nset -eo pipefail\n\ncd /mnt/server\ncat > start.sh <<'SH'\n#!/bin/bash\necho \"Hytale starter — drop your build into /mnt/server then customise this start.sh\"\nsleep infinity\nSH\nchmod +x start.sh",
+            "variables": []
+        },
+        {
+            "key": "runtime-nodejs",
+            "category": "runtime",
+            "icon": "terminal",
+            "name": "Node.js Generic",
+            "author": "skyport",
+            "description": "Generic Node.js runtime. Provide an entrypoint file and any deps your app needs.",
+            "startup": "/usr/local/bin/node /home/container/{{NODE_ENTRY}}",
+            "docker_images": {
+                "Node 20": "ghcr.io/skyportsh/images:nodejs_20",
+                "Node 18": "ghcr.io/skyportsh/images:nodejs_18"
+            },
+            "features": [],
+            "config_files": "{}",
+            "config_startup": "{\"done\":\"listening on\"}",
+            "config_logs": "{}",
+            "config_stop": "^C",
+            "install_container": "ghcr.io/skyportsh/installers:debian",
+            "install_entrypoint": "bash",
+            "install_script": "#!/bin/bash\nset -eo pipefail\n\ncd /mnt/server\ncat > index.js <<'JS'\nconst port = process.env.SERVER_PORT || 3000;\nconst http = require('http');\nhttp.createServer((req, res) => {\n    res.writeHead(200, { 'Content-Type': 'text/plain' });\n    res.end('Hello from Skyport Node.js generic\\n');\n}).listen(port, '0.0.0.0', () => console.log('listening on ' + port));\nJS",
+            "variables": [
+                {
+                    "name": "Entrypoint",
+                    "description": "JavaScript file to execute on start.",
+                    "env_variable": "NODE_ENTRY",
+                    "default_value": "index.js",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|string|max:128",
+                    "field_type": "text"
+                }
+            ]
+        },
+        {
+            "key": "runtime-python",
+            "category": "runtime",
+            "icon": "terminal",
+            "name": "Python Generic",
+            "author": "skyport",
+            "description": "Generic Python runtime. Provide a script and optional requirements.txt.",
+            "startup": "python3 /home/container/{{PY_ENTRY}}",
+            "docker_images": {
+                "Python 3.11": "ghcr.io/skyportsh/images:python_3.11",
+                "Python 3.10": "ghcr.io/skyportsh/images:python_3.10"
+            },
+            "features": [],
+            "config_files": "{}",
+            "config_startup": "{\"done\":\"Running on\"}",
+            "config_logs": "{}",
+            "config_stop": "^C",
+            "install_container": "ghcr.io/skyportsh/installers:debian",
+            "install_entrypoint": "bash",
+            "install_script": "#!/bin/bash\nset -eo pipefail\n\ncd /mnt/server\ncat > main.py <<'PY'\nimport os\nfrom http.server import BaseHTTPRequestHandler, HTTPServer\n\nclass Handler(BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(200)\n        self.end_headers()\n        self.wfile.write(b'Hello from Skyport Python generic\\n')\n\nport = int(os.environ.get('SERVER_PORT', '8000'))\nprint(f'Running on 0.0.0.0:{port}')\nHTTPServer(('0.0.0.0', port), Handler).serve_forever()\nPY",
+            "variables": [
+                {
+                    "name": "Entrypoint",
+                    "description": "Python file to execute on start.",
+                    "env_variable": "PY_ENTRY",
+                    "default_value": "main.py",
+                    "user_viewable": true,
+                    "user_editable": true,
+                    "rules": "required|string|max:128",
+                    "field_type": "text"
+                }
+            ]
+        }
+    ]
+}

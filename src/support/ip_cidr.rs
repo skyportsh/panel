@@ -153,4 +153,44 @@ mod tests {
         assert!(is_list_contained(&[], &[]));
         assert!(!is_list_contained(&list(&["10.0.0.1"]), &[]));
     }
+
+    #[test]
+    fn accepts_addresses_and_ranges() {
+        for value in [
+            "1.2.3.4",
+            "0.0.0.0/0",
+            "10.0.0.0/8",
+            "192.168.1.0/24",
+            "::1",
+            "2001:db8::/32",
+            "::/0",
+            "1.2.3.4/32",
+        ] {
+            assert!(is_valid(value), "{value}");
+        }
+    }
+
+    #[test]
+    fn rejects_everything_else() {
+        for value in [
+            "",
+            "not-an-ip",
+            "1.2.3",
+            "1.2.3.4/33",
+            "::1/129",
+            "1.2.3.4/",
+            "1.2.3.4/01",
+            "1.2.3.4/1/2",
+            "1.2.3.4/a",
+            "01.2.3.4",
+            "1.2.3.4 ",
+            "1.2.3.4/1000",
+            "example.com/24",
+            "010.0.0.1",
+            "fe80::1%eth0",
+        ] {
+            assert!(!is_valid(value), "{value}");
+        }
+        assert!(!is_valid(&format!("2001:db8:0:0:0:0:0:1/{}", "1".repeat(30))));
+    }
 }

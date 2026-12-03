@@ -4,10 +4,10 @@
 
 use std::collections::HashMap;
 
-use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
 use crate::models::{Allocation, Cargo, Node, Server};
+use crate::services::server_configuration::node_online;
 use crate::support::time::iso8601_opt;
 use crate::support::{cargo_runtime_image, server_power_state};
 
@@ -32,16 +32,6 @@ pub fn allocation_attributes(allocation: &Allocation, is_primary: Option<bool>) 
         attributes["is_primary"] = json!(is_primary);
     }
     attributes
-}
-
-/// `Node::isOnline`: a node that finished configuration and was seen in the last two minutes.
-pub fn node_is_online(node: &Node) -> bool {
-    if node.status == "draft" || node.status == "configured" {
-        return false;
-    }
-    let cutoff = (laravel::now() - 2.minutes()).timestamp();
-
-    node.last_seen_at.is_some_and(|seen| seen > cutoff)
 }
 
 /// The relations of a page of servers: the primary allocation always, the rest when included.
@@ -157,7 +147,7 @@ pub fn client_server_attributes(
             "name": node.name,
             "fqdn": node.fqdn,
             "sftp_port": node.sftp_port,
-            "online": node_is_online(node),
+            "online": node_online(node),
         });
     }
     if let Some(cargo) = relations

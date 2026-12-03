@@ -107,8 +107,11 @@ pub async fn show(server: Server, request: Request) -> laravel::Result<Response>
     }
 
     Ok(match server_configuration::payload(&server).await? {
-        Ok(payload) => Json(json!({ "server": payload })).into_response(),
+        Some(payload) => Json(json!({ "server": payload })).into_response(),
         // PHP lets the InvalidArgumentException surface as a 500.
-        Err(error) => message(StatusCode::INTERNAL_SERVER_ERROR, error),
+        None => message(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            server_configuration::MISSING_PRIMARY_ALLOCATION,
+        ),
     })
 }

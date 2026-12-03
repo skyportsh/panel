@@ -79,7 +79,11 @@ pub fn routes(route: &mut Router) {
         .middleware(throttle_client(ClientLimiter::Mutations))
         .group(|route| {
             route.get("/home", home::index);
+            super::client::routes(route);
         });
+
+    super::account::routes(route);
+    super::admin::routes(route);
 
     route.fallback(async || laravel::abort(404));
 }

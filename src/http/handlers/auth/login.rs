@@ -20,8 +20,7 @@ pub async fn create(session: Session) -> Response {
         props! {
             canResetPassword => true,
             canRegister => true,
-            // Passkeys aren't ported yet (docs/rust-port.md); PHP sends true.
-            canUsePasskeys => false,
+            canUsePasskeys => true,
             status => session.get::<String>("status"),
         },
     )

@@ -251,6 +251,21 @@ pub struct ApiKeyChanges {
     pub revoked: Option<bool>,
 }
 
+/// A key created from a form's changes: unset fields are empty, and it has no parent.
+impl From<ApiKeyChanges> for NewApiKey {
+    fn from(changes: ApiKeyChanges) -> Self {
+        Self {
+            name: changes.name.unwrap_or_default(),
+            permissions: changes.permissions.unwrap_or_default(),
+            parent_id: None,
+            allowed_ips: changes.allowed_ips.flatten(),
+            allowed_servers: changes.allowed_servers.flatten(),
+            rate_limit: changes.rate_limit.flatten(),
+            expires_at: changes.expires_at.flatten(),
+        }
+    }
+}
+
 /// Issues a key for `user`, returning it with its plain-text token, which is never stored. The
 /// inner error is why the settings were refused.
 pub async fn create(

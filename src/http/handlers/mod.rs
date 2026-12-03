@@ -2,8 +2,10 @@
 //! `auth` (Fortify's routes and passkey login), `settings` (the account pages), and later
 //! `admin`, `client` and `api`.
 
+pub mod admin;
 pub mod api;
 pub mod auth;
+pub mod client;
 pub mod daemon;
 pub mod home;
 pub mod settings;

@@ -1,6 +1,9 @@
 //! The account settings pages under `/settings` (the PHP panel's `Settings` controllers).
 
 pub mod activity;
+pub mod api_keys;
+pub mod passkey_credential;
+pub mod passkeys;
 pub mod profile;
 pub mod security;
 pub mod sessions;
