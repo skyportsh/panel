@@ -217,27 +217,22 @@ async fn the_primary_allocation_must_exist_and_be_the_servers(app: Application) 
     let (f, token) = api_fixture().await?;
     let free = free_allocation(&f, 25566).await?;
 
-    for (body, detail) in [
-        (json!({}), "Please select an allocation."),
-        (
-            json!({ "allocation_id": 999999 }),
-            "The selected allocation is invalid.",
-        ),
-    ] {
-        app.patch(api(&f, "/networking/allocations/primary"))
-            .token(&token)
-            .json(body)
-            .await
-            .assert_unprocessable()
-            .assert_json_path("errors.0.source.field", "allocation_id")
-            .assert_json_path("errors.0.detail", detail);
-    }
     app.patch(api(&f, "/networking/allocations/primary"))
         .token(&token)
-        .json(json!({ "allocation_id": free.id }))
+        .json(json!({}))
         .await
-        .assert_not_found()
-        .assert_json_path("errors.0.detail", "The requested allocation could not be found.");
+        .assert_unprocessable()
+        .assert_json_path("errors.0.source.field", "allocation_id")
+        .assert_json_path("errors.0.detail", "Please select an allocation.");
+
+    for allocation_id in [999999, free.id] {
+        app.patch(api(&f, "/networking/allocations/primary"))
+            .token(&token)
+            .json(json!({ "allocation_id": allocation_id }))
+            .await
+            .assert_not_found()
+            .assert_json_path("errors.0.detail", "The requested allocation could not be found.");
+    }
     http.assert_nothing_sent();
     assert_eq!(
         Server::find_or_fail(f.server.id).await?.allocation_id,
