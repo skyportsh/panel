@@ -16,6 +16,7 @@ This document is for whoever ports the next area. Read it top to bottom once, th
 - [Conventions](#conventions)
 - [Routes and Wayfinder](#routes-and-wayfinder)
 - [Authentication](#authentication)
+- [Console commands](#console-commands)
 - [Known gaps and differences](#known-gaps-and-differences)
 - [Porting the remaining areas](#porting-the-remaining-areas)
 - [Route checklist](#route-checklist)
@@ -126,7 +127,7 @@ with a comment there; anything else gets a test.
 src/
   app.rs                 Application builder: services, auth guard, routing, middleware stack
   config/                Config sections: database (PHP's DB_* variables), cors, skyport (panel settings)
-  console/               Console commands (`routes:parity`, `wayfinder:generate`)
+  console/               Console commands and the schedule (see "Console commands")
   drivers/               Session and cache stores over the PHP panel's tables
   http/
     handlers/            One module per PHP controller area: auth/*, settings/*, home
@@ -256,6 +257,54 @@ The Rust panel reimplements Fortify plus the panel's customisations:
 | Account deletion revokes reset tokens (24bd395) | `services/user_deletion.rs` |
 | CSP with a per-request nonce (22fcd65) and the other security headers | `middleware/headers.rs` |
 | Passkeys (WebAuthn): ES256/RS256 registration and sign-in, revoked on password reset | `services/passkeys.rs`, `handlers/auth/passkeys.rs`, `handlers/settings/passkeys.rs` |
+
+## Console commands
+
+PHP's Artisan commands are subcommands of the panel binary (`./target/release/skyport-panel
+<command>`, or `cargo run -q -- <command>` while developing; `skyport-panel list` shows them all).
+They live in `src/console/` and are tested in `tests/console_test.rs` and `tests/telemetry_test.rs`.
+
+| Command | PHP | Notes |
+| --- | --- | --- |
+| `user:create [--name=] [--email=] [--password=] [--admin]` | `CreateUser` | Asks for what's missing. The password is asked for with hidden input; `--password` still works for automation but warns that it lands in shell history and the process list (71f4ff2). Without `--admin` it asks whether the user is an administrator (no, with `--no-interaction`). Same rules as PHP (name, unique email, password of 8+ characters); the user is created verified and pending server invitations to the email are linked. |
+| `environment:setup [--url=] [--db-connection=sqlite] [--db-host= --db-port= --db-database= --db-username= --db-password=] [--cache= --queue= --session=]` | `EnvironmentSetup` | Writes the production values into `.env` (from `.env.example` when missing); the `DB_*` options are written only for `mysql`, as in PHP. Hardened like eae7d8b: a value with a line break or NUL byte is refused before anything is written, other values are quoted and escaped, and the file is made `0600`. |
+| `telemetry:report [--event=heartbeat\|install] [--dry-run]` | `TelemetryReport`, `TelemetryService` | See below. |
+| `routes:parity`, `wayfinder:generate` | - | Port tooling (see [Routes and Wayfinder](#routes-and-wayfinder)). |
+
+**A fresh install creates its first admin with `skyport-panel user:create`** (after `migrate`):
+
+```sh
+./target/release/skyport-panel migrate --force
+./target/release/skyport-panel user:create --name="Admin" --email=admin@example.com --admin
+```
+
+**Telemetry** (`src/console/telemetry/`) honours the same opt-outs as PHP:
+`SKYPORT_TELEMETRY_ENABLED` wins when set, otherwise the admin setting (on by default) decides;
+`SKYPORT_TELEMETRY_ENDPOINT` must be HTTPS (plain HTTP only on a loopback host) without
+credentials, query or fragment. Reports are anonymous (a SHA-256 of `APP_KEY` as instance ID, hashed
+node IDs, counts and driver names, no names, hosts, addresses or emails), errors are sanitised
+by a port of PHP's `sanitizeErrorMessage` (checked against PHP's own output in
+`tests/fixtures/telemetry/sanitizer.json`), requests don't follow redirects and are retried once
+after a connection failure or a 5xx only. `--dry-run` prints the payload without sending. Tests
+fake the HTTP client and refuse stray requests. Differences from PHP: `php_version` is sent as
+`null`, and the recent errors come from the newest `storage/logs/laravel*.log`, which is either
+PHP's Monolog file or the Rust panel's `daily` channel (text or JSON lines; Rust only writes log
+files with `LOG_CHANNEL` including `daily`).
+
+**Schedule**: `src/console/mod.rs` schedules `telemetry:report --event=heartbeat` daily, without
+overlapping (PHP's `routes/console.php`). As with PHP, run the scheduler from cron every minute:
+
+```cron
+* * * * * cd /path/to/panel && ./target/release/skyport-panel schedule:run >> /dev/null 2>&1
+```
+
+`without_overlapping` needs a cache store shared between processes (`CACHE_STORE=database`, as
+`environment:setup` writes).
+
+**Caveat:** `environment:setup` copies `.env.example`, which still carries PHP-only values the
+framework refuses at startup (`LOG_CHANNEL=stack`, `MAIL_MAILER=smtp`). Until `.env.example` is
+updated for the Rust panel, set `LOG_CHANNEL=stderr` (or `stderr,daily`) and a mailer the
+framework knows in the generated `.env`.
 
 ## Known gaps and differences
 
