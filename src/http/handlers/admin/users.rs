@@ -19,6 +19,14 @@ use crate::support::time::iso8601_opt;
 /// The session key that marks an impersonated session with the admin behind it.
 pub const IMPERSONATOR_KEY: &str = "impersonator_id";
 
+/// The session key that binds an impersonated session to the impersonating admin's
+/// `remember_token` so credential rotation invalidates active impersonation sessions.
+pub const IMPERSONATOR_TOKEN_KEY: &str = "impersonator_token";
+
+pub(crate) fn is_valid_impersonator(admin: &User, token: Option<&str>) -> bool {
+    admin.is_admin && !admin.is_suspended() && admin.remember_token.as_ref().map(|t| t.as_str()) == token
+}
+
 /// The guard's "remember me" cookie, which must not carry the admin's identity into an
 /// impersonated session.
 const REMEMBER_COOKIE: &str = "remember_web";
@@ -211,24 +219,29 @@ pub async fn impersonate(
     }
 
     let impersonator_id = acting.id;
+    let impersonator_token = acting.remember_token.as_ref().map(|token| token.as_str().to_owned());
     session.invalidate()?;
     auth.login(&target).await?;
     session.put(IMPERSONATOR_KEY, impersonator_id);
+    if let Some(token) = impersonator_token {
+        session.put(IMPERSONATOR_TOKEN_KEY, token);
+    }
     session.regenerate_token()?;
 
     Ok(inertia::location(path("home", &[]))?.without_cookie(REMEMBER_COOKIE))
 }
 
 /// Ends an impersonation and signs the admin back in, or signs out when the admin behind it is
-/// gone, demoted or suspended. Either way the impersonated user's remember token stays, so their
-/// own devices keep working.
+/// gone, demoted, suspended, or has rotated credentials. Either way the impersonated user's
+/// remember token stays, so their own devices keep working.
 pub async fn stop_impersonating(auth: Auth<User>, session: Session) -> laravel::Result<Response> {
     let Some(admin_id) = session.pull::<i64>(IMPERSONATOR_KEY) else {
         return Ok(redirect!(crate::http::handlers::home::index).into_response());
     };
+    let impersonator_token = session.pull::<String>(IMPERSONATOR_TOKEN_KEY);
 
     let admin = User::find(admin_id).await?;
-    let Some(admin) = admin.filter(|admin| admin.is_admin && !admin.is_suspended()) else {
+    let Some(admin) = admin.filter(|admin| is_valid_impersonator(admin, impersonator_token.as_deref())) else {
         session.invalidate()?;
         session.regenerate_token()?;
         return Ok(inertia::location(path("login", &[]))?.without_cookie(REMEMBER_COOKIE));
