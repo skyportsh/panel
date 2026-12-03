@@ -2052,7 +2052,10 @@ async fn the_source_ip_limit_blocks_credential_spraying(app: Application) -> lar
         .await
         .assert_too_many_requests()
         .assert_header_present("retry-after");
-    attempt(owner(&setup), "secret123", "198.51.100.7").await.assert_ok();
+    // Spoofing remote_ip in the body must not bypass the peer IP rate limit.
+    attempt(owner(&setup), "secret123", "198.51.100.7")
+        .await
+        .assert_too_many_requests();
 
     Ok(())
 }
