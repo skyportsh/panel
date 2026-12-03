@@ -105,6 +105,7 @@ pub fn routes(route: &mut Router) {
 
         route.get("/admin/settings", settings::index);
         route.patch("/admin/settings", settings::update);
+        route.post("/admin/settings/mail/test", settings::send_test_mail);
     });
 
     route.middleware(Authenticate).group(|route| {

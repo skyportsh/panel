@@ -1,0 +1,11 @@
+{% extends "laravel::mail.message" %}
+
+{% block content %}
+    <h1>Mail is working</h1>
+    <p>
+        This is a test email from {{ app_name }}. It was sent through the
+        <strong>{{ mailer }}</strong> mailer, so password resets and other emails from the panel
+        will reach your users the same way.
+    </p>
+    <p>You can ignore this email.</p>
+{% endblock %}

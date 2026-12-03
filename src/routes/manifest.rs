@@ -830,6 +830,14 @@ pub static ROUTES: &[RouteSpec] = &[
     },
     RouteSpec {
         area: Area::Admin,
+        name: "admin.settings.test-mail",
+        methods: &["POST"],
+        uri: "/admin/settings/mail/test",
+        action: "App\\Http\\Controllers\\Admin\\SettingsController@testMail",
+        bound: &[],
+    },
+    RouteSpec {
+        area: Area::Admin,
         name: "admin.stop-impersonating",
         methods: &["POST"],
         uri: "/admin/stop-impersonating",

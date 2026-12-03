@@ -25,6 +25,9 @@ pub const SFTP_IP_MODE_KEY: &str = "sftp_ip_mode";
 pub const SFTP_IP_MODE_NODE_HOST: &str = "node_host";
 pub const SFTP_IP_MODE_ALLOCATION_IP: &str = "allocation_ip";
 pub const THEME_KEY: &str = "theme";
+pub const TWO_FACTOR_REQUIREMENT_KEY: &str = "two_factor_requirement";
+/// Who must use two-factor authentication: nobody, administrators, or everyone.
+pub const TWO_FACTOR_REQUIREMENTS: [&str; 3] = ["none", "admins", "all"];
 
 pub const ANNOUNCEMENT_ICONS: [&str; 5] = ["megaphone", "bell", "info", "triangle-alert", "sparkles"];
 pub const SFTP_IP_MODES: [&str; 2] = [SFTP_IP_MODE_NODE_HOST, SFTP_IP_MODE_ALLOCATION_IP];
@@ -203,6 +206,24 @@ impl AppSettings {
         self.sftp_ip_mode() == SFTP_IP_MODE_ALLOCATION_IP
     }
 
+    /// One of [`TWO_FACTOR_REQUIREMENTS`]; `none` unless a valid value is stored.
+    pub fn two_factor_requirement(&self) -> &'static str {
+        match self.value(TWO_FACTOR_REQUIREMENT_KEY) {
+            Some("admins") => "admins",
+            Some("all") => "all",
+            _ => "none",
+        }
+    }
+
+    /// Whether an account (an administrator's or not) must have two-factor authentication.
+    pub fn requires_two_factor(&self, is_admin: bool) -> bool {
+        match self.two_factor_requirement() {
+            "all" => true,
+            "admins" => is_admin,
+            _ => false,
+        }
+    }
+
     pub fn theme(&self) -> String {
         self.value(THEME_KEY)
             .filter(|theme| is_valid_theme_id(theme))
@@ -292,6 +313,16 @@ pub async fn set_allocations_enabled(enabled: bool) -> laravel::Result<()> {
 
 pub async fn set_allocations_limit(limit: i64) -> laravel::Result<()> {
     put(ALLOCATIONS_LIMIT_KEY, limit.max(0).to_string()).await
+}
+
+pub async fn set_two_factor_requirement(requirement: &str) -> laravel::Result<()> {
+    if !TWO_FACTOR_REQUIREMENTS.contains(&requirement) {
+        return Err(laravel::Error::msg(format!(
+            "Invalid two-factor requirement [{requirement}]."
+        )));
+    }
+
+    put(TWO_FACTOR_REQUIREMENT_KEY, requirement).await
 }
 
 pub async fn set_sftp_ip_mode(mode: &str) -> laravel::Result<()> {
@@ -577,6 +608,27 @@ mod tests {
         assert_eq!(defaults.sftp_ip_mode(), SFTP_IP_MODE_NODE_HOST);
         assert!(!defaults.uses_allocation_ip_for_sftp());
         assert_eq!(defaults.theme(), DEFAULT_THEME);
+    }
+
+    #[test]
+    fn the_two_factor_requirement_covers_admins_or_everyone() {
+        let none = settings(&[]);
+        assert_eq!(none.two_factor_requirement(), "none");
+        assert!(!none.requires_two_factor(true));
+        assert!(!none.requires_two_factor(false));
+
+        let admins = settings(&[(TWO_FACTOR_REQUIREMENT_KEY, "admins")]);
+        assert_eq!(admins.two_factor_requirement(), "admins");
+        assert!(admins.requires_two_factor(true));
+        assert!(!admins.requires_two_factor(false));
+
+        let all = settings(&[(TWO_FACTOR_REQUIREMENT_KEY, "all")]);
+        assert_eq!(all.two_factor_requirement(), "all");
+        assert!(all.requires_two_factor(true));
+        assert!(all.requires_two_factor(false));
+
+        let unknown = settings(&[(TWO_FACTOR_REQUIREMENT_KEY, "everyone")]);
+        assert_eq!(unknown.two_factor_requirement(), "none");
     }
 
     #[test]

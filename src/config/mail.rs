@@ -22,6 +22,7 @@ use std::fmt;
 use std::str::FromStr;
 use std::time::Duration;
 
+use laravel::config::DriverSettings;
 use laravel::config::mail::{Mail, MailerConfig, Ses};
 use laravel::config::{self, Env};
 
@@ -52,6 +53,38 @@ fn mail(env: &Env) -> Mail {
     .add_mailer("failover", MailerConfig::failover(["smtp", "log"]));
 
     mail
+}
+
+/// What the admin settings page shows of the mail setup. Never the password, only whether one is
+/// set.
+pub fn summary(mail: &Mail) -> serde_json::Value {
+    let smtp = match mail.mailers.get("smtp") {
+        Some(MailerConfig::Custom(mailer)) => {
+            DriverSettings::downcast::<SmtpSettings>(mailer.settings.as_ref(), "smtp").ok()
+        }
+        _ => None,
+    };
+    let uses_smtp = matches!(mail.default.as_str(), "smtp" | "failover");
+
+    serde_json::json!({
+        "mailer": mail.default,
+        "delivers": !matches!(mail.default.as_str(), "log" | "array"),
+        "from_address": mail.from.email(),
+        "from_name": mail.from.name(),
+        "smtp": smtp.filter(|_| uses_smtp).map(|smtp| serde_json::json!({
+            "host": smtp.host,
+            "port": smtp.port,
+            "security": match smtp.security {
+                SmtpSecurity::Implicit => "TLS",
+                SmtpSecurity::StartTlsWhenOffered => "STARTTLS when offered",
+                SmtpSecurity::StartTlsRequired => "STARTTLS required",
+                SmtpSecurity::Plain => "None",
+            },
+            "username": smtp.username,
+            "password_set": smtp.password.as_deref().is_some_and(|password| !password.is_empty()),
+            "verify_peer": smtp.verify_peer,
+        })),
+    })
 }
 
 /// A supported `MAIL_MAILER` value, lowercased.

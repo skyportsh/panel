@@ -7,9 +7,13 @@ export const index = defineRoute<NoArgs, ['get', 'head']>(['get', 'head'], '/adm
 /** PATCH /admin/settings (App\Http\Controllers\Admin\SettingsController@update) */
 export const update = defineRoute<NoArgs, ['patch']>(['patch'], '/admin/settings', [])
 
+/** POST /admin/settings/mail/test (App\Http\Controllers\Admin\SettingsController@testMail) */
+export const testMail = defineRoute<NoArgs, ['post']>(['post'], '/admin/settings/mail/test', [])
+
 const settings = {
     index: index,
     update: update,
+    testMail: testMail,
 }
 
 export default settings
