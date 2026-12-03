@@ -13,6 +13,9 @@ export const bulkDestroy = defineRoute<NoArgs, ['delete']>(['delete'], '/admin/n
 /** DELETE /admin/nodes/{node} (App\Http\Controllers\Admin\NodesController@destroy) */
 export const destroy = defineRoute<WithArgs<{ node: BoundArg } | [node: BoundArg] | BoundArg>, ['delete']>(['delete'], '/admin/nodes/{node}', ['node'])
 
+/** GET /admin/nodes/{node} (App\Http\Controllers\Admin\NodesController@show) */
+export const show = defineRoute<WithArgs<{ node: BoundArg } | [node: BoundArg] | BoundArg>, ['get', 'head']>(['get', 'head'], '/admin/nodes/{node}', ['node'])
+
 /** PATCH /admin/nodes/{node} (App\Http\Controllers\Admin\NodesController@update) */
 export const update = defineRoute<WithArgs<{ node: BoundArg } | [node: BoundArg] | BoundArg>, ['patch']>(['patch'], '/admin/nodes/{node}', ['node'])
 
@@ -28,6 +31,6 @@ export const destroyAllocation = defineRoute<WithArgs<{ node: BoundArg, allocati
 /** POST /admin/nodes/{node}/configure-token (App\Http\Controllers\Admin\NodesController@generateConfigurationToken) */
 export const generateConfigurationToken = defineRoute<WithArgs<{ node: BoundArg } | [node: BoundArg] | BoundArg>, ['post']>(['post'], '/admin/nodes/{node}/configure-token', ['node'])
 
-const NodesController = { index, store, bulkDestroy, destroy, update, storeAllocation, bulkDestroyAllocations, destroyAllocation, generateConfigurationToken }
+const NodesController = { index, store, bulkDestroy, destroy, show, update, storeAllocation, bulkDestroyAllocations, destroyAllocation, generateConfigurationToken }
 
 export default NodesController

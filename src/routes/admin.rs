@@ -61,6 +61,7 @@ pub fn routes(route: &mut Router) {
             "/admin/nodes/{node}/allocations/{allocation}",
             nodes::destroy_allocation,
         );
+        route.get("/admin/nodes/{node}", nodes::show);
         route.patch("/admin/nodes/{node}", nodes::update);
         route.delete("/admin/nodes/bulk-destroy", nodes::bulk_destroy);
         route.delete("/admin/nodes/{node}", nodes::destroy);

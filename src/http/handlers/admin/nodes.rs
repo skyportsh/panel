@@ -9,11 +9,12 @@ use laravel::time::SignedDuration;
 use laravel::validation::{Rule, Rules, ValidatesRequest};
 use serde_json::{Value, json};
 
-use super::{ValidNodeFqdn, back_with_error, counted, search_term, success};
+use super::{ValidNodeFqdn, back_with_error, counted, search_term, success, success_leaving};
 use crate::daemon;
 use crate::models::{Allocation, Location, Node, Server, ServerTransfer};
+use crate::routes::path;
 use crate::services::node_allocation::{self, NewAllocations};
-use crate::services::node_configuration;
+use crate::services::{node_capacity, node_configuration};
 use crate::support::time::{iso8601, iso8601_opt};
 
 #[laravel::query]
@@ -109,7 +110,84 @@ fn resource(node: &Node) -> Value {
         "status": node.status,
         "updated_at": iso8601_opt(node.updated_at.as_ref()),
         "use_ssl": node.use_ssl,
+        "description": node.description,
+        "memory_mib": node.memory_mib,
+        "memory_overallocate": node.memory_overallocate,
+        "disk_mib": node.disk_mib,
+        "disk_overallocate": node.disk_overallocate,
+        "maintenance_mode": node.maintenance_mode,
     })
+}
+
+/// The tabs of a node's record page.
+const NODE_TABS: [&str; 6] = [
+    "overview",
+    "settings",
+    "allocations",
+    "configuration",
+    "servers",
+    "danger",
+];
+
+/// `GET /admin/nodes/{node}`: the node's record page, with its servers, what they're given against
+/// the node's limits, and the host facts from its last heartbeat.
+pub async fn show(node: Node, Query(query): Query<super::RecordTab>) -> laravel::Result<Response> {
+    let node = Node::query()
+        .with(Node::location)
+        .with(Node::allocations.with(Allocation::server))
+        .filter(Node::id.eq(node.id))
+        .first_or_fail()
+        .await?;
+    let servers = Server::query()
+        .with(Server::user)
+        .filter(Server::node_id.eq(node.id))
+        .order_by(Server::id.asc())
+        .get()
+        .await?;
+    let (memory_used, disk_used) = servers.iter().fold((0, 0), |(memory, disk), server| {
+        (memory + server.memory_mib, disk + server.disk_mib)
+    });
+    let server_rows: Vec<Value> = servers
+        .iter()
+        .map(|server| {
+            json!({
+                "id": server.id,
+                "name": server.name,
+                "status": server.status,
+                "memory_mib": server.memory_mib,
+                "disk_mib": server.disk_mib,
+                "cpu_limit": server.cpu_limit,
+                "owner": { "id": server.user.id, "name": server.user.name, "email": server.user.email },
+            })
+        })
+        .collect();
+    let locations: Vec<Value> = Location::query()
+        .order_by(Location::name.asc())
+        .get()
+        .await?
+        .iter()
+        .map(|location| json!({ "id": location.id, "name": location.name, "country": location.country }))
+        .collect();
+
+    let mut payload = resource(&node);
+    payload["system_info"] = node.system_info.clone().unwrap_or(Value::Null);
+
+    Ok(inertia::render(
+        "admin/nodes/show",
+        props! {
+            node => payload,
+            servers => server_rows,
+            usage => json!({
+                "memory_mib": memory_used,
+                "memory_ceiling": node_capacity::ceiling(node.memory_mib, node.memory_overallocate),
+                "disk_mib": disk_used,
+                "disk_ceiling": node_capacity::ceiling(node.disk_mib, node.disk_overallocate),
+            }),
+            locations => locations,
+            tab => super::record_tab(query.tab.as_deref(), &NODE_TABS),
+        },
+    )
+    .into_response())
 }
 
 /// `StoreNodeRequest`.
@@ -188,6 +266,23 @@ pub struct UpdateNode {
     )]
     sftp_port: i64,
     use_ssl: Option<bool>,
+    #[validate(max_length(1000))]
+    description: Option<String>,
+    #[validate(min_value(0).message("The memory limit must be 0 (unlimited) or more."))]
+    memory_mib: Option<i64>,
+    #[validate(
+        min_value(0).message("Memory overallocation must be between 0 and 1000%."),
+        max_value(1000).message("Memory overallocation must be between 0 and 1000%.")
+    )]
+    memory_overallocate: Option<i64>,
+    #[validate(min_value(0).message("The disk limit must be 0 (unlimited) or more."))]
+    disk_mib: Option<i64>,
+    #[validate(
+        min_value(0).message("Disk overallocation must be between 0 and 1000%."),
+        max_value(1000).message("Disk overallocation must be between 0 and 1000%.")
+    )]
+    disk_overallocate: Option<i64>,
+    maintenance_mode: Option<bool>,
 }
 
 impl ValidatesRequest for UpdateNode {
@@ -224,6 +319,15 @@ pub async fn update(mut node: Node, Valid(input): Valid<UpdateNode>) -> laravel:
         daemon_port: input.daemon_port,
         sftp_port: input.sftp_port,
         use_ssl: input.use_ssl.unwrap_or(false),
+        description: input
+            .description
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty()),
+        memory_mib: input.memory_mib.unwrap_or(target.memory_mib),
+        memory_overallocate: input.memory_overallocate.unwrap_or(target.memory_overallocate),
+        disk_mib: input.disk_mib.unwrap_or(target.disk_mib),
+        disk_overallocate: input.disk_overallocate.unwrap_or(target.disk_overallocate),
+        maintenance_mode: input.maintenance_mode.unwrap_or(target.maintenance_mode),
     })
     .await?;
     let node = Node::find_or_fail(node.id).await?;
@@ -249,7 +353,7 @@ pub async fn configure_token(mut node: Node) -> laravel::Result<Json<Value>> {
     })))
 }
 
-pub async fn destroy(node: Node) -> laravel::Result<Redirect> {
+pub async fn destroy(node: Node, request: Request) -> laravel::Result<Redirect> {
     if !delete_unused(&[node.id]).await? {
         return Ok(back_with_error(
             "node",
@@ -257,7 +361,12 @@ pub async fn destroy(node: Node) -> laravel::Result<Redirect> {
         ));
     }
 
-    Ok(success("Node deleted."))
+    Ok(success_leaving(
+        &request,
+        &path("admin.nodes.show", &[&node.id]),
+        &path("admin.nodes.index", &[]),
+        "Node deleted.",
+    ))
 }
 
 #[laravel::input]

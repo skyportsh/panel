@@ -614,6 +614,14 @@ pub static ROUTES: &[RouteSpec] = &[
     },
     RouteSpec {
         area: Area::Admin,
+        name: "admin.nodes.show",
+        methods: &["GET"],
+        uri: "/admin/nodes/{node}",
+        action: "App\\Http\\Controllers\\Admin\\NodesController@show",
+        bound: &["node"],
+    },
+    RouteSpec {
+        area: Area::Admin,
         name: "admin.nodes.update",
         methods: &["PATCH"],
         uri: "/admin/nodes/{node}",

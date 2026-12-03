@@ -17,6 +17,17 @@ pub mod users;
 use laravel::prelude::*;
 use laravel::validation::{Field, InvalidInput, RuleError, ValidationRule};
 
+/// The `?tab=` of an admin record page.
+#[laravel::query]
+pub struct RecordTab {
+    pub tab: Option<String>,
+}
+
+/// The requested tab when the page has it, else the first.
+pub fn record_tab(requested: Option<&str>, tabs: &[&str]) -> String {
+    requested.filter(|tab| tabs.contains(tab)).unwrap_or(tabs[0]).to_owned()
+}
+
 /// `Redirect::back()->with('success', ..)`.
 pub fn success(message: impl Into<String>) -> Redirect {
     Redirect::back().with("success", message.into())

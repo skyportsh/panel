@@ -10,6 +10,7 @@ pub mod cargo_definitions;
 pub mod database_provisioner;
 pub mod depot;
 pub mod node_allocation;
+pub mod node_capacity;
 pub mod node_configuration;
 pub mod node_heartbeat;
 pub mod openapi_specification;

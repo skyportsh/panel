@@ -10,7 +10,7 @@ use laravel::session::Session;
 use laravel::validation::{Rule, Rules, ValidatesRequest};
 use serde_json::{Value, json};
 
-use super::{back_with_error, counted, php_boolean, search_term, success, success_leaving};
+use super::{RecordTab, back_with_error, counted, php_boolean, record_tab, search_term, success, success_leaving};
 use crate::models::{Node, Server, User};
 use crate::routes::path;
 use crate::services::{api_keys, two_factor, user_deletion, user_sessions};
@@ -78,16 +78,6 @@ pub fn admin_user(user: &User) -> Value {
 
 /// The tabs of a user's record page.
 const USER_TABS: [&str; 4] = ["overview", "settings", "servers", "danger"];
-
-#[laravel::query]
-pub struct RecordTab {
-    tab: Option<String>,
-}
-
-/// The requested tab when the page has it, else the first.
-pub(crate) fn record_tab(requested: Option<&str>, tabs: &[&str]) -> String {
-    requested.filter(|tab| tabs.contains(tab)).unwrap_or(tabs[0]).to_owned()
-}
 
 /// `GET /admin/users/{user}`: the user's record page, with the servers they own.
 pub async fn show(target: User, Query(query): Query<RecordTab>) -> laravel::Result<Response> {

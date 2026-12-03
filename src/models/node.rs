@@ -24,6 +24,22 @@ pub struct Node {
     pub system_info: Option<serde_json::Value>,
     #[default]
     pub use_ssl: bool,
+    pub description: Option<String>,
+    /// The memory servers may be given, in MiB; 0 is unlimited.
+    #[default]
+    pub memory_mib: i64,
+    /// How far past `memory_mib` servers may go, in percent.
+    #[default]
+    pub memory_overallocate: i64,
+    /// The disk servers may be given, in MiB; 0 is unlimited.
+    #[default]
+    pub disk_mib: i64,
+    /// How far past `disk_mib` servers may go, in percent.
+    #[default]
+    pub disk_overallocate: i64,
+    /// Whether the node takes no new servers or transfers and its servers are closed to users.
+    #[default]
+    pub maintenance_mode: bool,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 
