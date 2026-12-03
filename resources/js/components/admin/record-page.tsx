@@ -128,7 +128,10 @@ export function RecordSection({
 }) {
     return (
         <section
-            className={cn('overflow-hidden rounded-lg bg-muted/40', className)}
+            className={cn(
+                'flex flex-col overflow-hidden rounded-lg bg-muted/40',
+                className,
+            )}
         >
             <div className="flex items-center justify-between gap-4 px-4 py-2.5">
                 <div className="min-w-0">
@@ -138,7 +141,7 @@ export function RecordSection({
                 </div>
                 {actions}
             </div>
-            <div className="rounded-lg border border-border/70 bg-background p-5">
+            <div className="flex-1 rounded-lg border border-border/70 bg-background p-5">
                 {description && (
                     <p className="mb-4 text-sm text-muted-foreground">
                         {description}

@@ -30,12 +30,14 @@ pub fn routes(route: &mut Router) {
         route.get("/admin/locations", locations::index);
         route.post("/admin/locations", locations::store);
         route.delete("/admin/locations/bulk-destroy", locations::bulk_destroy);
+        route.get("/admin/locations/{location}", locations::show);
         route.patch("/admin/locations/{location}", locations::update);
         route.delete("/admin/locations/{location}", locations::destroy);
 
         route.get("/admin/cargo", cargo::index);
         route.post("/admin/cargo", cargo::store);
         route.post("/admin/cargo/import", cargo::import);
+        route.get("/admin/cargo/{cargo}", cargo::show);
         route.patch("/admin/cargo/{cargo}", cargo::update);
         route.delete("/admin/cargo/bulk-destroy", cargo::bulk_destroy);
         route.delete("/admin/cargo/{cargo}", cargo::destroy);

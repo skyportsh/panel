@@ -470,6 +470,14 @@ pub static ROUTES: &[RouteSpec] = &[
     },
     RouteSpec {
         area: Area::Admin,
+        name: "admin.cargo.show",
+        methods: &["GET"],
+        uri: "/admin/cargo/{cargo}",
+        action: "App\\Http\\Controllers\\Admin\\CargoController@show",
+        bound: &["cargo"],
+    },
+    RouteSpec {
+        area: Area::Admin,
         name: "admin.cargo.update",
         methods: &["PATCH"],
         uri: "/admin/cargo/{cargo}",
@@ -547,6 +555,14 @@ pub static ROUTES: &[RouteSpec] = &[
         uri: "/admin/locations",
         action: "App\\Http\\Controllers\\Admin\\LocationsController@index",
         bound: &[],
+    },
+    RouteSpec {
+        area: Area::Admin,
+        name: "admin.locations.show",
+        methods: &["GET"],
+        uri: "/admin/locations/{location}",
+        action: "App\\Http\\Controllers\\Admin\\LocationsController@show",
+        bound: &["location"],
     },
     RouteSpec {
         area: Area::Admin,

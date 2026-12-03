@@ -7,8 +7,9 @@ use laravel::prelude::*;
 use laravel::validation::{Rule, Rules, ValidatesRequest};
 use serde_json::{Value, json};
 
-use super::{back_with_error, counted, search_term, success};
-use crate::models::{Location, Server, ServerTransfer};
+use super::{RecordTab, back_with_error, counted, record_tab, search_term, success, success_leaving};
+use crate::models::{Location, Node, Server, ServerTransfer};
+use crate::routes::path;
 use crate::support::time::iso8601_opt;
 
 #[laravel::query]
@@ -43,6 +44,53 @@ pub async fn index(Query(filters): Query<LocationFilters>) -> laravel::Result<Re
         props! {
             locations => locations,
             filters => json!({ "search": filters.search.clone().unwrap_or_default() }),
+        },
+    )
+    .into_response())
+}
+
+const LOCATION_TABS: [&str; 4] = ["overview", "settings", "nodes", "danger"];
+
+/// A location's page: its details and the nodes in it, with how many servers each runs.
+pub async fn show(location: Location, Query(query): Query<RecordTab>) -> laravel::Result<Response> {
+    let nodes = Node::query()
+        .filter(Node::location_id.eq(location.id))
+        .order_by(Node::name.asc())
+        .get()
+        .await?;
+    let node_ids: Vec<i64> = nodes.iter().map(|node| node.id).collect();
+    let servers = Server::query().filter(Server::node_id.is_in(node_ids)).get().await?;
+    let nodes: Vec<Value> = nodes
+        .iter()
+        .map(|node| {
+            let hosted = servers.iter().filter(|server| server.node_id == node.id);
+            json!({
+                "id": node.id,
+                "name": node.name,
+                "fqdn": node.fqdn,
+                "maintenance_mode": node.maintenance_mode,
+                "memory_mib": node.memory_mib,
+                "disk_mib": node.disk_mib,
+                "servers_count": hosted.clone().count(),
+                "memory_allocated_mib": hosted.map(|server| server.memory_mib).sum::<i64>(),
+            })
+        })
+        .collect();
+
+    Ok(inertia::render(
+        "admin/locations/show",
+        props! {
+            location => json!({
+                "id": location.id,
+                "name": location.name,
+                "country": location.country,
+                "nodes_count": nodes.len(),
+                "servers_count": servers.len(),
+                "created_at": iso8601_opt(location.created_at.as_ref()),
+                "updated_at": iso8601_opt(location.updated_at.as_ref()),
+            }),
+            nodes => nodes,
+            tab => record_tab(query.tab.as_deref(), &LOCATION_TABS),
         },
     )
     .into_response())
@@ -99,7 +147,7 @@ pub async fn update(mut location: Location, Valid(input): Valid<UpdateLocation>)
 }
 
 /// Deletes the location unless one of its nodes still has active servers or transfers.
-pub async fn destroy(location: Location) -> laravel::Result<Redirect> {
+pub async fn destroy(location: Location, request: Request) -> laravel::Result<Redirect> {
     if !delete_unused(&[location.id]).await? {
         return Ok(back_with_error(
             "location",
@@ -107,7 +155,12 @@ pub async fn destroy(location: Location) -> laravel::Result<Redirect> {
         ));
     }
 
-    Ok(success("Location deleted."))
+    Ok(success_leaving(
+        &request,
+        &path("admin.locations.show", &[&location.id]),
+        &path("admin.locations.index", &[]),
+        "Location deleted.",
+    ))
 }
 
 #[laravel::input]

@@ -16,9 +16,12 @@ export const importCargo = defineRoute<NoArgs, ['post']>(['post'], '/admin/cargo
 /** DELETE /admin/cargo/{cargo} (App\Http\Controllers\Admin\CargoController@destroy) */
 export const destroy = defineRoute<WithArgs<{ cargo: BoundArg } | [cargo: BoundArg] | BoundArg>, ['delete']>(['delete'], '/admin/cargo/{cargo}', ['cargo'])
 
+/** GET /admin/cargo/{cargo} (App\Http\Controllers\Admin\CargoController@show) */
+export const show = defineRoute<WithArgs<{ cargo: BoundArg } | [cargo: BoundArg] | BoundArg>, ['get', 'head']>(['get', 'head'], '/admin/cargo/{cargo}', ['cargo'])
+
 /** PATCH /admin/cargo/{cargo} (App\Http\Controllers\Admin\CargoController@update) */
 export const update = defineRoute<WithArgs<{ cargo: BoundArg } | [cargo: BoundArg] | BoundArg>, ['patch']>(['patch'], '/admin/cargo/{cargo}', ['cargo'])
 
-const CargoController = { index, store, bulkDestroy, importCargo, destroy, update }
+const CargoController = { index, store, bulkDestroy, importCargo, destroy, show, update }
 
 export default CargoController

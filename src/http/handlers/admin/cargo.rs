@@ -7,8 +7,9 @@ use laravel::routing::Params;
 use laravel::validation::InvalidInput;
 use serde_json::{Value, json};
 
-use super::{back_with_error, counted, search_term, success};
-use crate::models::{Cargo, Server};
+use super::{RecordTab, back_with_error, counted, record_tab, search_term, success, success_leaving};
+use crate::models::{Cargo, Node, Server};
+use crate::routes::path;
 use crate::services::cargo_definitions::{self, CompiledCargo, DefinitionError};
 use crate::services::depot;
 use crate::support::time::iso8601_opt;
@@ -41,6 +42,51 @@ pub async fn index(Query(filters): Query<CargoFilters>) -> laravel::Result<Respo
             cargo => cargo,
             filters => json!({ "search": filters.search.clone().unwrap_or_default() }),
             depot => depot::payload().await?,
+        },
+    )
+    .into_response())
+}
+
+const CARGO_TABS: [&str; 7] = [
+    "overview",
+    "configuration",
+    "variables",
+    "install",
+    "cargofile",
+    "servers",
+    "danger",
+];
+
+/// A cargo's page: its definition, laid out for editing, and the servers built from it.
+pub async fn show(cargo: Cargo, Query(query): Query<RecordTab>) -> laravel::Result<Response> {
+    let servers = Server::query()
+        .with(Server::user)
+        .filter(Server::cargo_id.eq(cargo.id))
+        .order_by(Server::id.asc())
+        .get()
+        .await?;
+    let node_ids: Vec<i64> = servers.iter().map(|server| server.node_id).collect();
+    let nodes = Node::query().filter(Node::id.is_in(node_ids)).get().await?;
+    let servers: Vec<Value> = servers
+        .iter()
+        .map(|server| {
+            json!({
+                "id": server.id,
+                "name": server.name,
+                "status": server.status,
+                "docker_image": server.docker_image,
+                "owner": { "id": server.user.id, "name": server.user.name },
+                "node": nodes.iter().find(|node| node.id == server.node_id).map(|node| node.name.clone()),
+            })
+        })
+        .collect();
+
+    Ok(inertia::render(
+        "admin/cargo/show",
+        props! {
+            cargo => resource(&cargo),
+            servers => servers,
+            tab => record_tab(query.tab.as_deref(), &CARGO_TABS),
         },
     )
     .into_response())
@@ -160,7 +206,7 @@ pub async fn update(mut cargo: Cargo, Valid(input): Valid<UpdateCargo>) -> larav
     Ok(success("Cargo updated."))
 }
 
-pub async fn destroy(cargo: Cargo) -> laravel::Result<Redirect> {
+pub async fn destroy(cargo: Cargo, request: Request) -> laravel::Result<Redirect> {
     if !delete_unused(&[cargo.id]).await? {
         return Ok(back_with_error(
             "cargo",
@@ -168,7 +214,12 @@ pub async fn destroy(cargo: Cargo) -> laravel::Result<Redirect> {
         ));
     }
 
-    Ok(success("Cargo deleted."))
+    Ok(success_leaving(
+        &request,
+        &path("admin.cargo.show", &[&cargo.id]),
+        &path("admin.cargo.index", &[]),
+        "Cargo deleted.",
+    ))
 }
 
 #[laravel::input]

@@ -203,6 +203,71 @@ async fn admins_can_bulk_delete_locations(app: Application) -> laravel::Result<(
     Ok(())
 }
 
+#[laravel::test]
+async fn admins_see_a_locations_record_page(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let location = Location::factory()
+        .state(|location, _| location.name("Frankfurt").country("Germany"))
+        .create()
+        .await?;
+    let location_id = location.id;
+    let node = Node::factory()
+        .state(move |node, _| node.location_id(location_id).maintenance_mode(true))
+        .create()
+        .await?;
+    let node_id = node.id;
+    let server = Server::factory()
+        .state(move |server, _| server.node_id(node_id))
+        .create()
+        .await?;
+    Node::factory().create().await?;
+
+    app.get(format!("/admin/locations/{}?tab=nodes", location.id))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("admin/locations/show")
+        .equals("location.name", "Frankfurt")
+        .equals("location.nodes_count", 1)
+        .equals("location.servers_count", 1)
+        .equals("tab", "nodes")
+        .has_count("nodes", 1)
+        .equals("nodes.0.id", node.id)
+        .equals("nodes.0.maintenance_mode", true)
+        .equals("nodes.0.servers_count", 1)
+        .equals("nodes.0.memory_allocated_mib", server.memory_mib);
+
+    app.get(format!("/admin/locations/{}?tab=nope", location.id))
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("tab", "overview");
+
+    app.get(format!("/admin/locations/{}", location.id))
+        .acting_as(&user().await?)
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_location_from_its_page_returns_to_the_list(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let location = Location::factory().create().await?;
+
+    app.delete(format!("/admin/locations/{}", location.id))
+        .acting_as(&admin)
+        .from(&format!("/admin/locations/{}?tab=danger", location.id))
+        .await
+        .assert_redirect_to("/admin/locations")
+        .assert_session_has("success", "Location deleted.");
+    assert!(Location::find(location.id).await?.is_none());
+
+    Ok(())
+}
+
 // ---------------------------------------------------------------- activity
 
 #[laravel::test]
