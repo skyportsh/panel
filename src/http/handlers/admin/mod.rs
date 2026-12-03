@@ -22,6 +22,31 @@ pub fn success(message: impl Into<String>) -> Redirect {
     Redirect::back().with("success", message.into())
 }
 
+/// [`success`], except that a deletion made from the record's own page (`record`, a path such as
+/// `/admin/users/4`) goes to `index` instead of back to a page that no longer exists.
+pub fn success_leaving(request: &Request, record: &str, index: &str, message: impl Into<String>) -> Redirect {
+    if referer_is_record(request.header("referer"), record) {
+        Redirect::to(index.to_owned()).with("success", message.into())
+    } else {
+        success(message)
+    }
+}
+
+/// Whether the referer's path is exactly `record`, whatever its query string.
+fn referer_is_record(referer: Option<&str>, record: &str) -> bool {
+    let Some(referer) = referer else {
+        return false;
+    };
+    let without_origin = match referer.find("://") {
+        Some(scheme) => referer[scheme + 3..]
+            .find('/')
+            .map_or("/", |at| &referer[scheme + 3 + at..]),
+        None => referer,
+    };
+    let path = without_origin.split(['?', '#']).next().unwrap_or_default();
+    path.trim_end_matches('/') == record
+}
+
 /// `Redirect::back()->withErrors([field => message])`, which PHP uses for refusals that aren't
 /// validation failures (and so keep no old input).
 pub fn back_with_error(field: &str, message: impl Into<String>) -> Redirect {
@@ -71,5 +96,28 @@ mod tests {
         assert!(super::php_boolean(Some("1")));
         assert!(!super::php_boolean(Some("0")));
         assert!(!super::php_boolean(None));
+    }
+
+    #[test]
+    fn a_referer_matches_only_the_records_own_path() {
+        assert!(super::referer_is_record(
+            Some("https://panel.test/admin/users/4"),
+            "/admin/users/4"
+        ));
+        assert!(super::referer_is_record(
+            Some("https://panel.test/admin/users/4/?tab=danger"),
+            "/admin/users/4"
+        ));
+        assert!(super::referer_is_record(Some("/admin/users/4#x"), "/admin/users/4"));
+        assert!(!super::referer_is_record(
+            Some("https://panel.test/admin/users/41"),
+            "/admin/users/4"
+        ));
+        assert!(!super::referer_is_record(
+            Some("https://panel.test/admin/users?page=2"),
+            "/admin/users/4"
+        ));
+        assert!(!super::referer_is_record(Some("https://panel.test"), "/admin/users/4"));
+        assert!(!super::referer_is_record(None, "/admin/users/4"));
     }
 }

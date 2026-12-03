@@ -17,7 +17,11 @@ pub fn routes(route: &mut Router) {
         route.get("/admin/users", users::index);
         route.post("/admin/users", users::store);
         route.delete("/admin/users/bulk-destroy", users::bulk_destroy);
+        route.get("/admin/users/{user}", users::show);
         route.patch("/admin/users/{user}", users::update);
+        route.put("/admin/users/{user}/password", users::update_password);
+        route.put("/admin/users/{user}/role", users::update_role);
+        route.delete("/admin/users/{user}/two-factor", users::reset_two_factor);
         route.delete("/admin/users/{user}", users::destroy);
         route.post("/admin/users/{user}/suspend", users::suspend);
         route.post("/admin/users/{user}/unsuspend", users::unsuspend);

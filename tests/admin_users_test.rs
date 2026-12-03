@@ -874,3 +874,151 @@ async fn deletion_revokes_password_reset_tokens_case_insensitively(_app: Applica
 
     Ok(())
 }
+
+// ---------------------------------------------------------------- record page
+
+#[laravel::test]
+async fn admins_see_a_users_record_page_with_their_servers(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let target = user().await?;
+    let node = Node::factory().create().await?;
+    let (server, _) = owned_server(&node, &target).await?;
+
+    app.get(format!("/admin/users/{}?tab=servers", target.id))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("admin/users/show")
+        .equals("user.email", target.email.as_str())
+        .equals("user.two_factor_enabled", false)
+        .equals("tab", "servers")
+        .has_count("servers", 1)
+        .equals("servers.0.id", server.id)
+        .equals("servers.0.node", node.name.as_str());
+
+    app.get(format!("/admin/users/{}?tab=nonsense", target.id))
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("tab", "overview");
+    app.get(format!("/admin/users/{}", target.id))
+        .acting_as(&target)
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}
+
+#[laravel::test(app = with_database_sessions)]
+async fn admins_can_set_a_users_password_which_signs_them_out(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let target = user().await?;
+    insert_session("target-session", target.id).await?;
+
+    app.put(format!("/admin/users/{}/password", target.id))
+        .acting_as(&admin)
+        .form([
+            ("password", "AnotherStrong!Pass9"),
+            ("password_confirmation", "AnotherStrong!Pass9"),
+        ])
+        .await
+        .assert_redirect()
+        .assert_session_has("success", "Password updated. The user has been signed out everywhere.");
+    let stored = fresh(&target).await?;
+    assert!(app::support::hashing::verify_password("AnotherStrong!Pass9", stored.password.as_str()).await);
+    assert!(!has_sessions(target.id).await?);
+
+    for (password, confirmation) in [("AnotherStrong!Pass9", "Different!Pass9"), ("short", "short")] {
+        app.put(format!("/admin/users/{}/password", target.id))
+            .acting_as(&admin)
+            .from("/admin/users")
+            .form([("password", password), ("password_confirmation", confirmation)])
+            .await
+            .assert_redirect_back_with_errors(&["password"]);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_can_promote_and_demote_others_but_not_themselves(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let target = user().await?;
+
+    app.put(format!("/admin/users/{}/role", target.id))
+        .acting_as(&admin)
+        .form([("is_admin", "1")])
+        .await
+        .assert_redirect()
+        .assert_session_has("success", format!("{} is now an administrator.", target.name));
+    assert!(fresh(&target).await?.is_admin);
+
+    app.put(format!("/admin/users/{}/role", target.id))
+        .acting_as(&admin)
+        .form([("is_admin", "1")])
+        .await
+        .assert_session_has("success", "Role unchanged.");
+
+    app.put(format!("/admin/users/{}/role", target.id))
+        .acting_as(&admin)
+        .form([("is_admin", "0")])
+        .await
+        .assert_redirect()
+        .assert_session_has("success", format!("{} is no longer an administrator.", target.name));
+    assert!(!fresh(&target).await?.is_admin);
+
+    app.put(format!("/admin/users/{}/role", admin.id))
+        .acting_as(&admin)
+        .from("/admin/users")
+        .form([("is_admin", "0")])
+        .await
+        .assert_redirect_back_with_errors(&["is_admin"]);
+    assert!(fresh(&admin).await?.is_admin);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_can_reset_a_users_two_factor(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let target = User::factory().with_two_factor().create().await?;
+    assert!(target.has_enabled_two_factor());
+
+    app.delete(format!("/admin/users/{}/two-factor", target.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect()
+        .assert_session_has(
+            "success",
+            format!("Two-factor authentication has been reset for {}.", target.name),
+        );
+    let stored = fresh(&target).await?;
+    assert!(stored.two_factor_secret.is_none());
+    assert!(stored.two_factor_recovery_codes.is_none());
+    assert!(stored.two_factor_confirmed_at.is_none());
+
+    app.delete(format!("/admin/users/{}/two-factor", target.id))
+        .acting_as(&admin)
+        .from("/admin/users")
+        .await
+        .assert_redirect_back_with_errors(&["two_factor"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_from_the_record_page_returns_to_the_list(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let target = user().await?;
+
+    app.delete(format!("/admin/users/{}", target.id))
+        .acting_as(&admin)
+        .from(&format!("/admin/users/{}?tab=danger", target.id))
+        .await
+        .assert_redirect_to("/admin/users")
+        .assert_session_has("success", format!("{} has been deleted.", target.name));
+    assert!(User::find(target.id).await?.is_none());
+
+    Ok(())
+}

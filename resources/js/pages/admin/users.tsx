@@ -15,10 +15,10 @@ import {
     destroy,
     impersonate,
     index as adminUsers,
+    show,
     store,
     suspend,
     unsuspend,
-    update,
     bulkDestroy,
 } from '@/routes/admin/users';
 import { ConfirmDeleteDialog, DataTable } from '@/components/admin/data-table';
@@ -29,7 +29,6 @@ import { Button } from '@/components/ui/button';
 import {
     Dialog,
     DialogContent,
-    DialogContentFull,
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
@@ -41,8 +40,6 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { SlidingTabs } from '@/components/ui/sliding-tabs';
-import type { Tab } from '@/components/ui/sliding-tabs';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import {
@@ -75,458 +72,6 @@ const breadcrumbs: BreadcrumbItem[] = [
     { title: 'Admin', href: '/admin' },
     { title: 'Users', href: adminUsers.url() },
 ];
-
-// ─── User detail modal ────────────────────────────────────────────────────────
-
-function UserModal({
-    user,
-    open,
-    onClose,
-    onDeleteRequested,
-    onSuspensionRequested,
-}: {
-    user: AdminUser;
-    open: boolean;
-    onClose: () => void;
-    onDeleteRequested: (user: AdminUser) => void;
-    onSuspensionRequested: (user: AdminUser) => void;
-}) {
-    const getInitials = useInitials();
-    const [tab, setTab] = useState('overview');
-    const isSuspended = user.suspended_at !== null;
-
-    const MIN_MS = 600;
-    const submitStart = useRef(0);
-    const [submitting, setSubmitting] = useState(false);
-    const passwordStart = useRef(0);
-    const [passwordSubmitting, setPasswordSubmitting] = useState(false);
-    const [actioning, setActioning] = useState<string | null>(null);
-
-    const tabs: Tab[] = [
-        { id: 'overview', label: 'Overview' },
-        { id: 'edit', label: 'Edit' },
-        { id: 'danger', label: 'Danger' },
-    ];
-
-    return (
-        <Dialog
-            open={open}
-            onOpenChange={(open) => {
-                if (!open) {
-                    onClose();
-                }
-            }}
-        >
-            <DialogContentFull>
-                {/* Header */}
-                <div className="px-8 pt-8 pb-4">
-                    <div className="flex items-center gap-4">
-                        <Avatar className="h-12 w-12 shrink-0 overflow-hidden rounded-lg">
-                            <AvatarImage src={user.avatar} alt={user.name} />
-                            <AvatarFallback className="rounded bg-muted text-base text-muted-foreground">
-                                {getInitials(user.name)}
-                            </AvatarFallback>
-                        </Avatar>
-                        <div className="min-w-0 flex-1">
-                            <DialogTitle className="text-lg">
-                                {user.name}
-                            </DialogTitle>
-                            <p className="text-sm text-muted-foreground">
-                                {user.email}
-                            </p>
-                        </div>
-                    </div>
-                    <div className="mt-6">
-                        <SlidingTabs
-                            tabs={tabs}
-                            active={tab}
-                            onChange={setTab}
-                        />
-                    </div>
-                </div>
-
-                <div className="border-t border-border/60" />
-
-                <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-6 py-6">
-                    {/* Overview tab */}
-                    {tab === 'overview' && (
-                        <div className="flex gap-6">
-                            {/* Left — user info list */}
-                            <div className="min-w-0 flex-1 space-y-1">
-                                {[
-                                    { label: 'User ID', value: `#${user.id}` },
-                                    { label: 'Name', value: user.name },
-                                    { label: 'Email', value: user.email },
-                                    {
-                                        label: 'Role',
-                                        value: user.is_admin
-                                            ? 'Administrator'
-                                            : 'User',
-                                    },
-                                    {
-                                        label: 'Joined',
-                                        value: formatDate(
-                                            user.created_at,
-                                            true,
-                                        ),
-                                    },
-                                    {
-                                        label: 'Last updated',
-                                        value: formatDate(
-                                            user.updated_at,
-                                            true,
-                                        ),
-                                    },
-                                    {
-                                        label: 'Two-factor',
-                                        value: user.two_factor_confirmed_at
-                                            ? `Enabled ${formatDate(user.two_factor_confirmed_at)}`
-                                            : 'Disabled',
-                                    },
-                                ].map(({ label, value }) => (
-                                    <div
-                                        key={label}
-                                        className="flex items-center justify-between rounded-md px-3 py-2.5"
-                                    >
-                                        <span className="text-sm text-muted-foreground">
-                                            {label}
-                                        </span>
-                                        <span className="text-sm font-medium text-foreground">
-                                            {value}
-                                        </span>
-                                    </div>
-                                ))}
-                            </div>
-
-                            {/* Right — stat cards (table style) */}
-                            <div className="w-75 shrink-0 space-y-3">
-                                {/* Status card */}
-                                <div className="overflow-hidden rounded-lg bg-muted/40">
-                                    <div className="px-4 py-2.5">
-                                        <span className="text-xs font-medium text-muted-foreground">
-                                            Status
-                                        </span>
-                                    </div>
-                                    <div className="rounded-lg border border-border/70 bg-background p-5">
-                                        <p
-                                            className={cn(
-                                                'text-3xl font-semibold',
-                                                isSuspended
-                                                    ? 'text-destructive'
-                                                    : 'text-emerald-600 dark:text-emerald-400',
-                                            )}
-                                        >
-                                            {isSuspended
-                                                ? 'Suspended'
-                                                : 'Active'}
-                                        </p>
-                                        {isSuspended && user.suspended_at && (
-                                            <p className="mt-1 text-xs text-muted-foreground">
-                                                Since{' '}
-                                                {formatDate(
-                                                    user.suspended_at,
-                                                    true,
-                                                )}
-                                            </p>
-                                        )}
-                                    </div>
-                                </div>
-
-                                {/* Servers card */}
-                                <div className="overflow-hidden rounded-lg bg-muted/40">
-                                    <div className="px-4 py-2.5">
-                                        <span className="text-xs font-medium text-muted-foreground">
-                                            Servers
-                                        </span>
-                                    </div>
-                                    <div className="rounded-lg border border-border/70 bg-background p-5">
-                                        <p className="text-3xl font-semibold text-foreground">
-                                            0
-                                        </p>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Edit tab */}
-                    {tab === 'edit' && (
-                        <div className="grid grid-cols-2 gap-8">
-                            {/* Update profile */}
-                            <div>
-                                <h3 className="text-sm font-semibold text-foreground">
-                                    Profile
-                                </h3>
-                                <p className="mt-1 text-xs text-muted-foreground">
-                                    Update this user's name and email address.
-                                </p>
-                                <Form
-                                    {...update.form(user.id)}
-                                    options={{ preserveScroll: true }}
-                                    onStart={() => {
-                                        submitStart.current = Date.now();
-                                        setSubmitting(true);
-                                    }}
-                                    onFinish={() => {
-                                        const rem =
-                                            MIN_MS -
-                                            (Date.now() - submitStart.current);
-                                        setTimeout(
-                                            () => setSubmitting(false),
-                                            Math.max(0, rem),
-                                        );
-                                    }}
-                                    onSuccess={() =>
-                                        toast.success('Profile updated')
-                                    }
-                                    onError={(errors) =>
-                                        Object.values(errors).forEach((m) =>
-                                            toast.error(m),
-                                        )
-                                    }
-                                    className="mt-4 space-y-4"
-                                >
-                                    {({ errors }) => (
-                                        <>
-                                            <div className="grid gap-2">
-                                                <Label htmlFor="edit-name">
-                                                    Name
-                                                </Label>
-                                                <Input
-                                                    id="edit-name"
-                                                    name="name"
-                                                    defaultValue={user.name}
-                                                    required
-                                                />
-                                                <InputError
-                                                    message={errors.name}
-                                                />
-                                            </div>
-                                            <div className="grid gap-2">
-                                                <Label htmlFor="edit-email">
-                                                    Email
-                                                </Label>
-                                                <Input
-                                                    id="edit-email"
-                                                    name="email"
-                                                    type="email"
-                                                    defaultValue={user.email}
-                                                    required
-                                                />
-                                                <InputError
-                                                    message={errors.email}
-                                                />
-                                            </div>
-                                            <div className="flex justify-end">
-                                                <Button
-                                                    type="submit"
-                                                    disabled={submitting}
-                                                >
-                                                    {submitting && <Spinner />}
-                                                    Save profile
-                                                </Button>
-                                            </div>
-                                        </>
-                                    )}
-                                </Form>
-                            </div>
-
-                            {/* Update password */}
-                            <div>
-                                <h3 className="text-sm font-semibold text-foreground">
-                                    Password
-                                </h3>
-                                <p className="mt-1 text-xs text-muted-foreground">
-                                    Set a new password for this user.
-                                </p>
-                                <Form
-                                    {...update.form(user.id)}
-                                    options={{ preserveScroll: true }}
-                                    onStart={() => {
-                                        passwordStart.current = Date.now();
-                                        setPasswordSubmitting(true);
-                                    }}
-                                    onFinish={() => {
-                                        const rem =
-                                            MIN_MS -
-                                            (Date.now() -
-                                                passwordStart.current);
-                                        setTimeout(
-                                            () => setPasswordSubmitting(false),
-                                            Math.max(0, rem),
-                                        );
-                                    }}
-                                    onSuccess={() =>
-                                        toast.success('Password updated')
-                                    }
-                                    onError={(errors) =>
-                                        Object.values(errors).forEach((m) =>
-                                            toast.error(m),
-                                        )
-                                    }
-                                    className="mt-4 space-y-4"
-                                >
-                                    {({ errors }) => (
-                                        <>
-                                            <div className="grid gap-2">
-                                                <Label htmlFor="edit-password">
-                                                    New password
-                                                </Label>
-                                                <Input
-                                                    id="edit-password"
-                                                    name="password"
-                                                    type="password"
-                                                    placeholder="Minimum 8 characters"
-                                                />
-                                                <InputError
-                                                    message={errors.password}
-                                                />
-                                            </div>
-                                            <div className="grid gap-2">
-                                                <Label htmlFor="edit-password-confirm">
-                                                    Confirm password
-                                                </Label>
-                                                <Input
-                                                    id="edit-password-confirm"
-                                                    name="password_confirmation"
-                                                    type="password"
-                                                    placeholder="Repeat password"
-                                                />
-                                            </div>
-                                            <div className="flex justify-end">
-                                                <Button
-                                                    type="submit"
-                                                    disabled={
-                                                        passwordSubmitting
-                                                    }
-                                                >
-                                                    {passwordSubmitting && (
-                                                        <Spinner />
-                                                    )}
-                                                    Update password
-                                                </Button>
-                                            </div>
-                                        </>
-                                    )}
-                                </Form>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Danger tab */}
-                    {tab === 'danger' && (
-                        <div className="space-y-3">
-                            {/* Suspend / Unsuspend */}
-                            <div className="overflow-hidden rounded-lg bg-muted/40">
-                                <div className="flex items-center justify-between px-4 py-2.5">
-                                    <span className="text-xs font-medium text-muted-foreground">
-                                        {isSuspended
-                                            ? 'Unsuspend account'
-                                            : 'Suspend account'}
-                                    </span>
-                                </div>
-                                <div className="flex items-center justify-between rounded-lg border border-border/70 bg-background p-4">
-                                    <p className="text-sm text-muted-foreground">
-                                        {isSuspended
-                                            ? 'Allow this user to access the platform again.'
-                                            : 'Prevent this user from logging in.'}
-                                    </p>
-                                    <Button
-                                        type="button"
-                                        variant={
-                                            isSuspended
-                                                ? 'outline'
-                                                : 'destructive'
-                                        }
-                                        size="sm"
-                                        onClick={() =>
-                                            onSuspensionRequested(user)
-                                        }
-                                    >
-                                        {isSuspended ? 'Unsuspend' : 'Suspend'}
-                                    </Button>
-                                </div>
-                            </div>
-
-                            {/* Impersonate */}
-                            <div className="overflow-hidden rounded-lg bg-muted/40">
-                                <div className="flex items-center justify-between px-4 py-2.5">
-                                    <span className="text-xs font-medium text-muted-foreground">
-                                        Impersonate user
-                                    </span>
-                                </div>
-                                <div className="flex items-center justify-between rounded-lg border border-border/70 bg-background p-4">
-                                    <p className="text-sm text-muted-foreground">
-                                        {user.is_admin
-                                            ? 'Administrators cannot be impersonated.'
-                                            : isSuspended
-                                              ? 'Suspended users cannot be impersonated.'
-                                              : 'Log in as this user to debug issues.'}
-                                    </p>
-                                    <Form
-                                        {...impersonate.form(user.id)}
-                                        onStart={() =>
-                                            setActioning('impersonate')
-                                        }
-                                        onFinish={() => setActioning(null)}
-                                        onError={(errors) =>
-                                            Object.values(errors).forEach((m) =>
-                                                toast.error(m),
-                                            )
-                                        }
-                                    >
-                                        {() => (
-                                            <Button
-                                                type="submit"
-                                                variant="outline"
-                                                size="sm"
-                                                disabled={
-                                                    actioning ===
-                                                        'impersonate' ||
-                                                    user.is_admin ||
-                                                    isSuspended
-                                                }
-                                            >
-                                                {actioning ===
-                                                    'impersonate' && (
-                                                    <Spinner />
-                                                )}
-                                                Impersonate
-                                            </Button>
-                                        )}
-                                    </Form>
-                                </div>
-                            </div>
-
-                            {/* Delete account */}
-                            <div className="overflow-hidden rounded-lg bg-muted/40">
-                                <div className="flex items-center justify-between px-4 py-2.5">
-                                    <span className="text-xs font-medium text-muted-foreground">
-                                        Delete account
-                                    </span>
-                                </div>
-                                <div className="flex items-center justify-between rounded-lg border border-border/70 bg-background p-4">
-                                    <p className="text-sm text-muted-foreground">
-                                        Permanently remove this account and its
-                                        access.
-                                    </p>
-                                    <Button
-                                        type="button"
-                                        variant="destructive"
-                                        size="sm"
-                                        onClick={() => onDeleteRequested(user)}
-                                    >
-                                        Delete account
-                                    </Button>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-                </div>
-            </DialogContentFull>
-        </Dialog>
-    );
-}
 
 // ─── Create user modal ────────────────────────────────────────────────────────
 
@@ -651,7 +196,6 @@ function CreateUserModal({
 
 export default function Users({ users, filters }: Props) {
     const getInitials = useInitials();
-    const viewingUserDialog = useDialogState<AdminUser>();
     const creatingUserDialog = useDialogState<boolean>();
     const [search, setSearch] = useState(filters.search);
     const [adminOnly, setAdminOnly] = useState(filters.admin_only);
@@ -892,7 +436,7 @@ export default function Users({ users, filters }: Props) {
                     columns={columns}
                     searchValue={search}
                     onSearch={handleSearch}
-                    onRowClick={(user) => viewingUserDialog.show(user)}
+                    onRowClick={(user) => router.visit(show.url(user.id))}
                     rowMenu={rowMenu}
                     bulkDeleteUrl={bulkDestroy.url()}
                     entityName="user"
@@ -908,16 +452,6 @@ export default function Users({ users, filters }: Props) {
                     }
                 />
             </AdminLayout>
-
-            {viewingUserDialog.payload && (
-                <UserModal
-                    user={viewingUserDialog.payload}
-                    open={viewingUserDialog.open}
-                    onClose={viewingUserDialog.hide}
-                    onDeleteRequested={handleDeleteRequest}
-                    onSuspensionRequested={handleSuspensionRequest}
-                />
-            )}
 
             {creatingUserDialog.payload && (
                 <CreateUserModal
@@ -974,12 +508,6 @@ export default function Users({ users, filters }: Props) {
                     router.delete(destroy.url(deletingUser.id), {
                         onSuccess: () => {
                             toast.success(`${deletingUser.name} deleted`);
-                            if (
-                                viewingUserDialog.payload?.id ===
-                                deletingUser.id
-                            ) {
-                                viewingUserDialog.hide();
-                            }
                             setDeletingUser(null);
                         },
                         onFinish: () => setSingleDeleting(false),
