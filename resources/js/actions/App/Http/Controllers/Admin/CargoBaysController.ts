@@ -7,14 +7,14 @@ export const index = defineRoute<NoArgs, ['get', 'head']>(['get', 'head'], '/adm
 /** POST /admin/cargo-bays (App\Http\Controllers\Admin\CargoBaysController@store) */
 export const store = defineRoute<NoArgs, ['post']>(['post'], '/admin/cargo-bays', [])
 
-/** GET /admin/cargo-bays/{cargoBay} (App\Http\Controllers\Admin\CargoBaysController@show) */
-export const show = defineRoute<WithArgs<{ cargoBay: BoundArg } | [cargoBay: BoundArg] | BoundArg>, ['get', 'head']>(['get', 'head'], '/admin/cargo-bays/{cargoBay}', ['cargoBay'])
+/** GET /admin/cargo-bays/{cargo_bay} (App\Http\Controllers\Admin\CargoBaysController@show) */
+export const show = defineRoute<WithArgs<{ cargo_bay: BoundArg } | [cargo_bay: BoundArg] | BoundArg>, ['get', 'head']>(['get', 'head'], '/admin/cargo-bays/{cargo_bay}', ['cargo_bay'])
 
-/** PATCH /admin/cargo-bays/{cargoBay} (App\Http\Controllers\Admin\CargoBaysController@update) */
-export const update = defineRoute<WithArgs<{ cargoBay: BoundArg } | [cargoBay: BoundArg] | BoundArg>, ['patch']>(['patch'], '/admin/cargo-bays/{cargoBay}', ['cargoBay'])
+/** PATCH /admin/cargo-bays/{cargo_bay} (App\Http\Controllers\Admin\CargoBaysController@update) */
+export const update = defineRoute<WithArgs<{ cargo_bay: BoundArg } | [cargo_bay: BoundArg] | BoundArg>, ['patch']>(['patch'], '/admin/cargo-bays/{cargo_bay}', ['cargo_bay'])
 
-/** DELETE /admin/cargo-bays/{cargoBay} (App\Http\Controllers\Admin\CargoBaysController@destroy) */
-export const destroy = defineRoute<WithArgs<{ cargoBay: BoundArg } | [cargoBay: BoundArg] | BoundArg>, ['delete']>(['delete'], '/admin/cargo-bays/{cargoBay}', ['cargoBay'])
+/** DELETE /admin/cargo-bays/{cargo_bay} (App\Http\Controllers\Admin\CargoBaysController@destroy) */
+export const destroy = defineRoute<WithArgs<{ cargo_bay: BoundArg } | [cargo_bay: BoundArg] | BoundArg>, ['delete']>(['delete'], '/admin/cargo-bays/{cargo_bay}', ['cargo_bay'])
 
 const CargoBaysController = { index, store, show, update, destroy }
 

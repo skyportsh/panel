@@ -45,9 +45,9 @@ pub fn routes(route: &mut Router) {
         route.post("/admin/depot/{key}/install", cargo::install_from_depot);
         route.get("/admin/cargo-bays", cargo_bays::index);
         route.post("/admin/cargo-bays", cargo_bays::store);
-        route.get("/admin/cargo-bays/{cargoBay}", cargo_bays::show);
-        route.patch("/admin/cargo-bays/{cargoBay}", cargo_bays::update);
-        route.delete("/admin/cargo-bays/{cargoBay}", cargo_bays::destroy);
+        route.get("/admin/cargo-bays/{cargo_bay}", cargo_bays::show);
+        route.patch("/admin/cargo-bays/{cargo_bay}", cargo_bays::update);
+        route.delete("/admin/cargo-bays/{cargo_bay}", cargo_bays::destroy);
         route.delete("/admin/depot/{key}", cargo::remove_from_depot);
 
         route.get("/admin/databases", database_hosts::index);

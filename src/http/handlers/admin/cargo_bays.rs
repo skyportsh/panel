@@ -120,7 +120,7 @@ impl ValidatesRequest for UpdateCargoBay {
     }
 
     async fn rules(&self, request: &Request, rules: Rules) -> laravel::Result<Rules> {
-        let bay: CargoBay = request.model("cargoBay").await?;
+        let bay: CargoBay = request.model("cargo_bay").await?;
 
         Ok(rules.field(
             "name",
