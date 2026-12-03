@@ -217,6 +217,16 @@ Each test gets a migrated SQLite database that's rolled back afterwards. Helpers
 - To use a different driver for one test, write a factory like
   `fn with_database_sessions() -> Application` in the test file and name it in
   `#[laravel::test(app = with_database_sessions)]`.
+- `#[laravel::test(app = app::testing::unpinned)]` (or a factory over `configure_unpinned()`) runs
+  a test on a SQLite file of its own, connected as in production: a pool of 8 connections, no test
+  transaction, a 2-second busy timeout. A query beside a transaction opened with `db::begin`
+  instead of through `tx` / `tx.scope` takes another connection and fails with "the SQLite
+  database is locked", as in production. (The pinned default catches that too, as "couldn't
+  acquire a connection", but hides anything that depends on several connections or on commits.)
+  `tests/unpinned_transactions_test.rs` uses it with the database session and cache stores.
+  `SKYPORT_TEST_DATABASE=unpinned cargo test` runs the whole suite this way, except tests built
+  on `configure_pinned()`, which need `refresh_database`. The databases are copies of a template
+  migrated once per test process, in `storage/app/unpinned/`.
 
 The targets are 90% line coverage and a 75% mutation score, so port the PHP tests along with each
 route, and add tests for branches PHP left untested.

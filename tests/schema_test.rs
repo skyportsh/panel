@@ -10,9 +10,10 @@ use laravel::db;
 use laravel::testing::prelude::*;
 
 /// A test application on a connection that has no schema dump (`database/schema` only has one
-/// for `sqlite`), so its in-memory database is built by running every Rust migration.
+/// for `sqlite`), so its in-memory database is built by running every Rust migration (by
+/// `refresh_database`, even when `SKYPORT_TEST_DATABASE=unpinned`).
 fn without_schema_dump() -> Application {
-    app::testing::configure()
+    app::testing::configure_pinned()
         .with_envs([("DB_CONNECTION", "migrated"), ("DB_URL", "sqlite::memory:")])
         .create()
 }
