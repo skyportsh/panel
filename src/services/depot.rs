@@ -179,7 +179,10 @@ mod tests {
             ("minecraft-paper", &["sha256sum -c -"]),
             ("minecraft-velocity", &["sha256sum -c -"]),
             ("minecraft-sponge", &[".sha1 // empty'", "sha1sum -c -"]),
-            ("voice-teamspeak3", &[".linux.x86_64.checksum // empty'", "sha256sum -c -"]),
+            (
+                "voice-teamspeak3",
+                &[".linux.x86_64.checksum // empty'", "sha256sum -c -"],
+            ),
         ];
         for (key, fragments) in expectations {
             let script = script(key);
@@ -236,7 +239,11 @@ mod tests {
             .filter_map(|category| category["key"].as_str())
             .collect();
         for item in items() {
-            assert!(categories.contains(&item["category"].as_str().unwrap()), "{}", text(item, "key"));
+            assert!(
+                categories.contains(&item["category"].as_str().unwrap()),
+                "{}",
+                text(item, "key")
+            );
         }
     }
 
@@ -251,10 +258,20 @@ mod tests {
             }
         }
         let images = |key: &str| find(key).unwrap()["docker_images"].as_object().unwrap().clone();
-        for key in ["minecraft-vanilla", "minecraft-paper", "minecraft-fabric", "minecraft-forge", "minecraft-sponge"] {
+        for key in [
+            "minecraft-vanilla",
+            "minecraft-paper",
+            "minecraft-fabric",
+            "minecraft-forge",
+            "minecraft-sponge",
+        ] {
             let images = images(key);
             let labels: Vec<&String> = images.keys().collect();
-            assert_eq!(labels, ["Java 25", "Java 21", "Java 17", "Java 16", "Java 11", "Java 8"], "{key}");
+            assert_eq!(
+                labels,
+                ["Java 25", "Java 21", "Java 17", "Java 16", "Java 11", "Java 8"],
+                "{key}"
+            );
         }
         assert!(images("runtime-nodejs").contains_key("Node 24"));
         assert!(images("runtime-python").contains_key("Python 3.14"));
