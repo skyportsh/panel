@@ -8,6 +8,7 @@ use crate::http::handlers::api::{
     application_activity, application_api_keys, application_locations, application_nodes, application_overview,
     application_settings, application_users,
 };
+use crate::http::handlers::api::{application_cargo, application_database_hosts, application_servers};
 use crate::http::handlers::api::{
     client_server_allocations, client_server_backups, client_server_databases, client_server_firewall,
     client_server_interconnects, client_server_settings, client_server_users, client_server_workflows,
@@ -402,6 +403,114 @@ pub fn routes(route: &mut Router) {
                         application_nodes::destroy_allocation,
                     )
                     .middleware(RequireApiPermission::any(&["admin.allocations.delete"]));
+                route
+                    .get("/cargo", application_cargo::index)
+                    .middleware(RequireApiPermission::any(&["admin.cargo.read"]));
+                route
+                    .post("/cargo", application_cargo::store)
+                    .middleware(RequireApiPermission::any(&["admin.cargo.create"]));
+                route
+                    .post("/cargo/import", application_cargo::import)
+                    .middleware(RequireApiPermission::any(&["admin.cargo.import"]));
+                route
+                    .delete("/cargo/bulk", application_cargo::bulk_destroy)
+                    .middleware(RequireApiPermission::any(&["admin.cargo.delete"]));
+                route
+                    .get("/cargo/{cargo}", application_cargo::show)
+                    .middleware(RequireApiPermission::any(&["admin.cargo.read"]));
+                route
+                    .patch("/cargo/{cargo}", application_cargo::update)
+                    .middleware(RequireApiPermission::any(&["admin.cargo.update"]));
+                route
+                    .delete("/cargo/{cargo}", application_cargo::destroy)
+                    .middleware(RequireApiPermission::any(&["admin.cargo.delete"]));
+                route
+                    .get("/depot", application_cargo::depot_index)
+                    .middleware(RequireApiPermission::any(&["admin.depot.read"]));
+                route
+                    .post("/depot/{key}/install", application_cargo::depot_install)
+                    .middleware(RequireApiPermission::any(&["admin.depot.install"]));
+                route
+                    .delete("/depot/{key}", application_cargo::depot_destroy)
+                    .middleware(RequireApiPermission::any(&["admin.depot.delete"]));
+                route
+                    .get("/servers", application_servers::index)
+                    .middleware(RequireApiPermission::any(&["admin.servers.read"]));
+                route
+                    .post("/servers", application_servers::store)
+                    .middleware(RequireApiPermission::any(&["admin.servers.create"]));
+                route
+                    .delete("/servers/bulk", application_servers::bulk_destroy)
+                    .middleware(RequireApiPermission::any(&["admin.servers.delete"]));
+                route
+                    .get("/servers/{server}", application_servers::show)
+                    .middleware(RequireApiPermission::any(&["admin.servers.read"]));
+                route
+                    .patch("/servers/{server}", application_servers::update)
+                    .middleware(RequireApiPermission::any(&["admin.servers.update"]));
+                route
+                    .patch("/servers/{server}/startup", application_servers::update_startup)
+                    .middleware(RequireApiPermission::any(&["admin.servers.startup"]));
+                route
+                    .get("/servers/{server}/allocations", application_servers::allocations)
+                    .middleware(RequireApiPermission::any(&["admin.servers.read"]));
+                route
+                    .post("/servers/{server}/allocations", application_servers::store_allocation)
+                    .middleware(RequireApiPermission::any(&["admin.servers.update"]));
+                route
+                    .patch(
+                        "/servers/{server}/allocations/primary",
+                        application_servers::update_primary_allocation,
+                    )
+                    .middleware(RequireApiPermission::any(&["admin.servers.update"]));
+                route
+                    .delete(
+                        "/servers/{server}/allocations/{allocation}",
+                        application_servers::destroy_allocation,
+                    )
+                    .middleware(RequireApiPermission::any(&["admin.servers.update"]));
+                route
+                    .post("/servers/{server}/reinstall", application_servers::reinstall)
+                    .middleware(RequireApiPermission::any(&["admin.servers.reinstall"]));
+                route
+                    .get("/servers/{server}/install-log", application_servers::install_log)
+                    .middleware(RequireApiPermission::any(&["admin.servers.install_log"]));
+                route
+                    .post("/servers/{server}/transfer", application_servers::transfer)
+                    .middleware(RequireApiPermission::any(&["admin.servers.transfer"]));
+                route
+                    .post(
+                        "/servers/{server}/transfer/cancel",
+                        application_servers::cancel_transfer,
+                    )
+                    .middleware(RequireApiPermission::any(&["admin.servers.transfer"]));
+                route
+                    .delete("/servers/{server}", application_servers::destroy)
+                    .middleware(RequireApiPermission::any(&["admin.servers.delete"]));
+                route
+                    .get("/database-hosts", application_database_hosts::index)
+                    .middleware(RequireApiPermission::any(&["admin.database_hosts.read"]));
+                route
+                    .post("/database-hosts", application_database_hosts::store)
+                    .middleware(RequireApiPermission::any(&["admin.database_hosts.create"]));
+                route
+                    .delete("/database-hosts/bulk", application_database_hosts::bulk_destroy)
+                    .middleware(RequireApiPermission::any(&["admin.database_hosts.delete"]));
+                route
+                    .get("/database-hosts/{databaseHost}", application_database_hosts::show)
+                    .middleware(RequireApiPermission::any(&["admin.database_hosts.read"]));
+                route
+                    .patch("/database-hosts/{databaseHost}", application_database_hosts::update)
+                    .middleware(RequireApiPermission::any(&["admin.database_hosts.update"]));
+                route
+                    .post(
+                        "/database-hosts/{databaseHost}/test",
+                        application_database_hosts::test_connection,
+                    )
+                    .middleware(RequireApiPermission::any(&["admin.database_hosts.test"]));
+                route
+                    .delete("/database-hosts/{databaseHost}", application_database_hosts::destroy)
+                    .middleware(RequireApiPermission::any(&["admin.database_hosts.delete"]));
                 route
                     .get("/activity", application_activity::index)
                     .middleware(RequireApiPermission::any(&["admin.activity.read"]));

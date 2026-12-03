@@ -374,6 +374,12 @@ async fn sync(server_id: i64) -> laravel::Result<bool> {
 /// Gives the server an extra allocation: `allocation_id`, or else the node's free allocation
 /// with the lowest port. Returns whether skyportd saved it.
 pub async fn assign_allocation(server: &Server, allocation_id: Option<i64>) -> laravel::Result<bool> {
+    Ok(assign(server, allocation_id).await?.1)
+}
+
+/// [`assign_allocation`], also returning the allocation it gave the server (PHP's
+/// `ServerAllocationService::assign`).
+pub async fn assign(server: &Server, allocation_id: Option<i64>) -> laravel::Result<(Allocation, bool)> {
     let assigned = db::transaction(async |_tx| {
         let locked = lock_server(server.id).await?;
 
@@ -402,7 +408,7 @@ pub async fn assign_allocation(server: &Server, allocation_id: Option<i64>) -> l
             })
             .await?;
 
-            return Ok(true);
+            return Ok(Some(candidate));
         }
 
         let free = Allocation::query()
@@ -421,21 +427,21 @@ pub async fn assign_allocation(server: &Server, allocation_id: Option<i64>) -> l
                 server_id: Some(locked.id)
             })
             .await?;
-            return Ok(true);
+            return Ok(Some(allocation));
         }
 
-        Ok(false)
+        Ok(None)
     })
     .await?;
 
-    if !assigned {
+    let Some(assigned) = assigned else {
         return Err(crate::http::handlers::invalid(
             "allocation",
             "No available allocations on this node. Add more allocations to the node first.",
         ));
-    }
+    };
 
-    sync(server.id).await
+    Ok((assigned, sync(server.id).await?))
 }
 
 /// The outcome of [`set_primary_allocation`].

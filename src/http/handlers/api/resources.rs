@@ -254,3 +254,173 @@ pub fn application_user_attributes(user: &crate::models::User, extras: UserExtra
     }
     attributes
 }
+
+/// A JSON list or map column as PHP's `array` cast hands it back (`?? []`): `[]` when missing or
+/// empty, else the value as stored.
+fn php_array_or_empty(value: Option<&Value>) -> (Value, usize) {
+    match value {
+        Some(Value::Array(items)) if !items.is_empty() => (Value::Array(items.clone()), items.len()),
+        Some(Value::Object(map)) if !map.is_empty() => (Value::Object(map.clone()), map.len()),
+        _ => (json!([]), 0),
+    }
+}
+
+/// `CargoResource::transform`: the definition and cargofile with `include_definition`, and
+/// `servers_count` when it's given (`withCount('servers')`).
+pub fn cargo_attributes(cargo: &crate::models::Cargo, include_definition: bool, servers_count: Option<u64>) -> Value {
+    let (docker_images, docker_images_count) = php_array_or_empty(cargo.docker_images.as_ref());
+    let (variables, variables_count) = php_array_or_empty(cargo.variables.as_ref());
+    let mut attributes = json!({
+        "id": cargo.id,
+        "name": cargo.name,
+        "slug": cargo.slug,
+        "author": cargo.author,
+        "description": cargo.description,
+        "source_type": cargo.source_type,
+        "docker_images": docker_images,
+        "docker_images_count": docker_images_count,
+        "variables": variables,
+        "variables_count": variables_count,
+        "startup_command": cargo.startup_command,
+        "requires_privileged": cargo.requires_privileged,
+        "created_at": iso8601_opt(cargo.created_at.as_ref()),
+        "updated_at": iso8601_opt(cargo.updated_at.as_ref()),
+    });
+    if include_definition {
+        attributes["definition"] = cargo.definition.clone();
+        attributes["cargofile"] = json!(cargo.cargofile);
+    }
+    if let Some(count) = servers_count {
+        attributes["servers_count"] = json!(count);
+    }
+    attributes
+}
+
+/// The Application API's `DatabaseHostResource::transform`: [`database_host_attributes`] plus the
+/// `node` (`id`, `name`) and the `databases` when they were loaded.
+pub fn application_database_host_attributes(
+    host: &DatabaseHost,
+    databases_count: Option<u64>,
+    node: Option<Option<&crate::models::Node>>,
+    databases: Option<&[ServerDatabase]>,
+) -> Value {
+    let mut attributes = database_host_attributes(host, databases_count, false);
+    if let Some(node) = node {
+        attributes["node"] = node.map_or(Value::Null, |node| json!({ "id": node.id, "name": node.name }));
+    }
+    if let Some(databases) = databases {
+        attributes["databases"] = databases
+            .iter()
+            .map(|database| {
+                json!({
+                    "id": database.id,
+                    "server_id": database.server_id,
+                    "name": database.name,
+                    "database": database.database,
+                    "username": database.username,
+                    "remote": database.remote,
+                    "created_at": iso8601_opt(database.created_at.as_ref()),
+                })
+            })
+            .collect();
+    }
+    attributes
+}
+
+/// What an Application server resource shows besides its columns, as PHP decides by what it
+/// loaded. `None` leaves the key out; `allocation: Some(None)` is a loaded but missing primary.
+#[derive(Default)]
+pub struct ServerExtras<'a> {
+    pub databases_count: Option<u64>,
+    pub allocation: Option<Option<&'a crate::models::Allocation>>,
+    pub allocations: Option<&'a [crate::models::Allocation]>,
+    pub user: Option<&'a crate::models::User>,
+    pub node: Option<&'a crate::models::Node>,
+    pub cargo: Option<&'a crate::models::Cargo>,
+    pub active_transfer: Option<Option<&'a crate::models::ServerTransfer>>,
+    /// PHP loads the allocations of a server list with only their own columns
+    /// (`allocation:id,node_id,server_id,bind_ip,port,ip_alias`), so their timestamps are null.
+    pub bare_allocations: bool,
+}
+
+/// `ApplicationServerResource::transform`.
+pub fn application_server_attributes(server: &Server, extras: ServerExtras<'_>) -> Value {
+    let mut attributes = json!({
+        "id": server.id,
+        "name": server.name,
+        "status": server.status,
+        "user_id": server.user_id,
+        "node_id": server.node_id,
+        "cargo_id": server.cargo_id,
+        "allocation_id": server.allocation_id,
+        "memory_mib": server.memory_mib,
+        "cpu_limit": server.cpu_limit,
+        "disk_mib": server.disk_mib,
+        "backup_limit": server.backup_limit,
+        "allocation_limit": server.allocation_limit,
+        "database_limit": server.database_limit,
+        "docker_image": server.docker_image,
+        "docker_image_override": server.docker_image_override,
+        "startup_command_override": server.startup_command_override,
+        "variables": match &server.variables {
+            Some(Value::Object(values)) => Value::Object(values.clone()),
+            _ => json!({}),
+        },
+        "last_error": server.last_error,
+        "created_at": iso8601_opt(server.created_at.as_ref()),
+        "updated_at": iso8601_opt(server.updated_at.as_ref()),
+    });
+    let allocation = |allocation: &crate::models::Allocation, primary: bool| {
+        let mut rendered = super::server_resources::allocation_attributes(allocation, Some(primary));
+        if extras.bare_allocations {
+            rendered["created_at"] = Value::Null;
+            rendered["updated_at"] = Value::Null;
+        }
+        rendered
+    };
+    if let Some(count) = extras.databases_count {
+        attributes["databases_count"] = json!(count);
+    }
+    if let Some(primary) = extras.allocation {
+        attributes["allocation"] = primary.map_or(Value::Null, |primary| allocation(primary, true));
+    }
+    if let Some(allocations) = extras.allocations {
+        attributes["allocations"] = allocations
+            .iter()
+            .map(|item| allocation(item, Some(item.id) == server.allocation_id))
+            .collect();
+    }
+    if let Some(user) = extras.user {
+        attributes["user"] = json!({ "id": user.id, "name": user.name, "email": user.email });
+    }
+    if let Some(node) = extras.node {
+        attributes["node"] = json!({
+            "id": node.id,
+            "name": node.name,
+            "fqdn": node.fqdn,
+            "sftp_port": node.sftp_port,
+            "online": crate::services::server_configuration::node_online(node),
+        });
+    }
+    if let Some(cargo) = extras.cargo {
+        attributes["cargo"] = json!({
+            "id": cargo.id,
+            "name": cargo.name,
+            "slug": cargo.slug,
+            "startup_command": cargo.startup_command,
+        });
+    }
+    if let Some(transfer) = extras.active_transfer {
+        attributes["active_transfer"] = transfer.map_or(Value::Null, |transfer| {
+            json!({
+                "id": transfer.id,
+                "status": transfer.status,
+                "progress": transfer.progress,
+                "source_node_id": transfer.source_node_id,
+                "target_node_id": transfer.target_node_id,
+                "target_allocation_id": transfer.target_allocation_id,
+            })
+        });
+    }
+    attributes
+}

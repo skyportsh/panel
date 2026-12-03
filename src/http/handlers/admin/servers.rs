@@ -329,7 +329,7 @@ pub struct StoreServer {
 }
 
 /// The submitted variables as a map (a list's keys are its indexes, as in PHP).
-fn variable_map(variables: Option<&Value>) -> Option<Map<String, Value>> {
+pub fn variable_map(variables: Option<&Value>) -> Option<Map<String, Value>> {
     match variables {
         Some(Value::Object(values)) => Some(values.clone()),
         Some(Value::Array(items)) => Some(

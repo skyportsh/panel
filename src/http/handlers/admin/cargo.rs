@@ -75,7 +75,7 @@ fn definition_error(field: &str, error: DefinitionError) -> laravel::Error {
 }
 
 /// `validateUniqueness`: the compiled name and slug must be free, apart from `ignore`'s own.
-async fn ensure_unique(cargo: &CompiledCargo, ignore: Option<i64>) -> laravel::Result<()> {
+pub async fn ensure_unique(cargo: &CompiledCargo, ignore: Option<i64>) -> laravel::Result<()> {
     let taken = |column: laravel::model::Column<Cargo, String>, value: &str| {
         Cargo::query()
             .filter(column.eq(value.to_owned()))

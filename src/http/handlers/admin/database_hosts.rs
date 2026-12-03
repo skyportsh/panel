@@ -254,7 +254,7 @@ pub async fn bulk_destroy(Valid(input): Valid<BulkDestroyDatabaseHosts>) -> lara
 
 /// Deletes the hosts in one transaction that locks them, or none of them when one still has
 /// server databases. Returns whether they were deleted.
-async fn delete_unused(ids: &[i64]) -> laravel::Result<bool> {
+pub async fn delete_unused(ids: &[i64]) -> laravel::Result<bool> {
     db::transaction(async |_tx| {
         db::default_connection()?
             .table("database_hosts")

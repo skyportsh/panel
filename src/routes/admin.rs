@@ -4,6 +4,7 @@
 use laravel::auth::Authenticate;
 use laravel::routing::Router;
 
+use crate::http::handlers::admin::server_transfers;
 use crate::http::handlers::admin::{
     activity, api_keys, cargo, dashboard, database_hosts, locations, nodes, servers, settings, users,
 };
@@ -76,6 +77,11 @@ pub fn routes(route: &mut Router) {
             servers::destroy_allocation,
         );
         route.get("/admin/servers/{server}/transfer", servers::show_transfer);
+        route.post("/admin/servers/{server}/transfer", server_transfers::transfer);
+        route.post(
+            "/admin/servers/{server}/transfer/cancel",
+            server_transfers::cancel_transfer,
+        );
         route.delete("/admin/servers/bulk-destroy", servers::bulk_destroy);
         route.delete("/admin/servers/{server}", servers::destroy);
 
