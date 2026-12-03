@@ -58,10 +58,7 @@ pub async fn store(auth: ApiAuth, server: Server) -> laravel::Result<Response> {
 #[laravel::input]
 #[validate(anyone)]
 pub struct UpdatePrimary {
-    #[validate(
-        required.message("Please select an allocation."),
-        exists(Allocation::id).message("The selected allocation is invalid.")
-    )]
+    #[validate(required.message("Please select an allocation."))]
     allocation_id: i64,
 }
 
