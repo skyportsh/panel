@@ -1232,7 +1232,9 @@ async fn admins_can_skip_the_install_script(app: Application) -> laravel::Result
 async fn the_server_history_records_admin_actions(app: Application) -> laravel::Result<()> {
     let admin = admin().await?;
     let node = online_node().await?;
-    let (server, _) = server_on(&node).await?;
+    let (mut server, _) = server_on(&node).await?;
+    // Installed: an installing server would also show when its install started.
+    update!(server { status: "offline" }).await?;
     let power = daemon_url(&node, &format!("/api/daemon/servers/{}/power", server.id));
     let _http = fake_daemon().with(&power, json!({ "ok": true }));
 
