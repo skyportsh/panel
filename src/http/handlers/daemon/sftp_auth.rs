@@ -32,7 +32,8 @@ const PERMISSION_FILE_SFTP: &str = "file.sftp";
 pub struct SftpLogin {
     #[validate(required, max_length(512))]
     pub username: String,
-    #[validate(max_length(1024))]
+    /// Required for password logins; key logins send `public_key` instead.
+    #[validate(required_unless(kind, "public_key"), max_length(1024))]
     pub password: Option<String>,
     /// `password` (the default) or `public_key`.
     #[validate(one_of("password", "public_key"))]
