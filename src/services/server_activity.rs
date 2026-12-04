@@ -27,7 +27,9 @@ pub const DAEMON_EVENTS: [(&str, &str); 9] = [
     ("server:sftp.delete", "Deleted files over SFTP"),
 ];
 
-/// Records an action someone took on a server through a panel or API route.
+/// Records an action someone took on a server through a panel or API route. The action has
+/// already happened, so the log never fails it: a server the action deleted is skipped, and a
+/// failed write is only logged.
 pub async fn record(
     server_id: i64,
     user_id: Option<i64>,
@@ -35,14 +37,25 @@ pub async fn record(
     ip: Option<String>,
     properties: Value,
 ) -> laravel::Result<()> {
-    create!(ServerActivity {
+    match Server::find(server_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return Ok(()),
+        Err(error) => {
+            tracing::warn!(server_id, %error, "could not record server activity");
+            return Ok(());
+        }
+    }
+    let created = create!(ServerActivity {
         server_id: server_id,
         user_id: user_id,
         event: event,
         ip: ip,
         properties: bounded(properties),
     })
-    .await?;
+    .await;
+    if let Err(error) = created {
+        tracing::warn!(server_id, %error, "could not record server activity");
+    }
 
     Ok(())
 }
