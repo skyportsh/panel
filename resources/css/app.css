@@ -382,3 +382,51 @@
         transform: scale(1.1);
     }
 }
+
+/* Layout v2 ------------------------------------------------------------- */
+
+/* Soft squircle corners where the browser supports corner-shape, rounded corners elsewhere. */
+.v2-squircle-sm {
+    border-radius: 14px;
+}
+@supports (corner-shape: squircle) {
+    .v2-squircle-sm {
+        border-radius: 19px;
+        corner-shape: superellipse(1.6);
+    }
+}
+
+/* The active rail tile: transparent, bordered and lifted with a soft shadow. */
+.v2-tile {
+    border: 1px solid color-mix(in oklab, var(--foreground) 12%, transparent);
+    background: transparent;
+    box-shadow:
+        inset 0 1px 0 0 color-mix(in oklab, var(--foreground) 5%, transparent),
+        0 6px 16px -8px rgb(0 0 0 / 0.45),
+        0 1px 3px -1px rgb(0 0 0 / 0.2);
+}
+
+/* The active tile glides on a well-damped spring that barely settles past its target. */
+.v2-rail-highlight {
+    --v2-spring: cubic-bezier(0.32, 0.72, 0, 1);
+    transition:
+        transform 460ms var(--v2-spring),
+        width 460ms var(--v2-spring),
+        height 460ms var(--v2-spring),
+        opacity 200ms ease;
+}
+@supports (transition-timing-function: linear(0, 1)) {
+    .v2-rail-highlight {
+        --v2-spring: linear(
+            0, 0.0517, 0.1682, 0.3082, 0.4477, 0.5739, 0.6811, 0.7682, 0.8363, 0.888, 0.9261,
+            0.9533, 0.9722, 0.9849, 0.9931, 0.9981, 1.0009, 1.0024, 1.0029, 1.0029, 1.0027,
+            1.0023, 1.0018, 1.0015, 1.0011, 1.0008, 1.0006, 1.0004, 1
+        );
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .v2-rail-highlight {
+        transition: none;
+    }
+}

@@ -1,7 +1,7 @@
 import { Link, router } from '@inertiajs/react';
 import { ChevronLeft, ChevronRight, Search, Trash2 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { toast } from '@/components/ui/sonner';
 import {
     AlertDialog,
@@ -453,6 +453,46 @@ export function DataTable<T extends { id: number }>({
         data.data.length > 0 && selected.size === data.data.length;
     const someSelected = selected.size > 0 && !allSelected;
 
+    // Search and actions share the headings row when they fit to the right of the last heading;
+    // otherwise they get a row of their own. The headings always span the full width so they
+    // line up with the rows.
+    const headingsRef = useRef<HTMLDivElement>(null);
+    const toolsRef = useRef<HTMLDivElement>(null);
+    const [toolsInline, setToolsInline] = useState(false);
+
+    useLayoutEffect(() => {
+        const headings = headingsRef.current;
+        const tools = toolsRef.current;
+
+        if (!headings || !tools) {
+            return;
+        }
+
+        const measure = () => {
+            const box = headings.getBoundingClientRect();
+            const labelsEnd = Math.max(
+                0,
+                ...Array.from(
+                    headings.querySelectorAll<HTMLElement>(
+                        '[data-heading-label]',
+                    ),
+                    (label) => label.getBoundingClientRect().right - box.left,
+                ),
+            );
+            // The toolbar sits 16px from the right edge; keep 24px clear of the last heading.
+            const room = box.width - 16 - tools.offsetWidth - 24;
+
+            setToolsInline(box.width > 0 && labelsEnd <= room);
+        };
+
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(headings);
+        observer.observe(tools);
+
+        return () => observer.disconnect();
+    }, [columns]);
+
     const toggleAll = () => {
         if (allSelected) {
             setSelected(new Set());
@@ -506,64 +546,91 @@ export function DataTable<T extends { id: number }>({
         <>
             <div className="space-y-4">
                 <div className="overflow-hidden rounded-lg bg-muted/40">
-                    {/* Toolbar */}
-                    <div className="flex items-center gap-2 px-4 pt-2.5 pb-2">
-                        {selectable ? (
-                            <div className="mr-1 flex items-center sm:hidden">
-                                <Checkbox
-                                    checked={
-                                        allSelected
-                                            ? true
-                                            : someSelected
-                                              ? 'indeterminate'
-                                              : false
-                                    }
-                                    onCheckedChange={toggleAll}
-                                    aria-label="Select all"
-                                />
-                            </div>
-                        ) : null}
-                        <div className="relative flex-1 sm:ml-auto sm:flex-none">
-                            <Search className="absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
-                            <Input
-                                variant="table"
-                                value={searchValue}
-                                onChange={(e) => onSearch(e.target.value)}
-                                placeholder="Search..."
-                                className="w-full pl-7 sm:w-44"
-                            />
+                    {/* Search and actions, inline with the headings when they fit */}
+                    <div
+                        className={cn(
+                            'relative flex',
+                            toolsInline ? 'px-4 py-2.5' : 'flex-col',
+                        )}
+                    >
+                        {/* Column headings: padded to match the rows below (border + body padding + row padding) */}
+                        <div
+                            ref={headingsRef}
+                            className={cn(
+                                'hidden items-center px-[17px] sm:flex',
+                                toolsInline
+                                    ? 'absolute inset-0'
+                                    : 'order-last pb-2',
+                            )}
+                        >
+                            {selectable ? (
+                                <div className="mr-3 flex items-center">
+                                    <Checkbox
+                                        checked={
+                                            allSelected
+                                                ? true
+                                                : someSelected
+                                                  ? 'indeterminate'
+                                                  : false
+                                        }
+                                        onCheckedChange={toggleAll}
+                                        aria-label="Select all"
+                                    />
+                                </div>
+                            ) : null}
+                            {columns.map((col, i) => (
+                                <span
+                                    key={i}
+                                    className={cn(
+                                        'block text-xs font-medium text-muted-foreground',
+                                        col.width,
+                                    )}
+                                >
+                                    <span data-heading-label>{col.label}</span>
+                                </span>
+                            ))}
                         </div>
-                        {actions}
-                    </div>
 
-                    {/* Column headings: padded to match the rows below (border + body padding + row padding) */}
-                    <div className="hidden items-center px-[17px] pb-2 sm:flex">
-                        {selectable ? (
-                            <div className="mr-3 flex items-center">
-                                <Checkbox
-                                    checked={
-                                        allSelected
-                                            ? true
-                                            : someSelected
-                                              ? 'indeterminate'
-                                              : false
-                                    }
-                                    onCheckedChange={toggleAll}
-                                    aria-label="Select all"
-                                />
-                            </div>
-                        ) : null}
-                        {columns.map((col, i) => (
-                            <span
-                                key={i}
-                                className={cn(
-                                    'block text-xs font-medium text-muted-foreground',
-                                    col.width,
-                                )}
+                        <div
+                            className={cn(
+                                'relative z-10 flex items-center gap-2',
+                                toolsInline ? 'ml-auto' : 'px-4 pt-2.5 pb-2',
+                            )}
+                        >
+                            {selectable ? (
+                                <div className="mr-1 flex items-center sm:hidden">
+                                    <Checkbox
+                                        checked={
+                                            allSelected
+                                                ? true
+                                                : someSelected
+                                                  ? 'indeterminate'
+                                                  : false
+                                        }
+                                        onCheckedChange={toggleAll}
+                                        aria-label="Select all"
+                                    />
+                                </div>
+                            ) : null}
+                            <div
+                                ref={toolsRef}
+                                className="flex flex-1 items-center gap-2 sm:ml-auto sm:flex-none"
                             >
-                                {col.label}
-                            </span>
-                        ))}
+                                <div className="relative flex-1 sm:flex-none">
+                                    <Search className="absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
+                                    <Input
+                                        variant="table"
+                                        value={searchValue}
+                                        onChange={(e) =>
+                                            onSearch(e.target.value)
+                                        }
+                                        placeholder="Search..."
+                                        className="w-full pl-7 sm:w-44"
+                                    />
+                                </div>
+                                {actions}
+                            </div>
+                        </div>
                     </div>
 
                     {/* Body */}

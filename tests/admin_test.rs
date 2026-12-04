@@ -742,6 +742,52 @@ async fn admins_can_set_allocations_and_the_sftp_mode(app: Application) -> larav
 }
 
 #[laravel::test]
+async fn admins_can_pick_the_panel_layout(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+
+    app.get("/admin/settings")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("settings.layout", "sidebar")
+        .equals("layout", "sidebar");
+
+    app.patch("/admin/settings")
+        .acting_as(&admin)
+        .from("/admin/settings")
+        .form([("app_name", "Skyport"), ("layout", "legacy")])
+        .await
+        .assert_redirect_back_without_errors();
+
+    assert_eq!(setting(app_settings::LAYOUT_KEY).await?.as_deref(), Some("legacy"));
+    app.get("/admin/settings")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("settings.layout", "legacy")
+        .equals("layout", "legacy");
+
+    // Leaving the layout out keeps it, and an unknown one is refused.
+    app.patch("/admin/settings")
+        .acting_as(&admin)
+        .from("/admin/settings")
+        .form([("app_name", "Skyport")])
+        .await
+        .assert_redirect_back_without_errors();
+    assert_eq!(setting(app_settings::LAYOUT_KEY).await?.as_deref(), Some("legacy"));
+
+    app.patch("/admin/settings")
+        .acting_as(&admin)
+        .from("/admin/settings")
+        .form([("app_name", "Skyport"), ("layout", "fancy")])
+        .await
+        .assert_redirect_back_with_errors(&["layout"]);
+    assert_eq!(setting(app_settings::LAYOUT_KEY).await?.as_deref(), Some("legacy"));
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn only_known_themes_can_be_chosen(app: Application) -> laravel::Result<()> {
     let admin = admin().await?;
 
