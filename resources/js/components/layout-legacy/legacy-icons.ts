@@ -14,6 +14,7 @@ import {
     faSitemap,
     faTableCellsLarge,
     faUsers,
+    faWarehouse,
     faWrench,
 } from '@fortawesome/free-solid-svg-icons';
 
@@ -29,6 +30,7 @@ export const LEGACY_ADMIN_ICONS: Record<string, IconDefinition> = {
     servers: faServer,
     users: faUsers,
     'cargo-bays': faTableCellsLarge,
+    depot: faWarehouse,
     cargo: faEgg,
     mounts: faMagicWandSparkles,
 };
@@ -43,7 +45,7 @@ export const LEGACY_ADMIN_SECTIONS: { title: string; ids: string[] }[] = [
         title: 'Management',
         ids: ['databases', 'locations', 'nodes', 'servers', 'users'],
     },
-    { title: 'Service Management', ids: ['mounts', 'cargo-bays', 'cargo'] },
+    { title: 'Service Management', ids: ['mounts', 'cargo-bays', 'cargo', 'depot'] },
 ];
 
 /** Pterodactyl's server tab order, using our item ids. */

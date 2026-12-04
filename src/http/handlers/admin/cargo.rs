@@ -1,10 +1,9 @@
-//! `/admin/cargo` and `/admin/depot` (`CargoController` and `DepotController`).
+//! `/admin/cargo` (`CargoController`). The depot is in [`super::depot`].
 
 use laravel::db::{self, col};
 use laravel::inertia::{self, props};
 use laravel::model::update;
 use laravel::prelude::*;
-use laravel::routing::Params;
 use laravel::validation::InvalidInput;
 use serde_json::{Value, json};
 
@@ -12,7 +11,7 @@ use super::{RecordTab, back_with_error, counted, record_tab, search_term, succes
 use crate::models::{Cargo, CargoBay, Node, Server};
 use crate::routes::path;
 use crate::services::cargo_definitions::{self, CompiledCargo, DefinitionError};
-use crate::services::{cargo_bays, depot};
+use crate::services::depot;
 use crate::support::time::iso8601_opt;
 
 #[laravel::query]
@@ -42,7 +41,7 @@ pub async fn index(Query(filters): Query<CargoFilters>) -> laravel::Result<Respo
         props! {
             cargo => cargo,
             filters => json!({ "search": filters.search.clone().unwrap_or_default() }),
-            depot => depot::payload().await?,
+            depot_updates => depot::outdated(&depot::Catalog::current().await?).await?.len(),
             bays => bay_options().await?,
         },
     )
@@ -108,6 +107,8 @@ fn resource(cargo: &Cargo) -> Value {
         "cargofile": cargo.cargofile,
         "created_at": iso8601_opt(cargo.created_at.as_ref()),
         "definition": cargo.definition,
+        "depot_key": cargo.depot_key,
+        "depot_version": cargo.depot_version,
         "description": cargo.description,
         "docker_images_count": count("docker_images"),
         "id": cargo.id,
@@ -275,64 +276,6 @@ pub async fn delete_unused(ids: &[i64]) -> laravel::Result<bool> {
         Ok(true)
     })
     .await
-}
-
-/// Installs a depot entry as a cargo, unless a cargo with its slug exists.
-pub async fn install_from_depot(Params(key): Params<String>) -> laravel::Result<Redirect> {
-    let item = depot::find_or_fail(&key).map_err(|message| crate::http::handlers::invalid("key", &message))?;
-    let name = item["name"].as_str().unwrap_or_default();
-    let compiled =
-        cargo_definitions::compile(&depot::build_definition(item)).map_err(|error| definition_error("key", error))?;
-
-    if Cargo::query()
-        .filter(Cargo::slug.eq(compiled.slug.clone()))
-        .exists()
-        .await?
-    {
-        return Ok(success(format!("{name} is already installed.")));
-    }
-    let mut cargo = compiled.create().await?;
-    if let Some(bay) = cargo_bays::for_depot_category(&text_of(item, "category")).await? {
-        update!(cargo {
-            cargo_bay_id: Some(bay.id)
-        })
-        .await?;
-    }
-
-    Ok(success(format!("{name} installed from depot.")))
-}
-
-/// Removes a depot entry's cargo, unless servers still use it.
-pub async fn remove_from_depot(Params(key): Params<String>) -> laravel::Result<Redirect> {
-    let item = depot::find_or_fail(&key).map_err(|message| crate::http::handlers::invalid("key", &message))?;
-    let name = item["name"].as_str().unwrap_or_default();
-
-    let Some(cargo) = Cargo::query()
-        .with_count(Cargo::servers)
-        .filter(Cargo::slug.eq(depot::slug(item)))
-        .first()
-        .await?
-    else {
-        return Ok(success(format!("{name} is not installed.")));
-    };
-
-    let servers = usize::try_from(cargo.servers.count()).unwrap_or(usize::MAX);
-    if servers > 0 {
-        return Ok(back_with_error(
-            "key",
-            format!(
-                "{name} is used by {}. Remove them first.",
-                counted(servers, "server", "servers")
-            ),
-        ));
-    }
-    cargo.delete().await?;
-
-    Ok(success(format!("{name} removed.")))
-}
-
-fn text_of(item: &Value, key: &str) -> String {
-    item[key].as_str().unwrap_or_default().to_owned()
 }
 
 #[laravel::input]

@@ -5,6 +5,7 @@
 import {
     ArchiveBoxIcon,
     BoltIcon,
+    BuildingStorefrontIcon,
     CircleStackIcon,
     ClipboardDocumentListIcon,
     ClockIcon,
@@ -34,6 +35,7 @@ export const NAV_ICONS: Record<string, NavIcon> = {
     users: UsersIcon,
     cargo: CubeIcon,
     'cargo-bays': Square3Stack3DIcon,
+    depot: BuildingStorefrontIcon,
     mounts: LinkIcon,
     locations: MapPinIcon,
     nodes: CpuChipIcon,

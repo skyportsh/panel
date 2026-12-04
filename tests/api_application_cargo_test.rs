@@ -374,7 +374,7 @@ async fn the_depot_is_listed_and_installs_entries_once(app: Application) -> lara
         .assert_ok()
         .assert_json_path("object", "depot_catalog")
         .assert_json_path("attributes.source_url", "https://github.com/skyportsh/depot")
-        .assert_json_path("attributes.items.0.key", "minecraft-vanilla")
+        .assert_json_path("attributes.items.6.key", "minecraft-vanilla")
         .assert_json_path("attributes.installed", json!([]));
 
     let response = app.post(app_api("/depot/minecraft-paper/install")).token(&token).await;

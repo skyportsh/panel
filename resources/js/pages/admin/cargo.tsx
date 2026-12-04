@@ -1,4 +1,4 @@
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import {
     Ellipsis,
     FileUp,
@@ -16,14 +16,13 @@ import {
     importMethod as importCargo,
     store,
 } from '@/routes/admin/cargo';
+import { index as depotIndex } from '@/routes/admin/depot';
 import { sourceLabel } from '@/components/admin/cargo-parts';
 import type { AdminCargo } from '@/components/admin/cargo-parts';
 import { ConfirmDeleteDialog, DataTable } from '@/components/admin/data-table';
 import type { Column, PaginatedData } from '@/components/admin/data-table';
-import DepotModal from '@/components/admin/depot-modal';
-import type { DepotPayload } from '@/components/admin/depot-modal';
 import InputError from '@/components/input-error';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import {
     Dialog,
     DialogContent,
@@ -50,7 +49,7 @@ import type { BreadcrumbItem } from '@/types';
 type Props = {
     cargo: PaginatedData<AdminCargo>;
     filters: { search: string };
-    depot: DepotPayload;
+    depot_updates: number;
     bays: { id: number; name: string }[];
 };
 
@@ -336,12 +335,16 @@ function ImportCargoModal({
     );
 }
 
-export default function Cargo({ cargo, filters, depot, bays }: Props) {
+export default function Cargo({
+    cargo,
+    filters,
+    depot_updates: depotUpdates,
+    bays,
+}: Props) {
     const bayNames = new Map(bays.map((bay) => [bay.id, bay.name]));
     const [search, setSearch] = useState(filters.search);
     const creatingCargoDialog = useDialogState<boolean>();
     const importingCargoDialog = useDialogState<boolean>();
-    const depotDialog = useDialogState<boolean>();
     const [deletingCargo, setDeletingCargo] = useState<AdminCargo | null>(null);
     const [singleDeleting, setSingleDeleting] = useState(false);
 
@@ -457,14 +460,21 @@ export default function Cargo({ cargo, filters, depot, bays }: Props) {
                     emptyMessage="No cargo found"
                     actions={
                         <>
-                            <Button
-                                size="table"
-                                variant="outline"
-                                onClick={() => depotDialog.show(true)}
+                            <Link
+                                href={depotIndex.url()}
+                                className={buttonVariants({
+                                    size: 'table',
+                                    variant: 'outline',
+                                })}
                             >
                                 <Warehouse className="h-3.5 w-3.5" />
                                 Depot
-                            </Button>
+                                {depotUpdates > 0 ? (
+                                    <span className="rounded-full bg-amber-500/15 px-1.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                                        {depotUpdates}
+                                    </span>
+                                ) : null}
+                            </Link>
                             <Button
                                 size="table"
                                 variant="outline"
@@ -496,14 +506,6 @@ export default function Cargo({ cargo, filters, depot, bays }: Props) {
                 <ImportCargoModal
                     open={importingCargoDialog.open}
                     onClose={importingCargoDialog.hide}
-                />
-            ) : null}
-
-            {depotDialog.payload ? (
-                <DepotModal
-                    depot={depot}
-                    open={depotDialog.open}
-                    onClose={depotDialog.hide}
                 />
             ) : null}
 

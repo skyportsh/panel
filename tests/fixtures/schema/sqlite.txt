@@ -79,6 +79,7 @@ cargo_bays.id integer notnull=1 default=NULL pk=1
 cargo_bays.name varchar notnull=1 default=NULL pk=0
 cargo_bays.updated_at datetime notnull=0 default=NULL pk=0
 cargos fk cargo_bay_id -> cargo_bays.id on_delete=SET NULL
+cargos index cargos_depot_key_index unique=0 origin=c cols=depot_key
 cargos index cargos_name_unique unique=1 origin=c cols=name
 cargos index cargos_slug_unique unique=1 origin=c cols=slug
 cargos.author varchar notnull=1 default=NULL pk=0
@@ -90,6 +91,8 @@ cargos.config_startup text notnull=0 default=NULL pk=0
 cargos.config_stop text notnull=0 default=NULL pk=0
 cargos.created_at datetime notnull=0 default=NULL pk=0
 cargos.definition text notnull=1 default=NULL pk=0
+cargos.depot_key varchar notnull=0 default=NULL pk=0
+cargos.depot_version integer notnull=0 default=NULL pk=0
 cargos.description text notnull=0 default=NULL pk=0
 cargos.docker_images text notnull=0 default=NULL pk=0
 cargos.features text notnull=0 default=NULL pk=0
@@ -117,6 +120,26 @@ database_hosts.password text notnull=1 default=NULL pk=0
 database_hosts.port integer notnull=1 default='3306' pk=0
 database_hosts.updated_at datetime notnull=0 default=NULL pk=0
 database_hosts.username varchar notnull=1 default=NULL pk=0
+depot_snapshots.body text notnull=1 default=NULL pk=0
+depot_snapshots.commit varchar notnull=0 default=NULL pk=0
+depot_snapshots.created_at datetime notnull=0 default=NULL pk=0
+depot_snapshots.generated_at datetime notnull=0 default=NULL pk=0
+depot_snapshots.id integer notnull=1 default=NULL pk=1
+depot_snapshots.updated_at datetime notnull=0 default=NULL pk=0
+depot_updates fk cargo_id -> cargos.id on_delete=SET NULL
+depot_updates fk user_id -> users.id on_delete=SET NULL
+depot_updates index depot_updates_created_at_index unique=0 origin=c cols=created_at
+depot_updates.action varchar notnull=1 default=NULL pk=0
+depot_updates.cargo_id integer notnull=0 default=NULL pk=0
+depot_updates.cargo_name varchar notnull=1 default=NULL pk=0
+depot_updates.changes text notnull=1 default=NULL pk=0
+depot_updates.created_at datetime notnull=0 default=NULL pk=0
+depot_updates.depot_key varchar notnull=1 default=NULL pk=0
+depot_updates.from_version integer notnull=0 default=NULL pk=0
+depot_updates.id integer notnull=1 default=NULL pk=1
+depot_updates.to_version integer notnull=1 default=NULL pk=0
+depot_updates.updated_at datetime notnull=0 default=NULL pk=0
+depot_updates.user_id integer notnull=0 default=NULL pk=0
 failed_jobs index failed_jobs_uuid_unique unique=1 origin=c cols=uuid
 failed_jobs.connection text notnull=1 default=NULL pk=0
 failed_jobs.exception text notnull=1 default=NULL pk=0

@@ -19,6 +19,9 @@ pub const ANNOUNCEMENT_TYPE_KEY: &str = "announcement_type";
 pub const ANNOUNCEMENT_DISMISSABLE_KEY: &str = "announcement_dismissable";
 pub const ANNOUNCEMENT_ICON_KEY: &str = "announcement_icon";
 pub const TELEMETRY_ENABLED_KEY: &str = "telemetry_enabled";
+pub const DEPOT_INDEX_URL_KEY: &str = "depot_index_url";
+pub const DEPOT_CHECKED_AT_KEY: &str = "depot_checked_at";
+pub const DEPOT_CHECK_ERROR_KEY: &str = "depot_check_error";
 pub const ALLOCATIONS_ENABLED_KEY: &str = "allocations_enabled";
 pub const ALLOCATIONS_LIMIT_KEY: &str = "allocations_limit";
 pub const SFTP_IP_MODE_KEY: &str = "sftp_ip_mode";
@@ -202,6 +205,25 @@ impl AppSettings {
     /// setting, which defaults to on.
     pub fn telemetry_enabled(&self, env_override: Option<bool>) -> bool {
         env_override.unwrap_or_else(|| self.value(TELEMETRY_ENABLED_KEY).is_none_or(|value| value == "1"))
+    }
+
+    /// The URL the depot index is fetched from.
+    pub fn depot_index_url(&self) -> String {
+        self.value(DEPOT_INDEX_URL_KEY)
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+            .unwrap_or(crate::services::depot::DEFAULT_INDEX_URL)
+            .to_owned()
+    }
+
+    /// When the panel last checked the depot index (ISO 8601).
+    pub fn depot_checked_at(&self) -> Option<&str> {
+        self.value(DEPOT_CHECKED_AT_KEY).filter(|at| !at.is_empty())
+    }
+
+    /// Why the last check of the depot index failed, if it did.
+    pub fn depot_check_error(&self) -> Option<&str> {
+        self.value(DEPOT_CHECK_ERROR_KEY).filter(|error| !error.is_empty())
     }
 
     pub fn allocations_enabled(&self) -> bool {

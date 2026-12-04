@@ -120,6 +120,9 @@ cargos.variables longtext null=YES default=NULL extra= collation=utf8mb4_bin
 cargos fk cargos_cargo_bay_id_foreign cargo_bay_id -> cargo_bays.id on_delete=SET NULL
 cargos index cargos_cargo_bay_id_foreign unique=0 cols=cargo_bay_id
 cargos.cargo_bay_id bigint(20) unsigned null=YES default=NULL extra= collation=-
+cargos index cargos_depot_key_index unique=0 cols=depot_key
+cargos.depot_key varchar(255) null=YES default=NULL extra= collation=utf8mb4_unicode_ci
+cargos.depot_version int(11) null=YES default=NULL extra= collation=-
 database_hosts fk database_hosts_node_id_foreign node_id -> nodes.id on_delete=SET NULL
 database_hosts index database_hosts_node_id_foreign unique=0 cols=node_id
 database_hosts index PRIMARY unique=1 cols=id
@@ -134,6 +137,32 @@ database_hosts.password text null=NO default=NULL extra= collation=utf8mb4_unico
 database_hosts.port int(10) unsigned null=NO default=3306 extra= collation=-
 database_hosts.updated_at timestamp null=YES default=NULL extra= collation=-
 database_hosts.username varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
+depot_snapshots index PRIMARY unique=1 cols=id
+depot_snapshots table engine=InnoDB collation=utf8mb4_unicode_ci
+depot_snapshots.body longtext null=NO default=NULL extra= collation=utf8mb4_unicode_ci
+depot_snapshots.commit varchar(255) null=YES default=NULL extra= collation=utf8mb4_unicode_ci
+depot_snapshots.created_at timestamp null=YES default=NULL extra= collation=-
+depot_snapshots.generated_at timestamp null=YES default=NULL extra= collation=-
+depot_snapshots.id bigint(20) unsigned null=NO default=NULL extra=auto_increment collation=-
+depot_snapshots.updated_at timestamp null=YES default=NULL extra= collation=-
+depot_updates fk depot_updates_cargo_id_foreign cargo_id -> cargos.id on_delete=SET NULL
+depot_updates fk depot_updates_user_id_foreign user_id -> users.id on_delete=SET NULL
+depot_updates index depot_updates_cargo_id_foreign unique=0 cols=cargo_id
+depot_updates index depot_updates_created_at_index unique=0 cols=created_at
+depot_updates index depot_updates_user_id_foreign unique=0 cols=user_id
+depot_updates index PRIMARY unique=1 cols=id
+depot_updates table engine=InnoDB collation=utf8mb4_unicode_ci
+depot_updates.action varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
+depot_updates.cargo_id bigint(20) unsigned null=YES default=NULL extra= collation=-
+depot_updates.cargo_name varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
+depot_updates.changes longtext null=NO default=NULL extra= collation=utf8mb4_bin
+depot_updates.created_at timestamp null=YES default=NULL extra= collation=-
+depot_updates.depot_key varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
+depot_updates.from_version int(11) null=YES default=NULL extra= collation=-
+depot_updates.id bigint(20) unsigned null=NO default=NULL extra=auto_increment collation=-
+depot_updates.to_version int(11) null=NO default=NULL extra= collation=-
+depot_updates.updated_at timestamp null=YES default=NULL extra= collation=-
+depot_updates.user_id bigint(20) unsigned null=YES default=NULL extra= collation=-
 failed_jobs index failed_jobs_uuid_unique unique=1 cols=uuid
 failed_jobs index PRIMARY unique=1 cols=id
 failed_jobs table engine=InnoDB collation=utf8mb4_unicode_ci

@@ -103,6 +103,7 @@ cargos cargos_slug_unique UNIQUE (slug)
 cargos index UNIQUE btree (id) name=cargos_pkey
 cargos index UNIQUE btree (name) name=cargos_name_unique
 cargos index UNIQUE btree (slug) name=cargos_slug_unique
+cargos index btree (depot_key) name=cargos_depot_key_index
 cargos.author character varying(255) null=NO default=NULL
 cargos.cargo_bay_id bigint null=YES default=NULL
 cargos.cargofile text null=NO default=NULL
@@ -112,6 +113,8 @@ cargos.config_startup text null=YES default=NULL
 cargos.config_stop character varying(255) null=YES default=NULL
 cargos.created_at timestamp without time zone null=YES default=NULL
 cargos.definition json null=NO default=NULL
+cargos.depot_key character varying(255) null=YES default=NULL
+cargos.depot_version integer null=YES default=NULL
 cargos.description text null=YES default=NULL
 cargos.docker_images json null=YES default=NULL
 cargos.features json null=YES default=NULL
@@ -141,6 +144,30 @@ database_hosts.password text null=NO default=NULL
 database_hosts.port integer null=NO default=3306
 database_hosts.updated_at timestamp without time zone null=YES default=NULL
 database_hosts.username character varying(255) null=NO default=NULL
+depot_snapshots depot_snapshots_pkey PRIMARY KEY (id)
+depot_snapshots index UNIQUE btree (id) name=depot_snapshots_pkey
+depot_snapshots.body text null=NO default=NULL
+depot_snapshots.commit character varying(255) null=YES default=NULL
+depot_snapshots.created_at timestamp without time zone null=YES default=NULL
+depot_snapshots.generated_at timestamp without time zone null=YES default=NULL
+depot_snapshots.id bigint null=NO default=nextval('depot_snapshots_id_seq'::regclass)
+depot_snapshots.updated_at timestamp without time zone null=YES default=NULL
+depot_updates depot_updates_cargo_id_foreign FOREIGN KEY (cargo_id) REFERENCES cargos(id) ON DELETE SET NULL
+depot_updates depot_updates_pkey PRIMARY KEY (id)
+depot_updates depot_updates_user_id_foreign FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+depot_updates index UNIQUE btree (id) name=depot_updates_pkey
+depot_updates index btree (created_at) name=depot_updates_created_at_index
+depot_updates.action character varying(255) null=NO default=NULL
+depot_updates.cargo_id bigint null=YES default=NULL
+depot_updates.cargo_name character varying(255) null=NO default=NULL
+depot_updates.changes json null=NO default=NULL
+depot_updates.created_at timestamp without time zone null=YES default=NULL
+depot_updates.depot_key character varying(255) null=NO default=NULL
+depot_updates.from_version integer null=YES default=NULL
+depot_updates.id bigint null=NO default=nextval('depot_updates_id_seq'::regclass)
+depot_updates.to_version integer null=NO default=NULL
+depot_updates.updated_at timestamp without time zone null=YES default=NULL
+depot_updates.user_id bigint null=YES default=NULL
 failed_jobs failed_jobs_pkey PRIMARY KEY (id)
 failed_jobs failed_jobs_uuid_unique UNIQUE (uuid)
 failed_jobs index UNIQUE btree (id) name=failed_jobs_pkey

@@ -4,9 +4,24 @@ import { defineRoute, type Arg, type BoundArg, type NoArgs, type WithArgs } from
 /** DELETE /admin/depot/{key} (App\Http\Controllers\Admin\DepotController@destroy) */
 export const destroy = defineRoute<WithArgs<{ key: Arg } | [key: Arg] | Arg>, ['delete']>(['delete'], '/admin/depot/{key}', ['key'])
 
+/** GET /admin/depot (App\Http\Controllers\Admin\DepotController@index) */
+export const index = defineRoute<NoArgs, ['get', 'head']>(['get', 'head'], '/admin/depot', [])
+
 /** POST /admin/depot/{key}/install (App\Http\Controllers\Admin\DepotController@install) */
 export const install = defineRoute<WithArgs<{ key: Arg } | [key: Arg] | Arg>, ['post']>(['post'], '/admin/depot/{key}/install', ['key'])
 
-const DepotController = { destroy, install }
+/** POST /admin/depot/refresh (App\Http\Controllers\Admin\DepotController@refresh) */
+export const refresh = defineRoute<NoArgs, ['post']>(['post'], '/admin/depot/refresh', [])
+
+/** PATCH /admin/depot/settings (App\Http\Controllers\Admin\DepotController@updateSettings) */
+export const updateSettings = defineRoute<NoArgs, ['patch']>(['patch'], '/admin/depot/settings', [])
+
+/** POST /admin/depot/cargo/{cargo}/update (App\Http\Controllers\Admin\DepotController@update) */
+export const update = defineRoute<WithArgs<{ cargo: BoundArg } | [cargo: BoundArg] | BoundArg>, ['post']>(['post'], '/admin/depot/cargo/{cargo}/update', ['cargo'])
+
+/** POST /admin/depot/update-all (App\Http\Controllers\Admin\DepotController@updateAll) */
+export const updateAll = defineRoute<NoArgs, ['post']>(['post'], '/admin/depot/update-all', [])
+
+const DepotController = { destroy, index, install, refresh, updateSettings, update, updateAll }
 
 export default DepotController

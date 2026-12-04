@@ -17,6 +17,10 @@ pub struct Cargo {
     pub config_startup: Option<String>,
     pub config_stop: Option<String>,
     pub definition: serde_json::Value,
+    /// The depot entry the cargo was installed from, if any.
+    pub depot_key: Option<String>,
+    /// The version of that entry the cargo has.
+    pub depot_version: Option<i64>,
     pub description: Option<String>,
     pub docker_images: Option<serde_json::Value>,
     pub features: Option<serde_json::Value>,
