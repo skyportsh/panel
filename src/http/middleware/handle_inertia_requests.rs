@@ -61,6 +61,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             announcementDismissable => settings.announcement_dismissable(),
             announcementIcon => settings.announcement_icon(),
             themeCSS => settings.theme_css(None),
+            layout => settings.layout(),
             serverTransfer => transfer,
             serverAccess => access,
             serverSwitcher => switcher,

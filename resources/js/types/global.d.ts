@@ -12,6 +12,7 @@ declare module '@inertiajs/core' {
                 warning?: string | null;
             };
             sidebarOpen: boolean;
+            layout?: 'sidebar' | 'compact' | 'legacy';
             impersonating: boolean;
             serverAccess?: ServerAccess | null;
             [key: string]: unknown;

@@ -36,6 +36,8 @@ import type { Tab } from '@/components/ui/sliding-tabs';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/components/ui/sonner';
+import { LayoutPicker } from '@/components/admin/layout-picker';
+import type { PanelLayout } from '@/components/admin/layout-picker';
 import { cn } from '@/lib/utils';
 import AdminLayout from '@/layouts/admin/layout';
 import AppLayout from '@/layouts/app-layout';
@@ -102,6 +104,7 @@ type Props = {
         telemetry_enabled: boolean;
         allocations_enabled: boolean;
         allocations_limit: number;
+        layout: PanelLayout;
         sftp_ip_mode: SftpIpMode;
         theme: string;
         two_factor_requirement: TwoFactorRequirement;
@@ -136,6 +139,7 @@ type SettingsFormData = {
     telemetry_enabled: boolean;
     allocations_enabled: boolean;
     allocations_limit: number;
+    layout: PanelLayout;
     sftp_ip_mode: SftpIpMode;
     theme: string;
     two_factor_requirement: TwoFactorRequirement;
@@ -154,6 +158,7 @@ const pageTabs: Tab[] = [
     { id: 'security', label: 'Security' },
     { id: 'mail', label: 'Mail' },
     { id: 'themes', label: 'Themes' },
+    { id: 'layout', label: 'Layout' },
 ];
 
 const twoFactorOptions: Tab[] = [
@@ -356,6 +361,7 @@ export default function Settings({ settings, themes, mail }: Props) {
         telemetry_enabled: settings.telemetry_enabled,
         allocations_enabled: settings.allocations_enabled,
         allocations_limit: settings.allocations_limit,
+        layout: settings.layout,
         sftp_ip_mode: settings.sftp_ip_mode,
         theme: settings.theme,
         two_factor_requirement: settings.two_factor_requirement,
@@ -931,6 +937,46 @@ export default function Settings({ settings, themes, mail }: Props) {
                                                     during server creation.
                                                 </p>
                                             </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="flex items-center gap-4">
+                                    <Button
+                                        type="submit"
+                                        disabled={
+                                            submitting ||
+                                            form.processing ||
+                                            !form.isDirty
+                                        }
+                                    >
+                                        {(submitting || form.processing) && (
+                                            <Spinner />
+                                        )}
+                                        Save
+                                    </Button>
+                                </div>
+                            </div>
+                        )}
+                        {tab === 'layout' && (
+                            <div className="space-y-4">
+                                <div className="rounded-md bg-sidebar p-1">
+                                    <div className="rounded-md border border-sidebar-accent bg-background p-6">
+                                        <Heading
+                                            variant="small"
+                                            title="Panel layout"
+                                            description="How navigation is laid out for everyone on the panel."
+                                        />
+                                        <div className="mt-6">
+                                            <LayoutPicker
+                                                value={form.data.layout}
+                                                onChange={(layout) =>
+                                                    form.setData(
+                                                        'layout',
+                                                        layout,
+                                                    )
+                                                }
+                                            />
                                         </div>
                                     </div>
                                 </div>

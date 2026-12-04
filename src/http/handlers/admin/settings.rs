@@ -34,6 +34,7 @@ pub async fn index() -> laravel::Result<Response> {
                 "announcement_icon": settings.announcement_icon(),
                 "telemetry_enabled": settings.telemetry_enabled(Skyport::current().telemetry_override()),
                 "allocations_enabled": settings.allocations_enabled(),
+                "layout": settings.layout(),
                 "allocations_limit": settings.allocations_limit(),
                 "sftp_ip_mode": settings.sftp_ip_mode(),
                 "theme": settings.theme(),
@@ -65,6 +66,8 @@ pub struct UpdateSettings {
     telemetry_enabled: bool,
     #[serde(default)]
     allocations_enabled: bool,
+    #[validate(one_of("sidebar", "compact", "legacy").message("The selected layout is invalid."))]
+    layout: Option<String>,
     #[validate(min_value(0), max_value(100))]
     allocations_limit: Option<i64>,
     #[validate(one_of("node_host", "allocation_ip").message("The selected SFTP IP mode is invalid."))]
@@ -109,6 +112,9 @@ pub async fn update(Valid(input): Valid<UpdateSettings>) -> laravel::Result<Redi
     .await?;
     app_settings::set_telemetry_enabled(input.telemetry_enabled).await?;
     app_settings::set_allocations_enabled(input.allocations_enabled).await?;
+    if let Some(layout) = input.layout.as_deref() {
+        app_settings::set_layout(layout).await?;
+    }
     app_settings::set_allocations_limit(input.allocations_limit.unwrap_or(0)).await?;
     if let Some(mode) = input.sftp_ip_mode.as_deref() {
         app_settings::set_sftp_ip_mode(mode).await?;

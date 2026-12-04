@@ -26,6 +26,12 @@ pub const SFTP_IP_MODE_NODE_HOST: &str = "node_host";
 pub const SFTP_IP_MODE_ALLOCATION_IP: &str = "allocation_ip";
 pub const THEME_KEY: &str = "theme";
 pub const TWO_FACTOR_REQUIREMENT_KEY: &str = "two_factor_requirement";
+/// The panel layout: the inset sidebar, the compact icon rail, or the Pterodactyl-style layout.
+pub const LAYOUT_KEY: &str = "layout";
+pub const LAYOUT_SIDEBAR: &str = "sidebar";
+pub const LAYOUT_COMPACT: &str = "compact";
+pub const LAYOUT_LEGACY: &str = "legacy";
+pub const LAYOUTS: [&str; 3] = [LAYOUT_SIDEBAR, LAYOUT_COMPACT, LAYOUT_LEGACY];
 /// Who must use two-factor authentication: nobody, administrators, or everyone.
 pub const TWO_FACTOR_REQUIREMENTS: [&str; 3] = ["none", "admins", "all"];
 
@@ -190,6 +196,13 @@ impl AppSettings {
         self.flag(ALLOCATIONS_ENABLED_KEY)
     }
 
+    /// The panel layout; the sidebar unless an admin picks another.
+    pub fn layout(&self) -> &'static str {
+        self.value(LAYOUT_KEY)
+            .and_then(|layout| LAYOUTS.into_iter().find(|known| *known == layout))
+            .unwrap_or(LAYOUT_SIDEBAR)
+    }
+
     pub fn allocations_limit(&self) -> i64 {
         self.value(ALLOCATIONS_LIMIT_KEY)
             .map_or(0, |value| php_int(value).max(0))
@@ -309,6 +322,14 @@ pub async fn set_telemetry_enabled(enabled: bool) -> laravel::Result<()> {
 
 pub async fn set_allocations_enabled(enabled: bool) -> laravel::Result<()> {
     put(ALLOCATIONS_ENABLED_KEY, flag(enabled)).await
+}
+
+pub async fn set_layout(layout: &str) -> laravel::Result<()> {
+    if !LAYOUTS.contains(&layout) {
+        return Err(laravel::Error::msg(format!("Invalid layout [{layout}].")));
+    }
+
+    put(LAYOUT_KEY, layout).await
 }
 
 pub async fn set_allocations_limit(limit: i64) -> laravel::Result<()> {
@@ -604,6 +625,7 @@ mod tests {
         assert_eq!(defaults.announcement_icon(), "megaphone");
         assert!(defaults.telemetry_enabled(None));
         assert!(!defaults.allocations_enabled());
+        assert_eq!(defaults.layout(), LAYOUT_SIDEBAR);
         assert_eq!(defaults.allocations_limit(), 0);
         assert_eq!(defaults.sftp_ip_mode(), SFTP_IP_MODE_NODE_HOST);
         assert!(!defaults.uses_allocation_ip_for_sftp());
@@ -642,6 +664,7 @@ mod tests {
             (ANNOUNCEMENT_ICON_KEY, "bell"),
             (TELEMETRY_ENABLED_KEY, "0"),
             (ALLOCATIONS_ENABLED_KEY, "1"),
+            (LAYOUT_KEY, LAYOUT_LEGACY),
             (ALLOCATIONS_LIMIT_KEY, "12abc"),
             (SFTP_IP_MODE_KEY, SFTP_IP_MODE_ALLOCATION_IP),
             (THEME_KEY, "dracula"),
@@ -654,6 +677,7 @@ mod tests {
         assert!(!stored.telemetry_enabled(None));
         assert!(stored.telemetry_enabled(Some(true)));
         assert!(stored.allocations_enabled());
+        assert_eq!(stored.layout(), LAYOUT_LEGACY);
         assert_eq!(stored.allocations_limit(), 12);
         assert!(stored.uses_allocation_ip_for_sftp());
         assert_eq!(stored.theme(), "dracula");
@@ -666,6 +690,7 @@ mod tests {
             (ANNOUNCEMENT_ICON_KEY, "skull"),
             (ALLOCATIONS_LIMIT_KEY, "-5"),
             (SFTP_IP_MODE_KEY, "other"),
+            (LAYOUT_KEY, "fancy"),
             (THEME_KEY, "../etc/passwd"),
             (ANNOUNCEMENT_KEY, "hidden"),
         ]);
@@ -673,6 +698,7 @@ mod tests {
         assert_eq!(stored.announcement_icon(), "megaphone");
         assert_eq!(stored.allocations_limit(), 0);
         assert_eq!(stored.sftp_ip_mode(), SFTP_IP_MODE_NODE_HOST);
+        assert_eq!(stored.layout(), LAYOUT_SIDEBAR);
         assert_eq!(stored.theme(), DEFAULT_THEME);
         assert_eq!(stored.announcement(), None);
     }

@@ -3,31 +3,15 @@ import {
     Check,
     ChevronsUpDown,
     Ellipsis,
-    KeyRound,
     Play,
     RotateCw,
     Square,
     X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import AuditLogIcon from '@/components/audit-log-icon';
-import BackupsIcon from '@/components/backups-icon';
-import CargoBayIcon from '@/components/cargo-bay-icon';
-import CargoIcon from '@/components/cargo-icon';
-import ConsoleIcon from '@/components/console-icon';
-import DashboardIcon from '@/components/dashboard-icon';
-import DatabasesIcon from '@/components/databases-icon';
-import FilesIcon from '@/components/files-icon';
-import LocationsIcon from '@/components/locations-icon';
+import { useMemo, useRef } from 'react';
 import { NavMain } from '@/components/nav-main';
 import { NavUser } from '@/components/nav-user';
-import NetworkingIcon from '@/components/networking-icon';
-import NodesIcon from '@/components/nodes-icon';
-import ServerIcon from '@/components/server-icon';
 import ServerStatusIndicator from '@/components/server-status-indicator';
-
-import ServerUsersIcon from '@/components/server-users-icon';
-import SettingsIcon from '@/components/settings-icon';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -46,89 +30,25 @@ import {
     SidebarMenuButton,
     SidebarMenuItem,
 } from '@/components/ui/sidebar';
-import { toast } from '@/components/ui/sonner';
-import UsersIcon from '@/components/users-icon';
-import WorkflowsIcon from '@/components/workflows-icon';
 import {
-    hasAnyServerPermission,
-    hasServerPermission,
-    type ServerAccess,
-} from '@/lib/server-permissions';
-import {
-    powerActionsForState,
-    type ServerRuntimeState,
-} from '@/lib/server-runtime';
+    type NavigationContext,
+    type SidebarServer,
+    useAppNavigation,
+} from '@/hooks/use-app-navigation';
+import { useServerPower } from '@/hooks/use-server-power';
+import type { ServerAccess } from '@/lib/server-permissions';
 import { cn } from '@/lib/utils';
 import { home } from '@/routes';
-import { index as adminApiKeys } from '@/routes/admin/api-keys';
-import { index as adminCargo } from '@/routes/admin/cargo';
-import { index as adminCargoBays } from '@/routes/admin/cargo-bays';
-import { index as adminDatabases } from '@/routes/admin/databases';
-import { index as adminLocations } from '@/routes/admin/locations';
-import { index as adminNodes } from '@/routes/admin/nodes';
 import { index as adminServers } from '@/routes/admin/servers';
-import { index as adminSettings } from '@/routes/admin/settings';
-import { index as adminUsers } from '@/routes/admin/users';
-import {
-    power as powerServer,
-    console as serverConsole,
-    settings as serverSettings,
-} from '@/routes/client/servers';
-import type { NavItem } from '@/types';
-
-type ServerPowerSignal = 'kill' | 'restart' | 'start' | 'stop';
-
-type SidebarServer = {
-    id: number;
-    name: string;
-    status?: string;
-};
-
-function csrfToken(): string {
-    const token = document
-        .querySelector('meta[name="csrf-token"]')
-        ?.getAttribute('content');
-
-    if (!token) {
-        throw new Error('CSRF token not found.');
-    }
-
-    return token;
-}
-
-function powerActionLabel(signal: ServerPowerSignal): string {
-    switch (signal) {
-        case 'kill':
-            return 'Kill';
-        case 'restart':
-            return 'Restart';
-        case 'start':
-            return 'Start';
-        case 'stop':
-            return 'Stop';
-    }
-}
-
-function optimisticStatusForSignal(
-    signal: ServerPowerSignal,
-    currentStatus: string,
-): ServerRuntimeState {
-    switch (signal) {
-        case 'kill':
-            return 'offline';
-        case 'restart':
-            return 'restarting';
-        case 'start':
-            return 'starting';
-        case 'stop':
-            return currentStatus === 'running' ? 'stopping' : 'offline';
-    }
-}
+import { console as serverConsole } from '@/routes/client/servers';
 
 const SERVER_PAGE_PATTERN =
     /^\/server\/\d+\/(files|settings|networking|users|backups|databases)(?:[/?].*)?$/u;
 
-function serverHrefForPage(currentUrl: string, serverId: number): string {
+export function serverHrefForPage(
+    currentUrl: string,
+    serverId: number,
+): string {
     if (SERVER_PAGE_PATTERN.test(currentUrl)) {
         return currentUrl.replace(/^\/server\/\d+/u, `/server/${serverId}`);
     }
@@ -147,27 +67,18 @@ function ServerSidebarCard({
     servers: SidebarServer[];
     serverAccess?: ServerAccess | null;
 }) {
-    const [runtimeState, setRuntimeState] = useState(
-        server.status ?? 'offline',
-    );
-    const [submittingAction, setSubmittingAction] =
-        useState<ServerPowerSignal | null>(null);
-
-    useEffect(() => {
-        setRuntimeState(server.status ?? 'offline');
-        setSubmittingAction(null);
-    }, [server.id, server.status]);
-
-    const availability = useMemo(
-        () => powerActionsForState(runtimeState),
-        [runtimeState],
-    );
-
-    const canStart = hasServerPermission(serverAccess, 'control.start');
-    const canRestart = hasServerPermission(serverAccess, 'control.restart');
-    const canStop = hasServerPermission(serverAccess, 'control.stop');
-    const canKill = hasServerPermission(serverAccess, 'control.kill');
-    const hasAnyPower = canStart || canRestart || canStop || canKill;
+    const {
+        runtimeState,
+        availability,
+        allowed,
+        hasAnyPower,
+        submittingAction,
+        sendPowerSignal,
+    } = useServerPower(server, serverAccess);
+    const canStart = allowed.start;
+    const canRestart = allowed.restart;
+    const canStop = allowed.stop;
+    const canKill = allowed.kill;
 
     const allServersSorted = useMemo(() => {
         const list = [...servers];
@@ -178,49 +89,6 @@ function ServerSidebarCard({
             left.name.localeCompare(right.name),
         );
     }, [server, servers]);
-
-    const sendPowerSignal = async (signal: ServerPowerSignal) => {
-        if (submittingAction !== null) {
-            return;
-        }
-
-        setSubmittingAction(signal);
-
-        try {
-            const response = await fetch(powerServer.url(server.id), {
-                method: 'POST',
-                headers: {
-                    Accept: 'application/json',
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': csrfToken(),
-                    'X-Requested-With': 'XMLHttpRequest',
-                },
-                body: JSON.stringify({ signal }),
-            });
-
-            const payload = (await response.json().catch(() => null)) as {
-                message?: string;
-            } | null;
-
-            if (!response.ok) {
-                throw new Error(
-                    payload?.message || 'The power action could not be sent.',
-                );
-            }
-
-            setRuntimeState(optimisticStatusForSignal(signal, runtimeState));
-            toast.success(`${powerActionLabel(signal)} signal sent.`);
-        } catch (error) {
-            const message =
-                error instanceof Error
-                    ? error.message
-                    : 'The power action could not be sent.';
-
-            toast.error(message);
-        } finally {
-            setSubmittingAction(null);
-        }
-    };
 
     return (
         <div className="px-2 pb-3 group-data-[collapsible=icon]:hidden">
@@ -391,21 +259,7 @@ function ServerSidebarCard({
     );
 }
 
-type SidebarContext = 'home' | 'server' | 'admin';
-
-function sidebarContextFor(url: string, isAdmin: boolean): SidebarContext {
-    if (isAdmin && url.startsWith('/admin')) {
-        return 'admin';
-    }
-
-    if (url.startsWith('/server/')) {
-        return 'server';
-    }
-
-    return 'home';
-}
-
-const contextDepth: Record<SidebarContext, number> = {
+const contextDepth: Record<NavigationContext, number> = {
     home: 0,
     admin: 1,
     server: 1,
@@ -413,19 +267,18 @@ const contextDepth: Record<SidebarContext, number> = {
 
 export function AppSidebar() {
     const page = usePage();
-    const { auth, name, server, serverSwitcher, serverAccess } =
-        page.props as typeof page.props & {
-            server?: SidebarServer;
-            serverSwitcher?: SidebarServer[];
-            serverAccess?: ServerAccess | null;
-        };
-    const isAdminSidebar = auth.user.is_admin && page.url.startsWith('/admin');
+    const { auth, name } = page.props;
+    const {
+        context: currentContext,
+        items: mainNavItems,
+        server,
+        servers: availableServers,
+        serverAccess,
+    } = useAppNavigation();
+    const isAdminSidebar = currentContext === 'admin';
     const isServerSidebar = page.url.startsWith('/server/');
-    const adminDashboardHref = '/admin';
-    const adminActivityHref = '/admin/activity';
 
-    const currentContext = sidebarContextFor(page.url, auth.user.is_admin);
-    const prevContextRef = useRef<SidebarContext>(currentContext);
+    const prevContextRef = useRef<NavigationContext>(currentContext);
     const slideKeyRef = useRef(0);
     const slideClassRef = useRef('');
 
@@ -449,174 +302,6 @@ export function AppSidebar() {
                 ? 'animate-slide-in-right'
                 : 'animate-slide-in-left';
     }
-    const availableServers = serverSwitcher ?? [];
-    const serverId = server?.id;
-    const mainNavItems: NavItem[] = useMemo(() => {
-        if (isAdminSidebar) {
-            return [
-                {
-                    title: 'Overview',
-                    href: adminDashboardHref,
-                    icon: DashboardIcon,
-                },
-                {
-                    title: 'Users',
-                    href: adminUsers.url(),
-                    icon: UsersIcon,
-                },
-                {
-                    title: 'Cargo',
-                    href: adminCargo.url(),
-                    icon: CargoIcon,
-                },
-                {
-                    title: 'Cargo Bays',
-                    href: adminCargoBays.url(),
-                    icon: CargoBayIcon,
-                },
-                {
-                    title: 'Locations',
-                    href: adminLocations.url(),
-                    icon: LocationsIcon,
-                },
-                {
-                    title: 'Nodes',
-                    href: adminNodes.url(),
-                    icon: NodesIcon,
-                },
-                {
-                    title: 'Servers',
-                    href: adminServers.url(),
-                    icon: ServerIcon,
-                },
-                {
-                    title: 'Databases',
-                    href: adminDatabases.url(),
-                    icon: DatabasesIcon,
-                },
-                {
-                    title: 'Activity',
-                    href: adminActivityHref,
-                    icon: AuditLogIcon,
-                },
-                {
-                    title: 'API Keys',
-                    href: adminApiKeys.url(),
-                    icon: KeyRound,
-                },
-                {
-                    title: 'Settings',
-                    href: adminSettings.url(),
-                    icon: SettingsIcon,
-                },
-            ];
-        }
-
-        if (isServerSidebar && serverId) {
-            const items: NavItem[] = [];
-
-            if (hasServerPermission(serverAccess, 'control.console')) {
-                items.push({
-                    title: 'Console',
-                    href: serverConsole.url(serverId),
-                    icon: ConsoleIcon,
-                });
-            }
-
-            if (hasServerPermission(serverAccess, 'file.read')) {
-                items.push({
-                    title: 'Files',
-                    href: `/server/${serverId}/files`,
-                    icon: FilesIcon,
-                });
-            }
-
-            const networkingItems: { title: string; href: string }[] = [];
-
-            if (hasServerPermission(serverAccess, 'allocation.read')) {
-                networkingItems.push({
-                    title: 'Allocations',
-                    href: `/server/${serverId}/networking/allocations`,
-                });
-            }
-
-            if (hasServerPermission(serverAccess, 'firewall.read')) {
-                networkingItems.push({
-                    title: 'Firewall',
-                    href: `/server/${serverId}/networking/firewall`,
-                });
-            }
-
-            if (hasServerPermission(serverAccess, 'settings.read')) {
-                networkingItems.push({
-                    title: 'Interconnect',
-                    href: `/server/${serverId}/networking/interconnect`,
-                });
-            }
-
-            if (networkingItems.length > 0) {
-                items.push({
-                    title: 'Networking',
-                    icon: NetworkingIcon,
-                    pinnable: false,
-                    items: networkingItems,
-                });
-            }
-
-            if (hasServerPermission(serverAccess, 'backup.read')) {
-                items.push({
-                    title: 'Backups',
-                    href: `/server/${serverId}/backups`,
-                    icon: BackupsIcon,
-                });
-            }
-
-            if (hasServerPermission(serverAccess, 'database.read')) {
-                items.push({
-                    title: 'Databases',
-                    href: `/server/${serverId}/databases`,
-                    icon: DatabasesIcon,
-                });
-            }
-
-            if (!serverAccess || serverAccess.isOwner || serverAccess.isAdmin) {
-                items.push({
-                    title: 'Workflows',
-                    href: `/server/${serverId}/workflows`,
-                    icon: WorkflowsIcon,
-                });
-            }
-
-            if (
-                hasAnyServerPermission(serverAccess, ['user.read']) ||
-                serverAccess?.canManageUsers
-            ) {
-                items.push({
-                    title: 'Users',
-                    href: `/server/${serverId}/users`,
-                    icon: ServerUsersIcon,
-                });
-            }
-
-            if (hasServerPermission(serverAccess, 'settings.read')) {
-                items.push({
-                    title: 'Settings',
-                    href: serverSettings.url(serverId),
-                    icon: SettingsIcon,
-                });
-            }
-
-            return items;
-        }
-
-        return [
-            {
-                title: 'Home',
-                href: home(),
-                icon: DashboardIcon,
-            },
-        ];
-    }, [isAdminSidebar, isServerSidebar, serverId, serverAccess]);
 
     return (
         <Sidebar collapsible="icon" variant="inset">
