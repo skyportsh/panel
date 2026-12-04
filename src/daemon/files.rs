@@ -34,12 +34,16 @@ fn path_for(server: &Server, path: &str) -> String {
 }
 
 async fn call(server: &Server, method: Method, path: &str, fields: Value) -> FilesResult {
+    call_with_timeout(server, method, path, fields, 60).await
+}
+
+async fn call_with_timeout(server: &Server, method: Method, path: &str, fields: Value, seconds: i64) -> FilesResult {
     let daemon = match daemon_for(server).await? {
         Ok(daemon) => daemon,
         Err(message) => return Ok(Err(message)),
     };
     let request = match daemon.request(method.clone(), &path_for(server, path)) {
-        Ok(request) => request.timeout(60.seconds()),
+        Ok(request) => request.timeout(seconds.seconds()),
         Err(error) => return Ok(Err(error.to_string())),
     };
     let request = if method == Method::GET {
@@ -148,6 +152,19 @@ pub async fn extract_archive(server: &Server, path: &str, destination: &str) -> 
         Method::POST,
         "/files/extract",
         json!({ "path": path, "destination": destination }),
+    )
+    .await
+}
+
+/// Has the daemon download `url` into `path`, named `name` or after the URL. The daemon refuses
+/// private addresses and caps a pull at 15 minutes, so the panel waits a little longer than that.
+pub async fn pull_file(server: &Server, url: &str, path: &str, name: Option<&str>, overwrite: bool) -> FilesResult {
+    call_with_timeout(
+        server,
+        Method::POST,
+        "/files/pull",
+        json!({ "url": url, "path": path, "name": name, "overwrite": overwrite }),
+        16 * 60,
     )
     .await
 }

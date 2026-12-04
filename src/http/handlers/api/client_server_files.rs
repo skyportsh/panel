@@ -371,6 +371,38 @@ pub async fn extract(auth: ApiAuth, server: Server, request: Request) -> laravel
     ))
 }
 
+/// Body of the pull endpoint.
+#[laravel::input]
+#[validate(anyone)]
+pub struct PullFile {
+    #[validate(
+        required.message("Please enter the URL to download."),
+        max_length(2048),
+        regex(r"^(?i)https?://\S+$").message("The URL must start with http:// or https://.")
+    )]
+    url: String,
+    #[validate(max_length(4096))]
+    path: Option<String>,
+    #[validate(max_length(255), BareName("The file name cannot contain path separators."))]
+    name: Option<String>,
+}
+
+/// `POST /api/v1/client/servers/{server}/files/pull`: the daemon downloads `url` into `path`. It
+/// may replace an existing file only when the key and the user also hold `file.update`.
+pub async fn pull(auth: ApiAuth, server: Server, request: Request) -> laravel::Result<Response> {
+    authorize_form(&auth, &server, "file.create").await?;
+    let input: PullFile = request.validate().await?;
+    let overwrite = has_effective_server_permission(&auth, &server, "file.update").await?;
+    let path = input.path.unwrap_or_default();
+    let name = input.name.as_deref().map(str::trim).filter(|name| !name.is_empty());
+
+    Ok(respond(
+        "file_pull",
+        files::pull_file(&server, input.url.trim(), &path, name, overwrite).await?,
+        StatusCode::CREATED,
+    ))
+}
+
 /// `UploadServerFileRequest`.
 #[laravel::input]
 #[validate(anyone)]

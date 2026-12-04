@@ -1070,6 +1070,14 @@ pub static ROUTES: &[RouteSpec] = &[
     },
     RouteSpec {
         area: Area::Client,
+        name: "client.servers.files.pull",
+        methods: &["POST"],
+        uri: "/api/client/servers/{server}/files/pull",
+        action: "App\\Http\\Controllers\\Client\\ServerFilesController@pull",
+        bound: &["server"],
+    },
+    RouteSpec {
+        area: Area::Client,
         name: "client.servers.files.rename",
         methods: &["PATCH"],
         uri: "/api/client/servers/{server}/files/rename",
@@ -2274,6 +2282,14 @@ pub static ROUTES: &[RouteSpec] = &[
         methods: &["PATCH"],
         uri: "/api/v1/client/servers/{server}/files/permissions",
         action: "App\\Http\\Controllers\\Api\\V1\\Client\\ServerFileController@updatePermissions",
+        bound: &["server"],
+    },
+    RouteSpec {
+        area: Area::Api,
+        name: "api.v1.client.servers.files.pull",
+        methods: &["POST"],
+        uri: "/api/v1/client/servers/{server}/files/pull",
+        action: "App\\Http\\Controllers\\Api\\V1\\Client\\ServerFileController@pull",
         bound: &["server"],
     },
     RouteSpec {

@@ -96,6 +96,9 @@ pub fn routes(route: &mut Router) {
             .post(&format!("{api}/extract"), files::extract)
             .middleware(throttle_client(ClientLimiter::Archives));
         route
+            .post(&format!("{api}/pull"), files::pull)
+            .middleware(throttle_client(ClientLimiter::Archives));
+        route
             .post(&format!("{api}/upload"), files::upload)
             .middleware(throttle_client(ClientLimiter::Uploads))
             .middleware(LimitUploads::megabytes(101));

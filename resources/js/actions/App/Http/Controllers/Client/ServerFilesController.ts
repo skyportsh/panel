@@ -31,6 +31,9 @@ export const move = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundAr
 /** PATCH /api/client/servers/{server}/files/permissions (App\Http\Controllers\Client\ServerFilesController@updatePermissions) */
 export const updatePermissions = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['patch']>(['patch'], '/api/client/servers/{server}/files/permissions', ['server'])
 
+/** POST /api/client/servers/{server}/files/pull (App\Http\Controllers\Client\ServerFilesController@pull) */
+export const pull = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['post']>(['post'], '/api/client/servers/{server}/files/pull', ['server'])
+
 /** PATCH /api/client/servers/{server}/files/rename (App\Http\Controllers\Client\ServerFilesController@rename) */
 export const rename = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['patch']>(['patch'], '/api/client/servers/{server}/files/rename', ['server'])
 
@@ -40,6 +43,6 @@ export const upload = defineRoute<WithArgs<{ server: BoundArg } | [server: Bound
 /** GET /server/{server}/files (App\Http\Controllers\Client\ServerFilesController@show) */
 export const show = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['get', 'head']>(['get', 'head'], '/server/{server}/files', ['server'])
 
-const ServerFilesController = { destroy, storeFile, archive, contents, updateContents, copy, storeDirectory, extract, move, updatePermissions, rename, upload, show }
+const ServerFilesController = { destroy, storeFile, archive, contents, updateContents, copy, storeDirectory, extract, move, updatePermissions, pull, rename, upload, show }
 
 export default ServerFilesController

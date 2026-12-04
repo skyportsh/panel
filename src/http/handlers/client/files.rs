@@ -364,6 +364,42 @@ pub async fn extract(
 }
 
 #[laravel::input]
+pub struct PullFile {
+    #[validate(
+        required.message("Please enter the URL to download."),
+        max_length(2048),
+        regex(r"^(?i)https?://\S+$").message("The URL must start with http:// or https://.")
+    )]
+    url: String,
+    #[validate(max_length(4096))]
+    path: Option<String>,
+    #[validate(
+        max_length(255),
+        not_regex(r"[/\\]").message("The file name cannot contain path separators.")
+    )]
+    name: Option<String>,
+}
+authorize_server_request!(PullFile, permission = "file.create");
+
+/// Downloads a URL into the server (Pterodactyl's "pull"); it may replace an existing file only for
+/// users who may also update files.
+pub async fn pull(
+    user: Authenticated<User>,
+    server: Server,
+    Valid(input): Valid<PullFile>,
+) -> laravel::Result<Response> {
+    server_access::authorize(&user, &server, Some("file.create")).await?;
+    let overwrite = server_access::has_permission(&user, &server, "file.update").await?;
+    let path = input.path.unwrap_or_default();
+    let name = input.name.as_deref().map(str::trim).filter(|name| !name.is_empty());
+
+    Ok(respond(
+        files::pull_file(&server, input.url.trim(), &path, name, overwrite).await?,
+        StatusCode::CREATED,
+    ))
+}
+
+#[laravel::input]
 pub struct UploadFile {
     #[validate(max_length(4096))]
     path: Option<String>,
