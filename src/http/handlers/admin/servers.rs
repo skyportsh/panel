@@ -215,7 +215,8 @@ async fn history(server: &Server) -> laravel::Result<Vec<Value>> {
 }
 
 /// Suspends the server: its owner and subusers lose access (web, API, SFTP and console) until it's
-/// unsuspended, and skyportd is told to stop it.
+/// unsuspended. skyportd is told it's suspended, so the node itself won't start it again, and to
+/// stop it.
 pub async fn suspend(user: Authenticated<User>, mut server: Server) -> laravel::Result<Redirect> {
     if server.is_suspended() {
         return Ok(success(format!("{} is already suspended.", server.name)));
@@ -226,6 +227,7 @@ pub async fn suspend(user: Authenticated<User>, mut server: Server) -> laravel::
     .await?;
     server_events::record(server.id, server_events::KIND_SUSPENDED, None, Some(user.id)).await?;
 
+    let synced = daemon::server::push(&server, None).await?;
     let stopped = match server_power::dispatch(&server, "kill").await {
         Ok(Ok(_)) => true,
         Ok(Err(_)) => false,
@@ -236,7 +238,11 @@ pub async fn suspend(user: Authenticated<User>, mut server: Server) -> laravel::
     };
     let response = success(format!("{} has been suspended.", server.name));
     if stopped {
-        return Ok(response);
+        return Ok(if synced {
+            response
+        } else {
+            response.with("warning", SYNC_WARNING)
+        });
     }
 
     Ok(response.with(
@@ -245,7 +251,8 @@ pub async fn suspend(user: Authenticated<User>, mut server: Server) -> laravel::
     ))
 }
 
-/// Gives the server back to its users. It stays stopped until someone starts it.
+/// Gives the server back to its users. It stays stopped until someone starts it; skyportd is told
+/// so it allows starting it again.
 pub async fn unsuspend(user: Authenticated<User>, mut server: Server) -> laravel::Result<Redirect> {
     let was_suspended = server.is_suspended();
     update!(server {
@@ -256,7 +263,12 @@ pub async fn unsuspend(user: Authenticated<User>, mut server: Server) -> laravel
         server_events::record(server.id, server_events::KIND_UNSUSPENDED, None, Some(user.id)).await?;
     }
 
-    Ok(success(format!("{} has been unsuspended.", server.name)))
+    let message = format!("{} has been unsuspended.", server.name);
+    if daemon::server::push(&server, None).await? {
+        return Ok(success(message));
+    }
+
+    Ok(success(message).with("warning", SYNC_WARNING))
 }
 
 /// The latest active transfer of each server, with its nodes' names.

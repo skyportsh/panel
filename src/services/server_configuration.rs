@@ -196,6 +196,9 @@ pub async fn payload(server: &Server) -> laravel::Result<Option<Value>> {
         "name": server.name,
         "node_id": server.node_id,
         "status": server.status,
+        // skyportd keeps a suspended server stopped and refuses to start it, including
+        // crash restarts and workflows that run on the node.
+        "suspended": server.is_suspended(),
         "updated_at": server.updated_at.as_ref().map_or_else(|| now.clone(), iso8601),
         "user": { "email": owner.email, "id": owner.id, "name": owner.name },
         "volume_path": format!("volumes/{}", server.id),
