@@ -252,6 +252,16 @@ server_databases.remote varchar notnull=1 default='%' pk=0
 server_databases.server_id integer notnull=1 default=NULL pk=0
 server_databases.updated_at datetime notnull=0 default=NULL pk=0
 server_databases.username varchar notnull=1 default=NULL pk=0
+server_events fk server_id -> servers.id on_delete=CASCADE
+server_events fk user_id -> users.id on_delete=SET NULL
+server_events index server_events_server_id_created_at_index unique=0 origin=c cols=server_id,created_at
+server_events.created_at datetime notnull=0 default=NULL pk=0
+server_events.id integer notnull=1 default=NULL pk=1
+server_events.kind varchar notnull=1 default=NULL pk=0
+server_events.message text notnull=0 default=NULL pk=0
+server_events.server_id integer notnull=1 default=NULL pk=0
+server_events.updated_at datetime notnull=0 default=NULL pk=0
+server_events.user_id integer notnull=0 default=NULL pk=0
 server_transfers fk server_id -> servers.id on_delete=CASCADE
 server_transfers fk source_node_id -> nodes.id on_delete=CASCADE
 server_transfers fk target_allocation_id -> allocations.id on_delete=CASCADE
@@ -313,6 +323,7 @@ servers.last_error text notnull=0 default=NULL pk=0
 servers.memory_mib integer notnull=1 default=NULL pk=0
 servers.name varchar notnull=1 default=NULL pk=0
 servers.node_id integer notnull=1 default=NULL pk=0
+servers.skip_install_script tinyint(1) notnull=1 default='0' pk=0
 servers.startup_command_override text notnull=0 default=NULL pk=0
 servers.status varchar notnull=1 default='pending' pk=0
 servers.suspended_at datetime notnull=0 default=NULL pk=0

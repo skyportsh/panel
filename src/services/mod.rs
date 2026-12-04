@@ -23,6 +23,7 @@ pub mod server_allocations;
 pub mod server_backups;
 pub mod server_configuration;
 pub mod server_databases;
+pub mod server_events;
 pub mod server_firewall;
 pub mod server_interconnects;
 pub mod server_management;

@@ -25,6 +25,8 @@ pub struct ServerFields {
     pub backup_limit: Option<i64>,
     pub allocation_limit: Option<i64>,
     pub database_limit: Option<i64>,
+    /// `None` when not submitted, which keeps the stored setting on update.
+    pub skip_install_script: Option<bool>,
 }
 
 /// Locks the allocation and checks that it can be the server's primary on `node_id`
@@ -106,6 +108,7 @@ pub async fn create(
             database_limit: fields.database_limit.unwrap_or(0),
             docker_image: docker_image.clone(),
             variables: Some(Value::Object(variables.clone())),
+            skip_install_script: fields.skip_install_script.unwrap_or(false),
             status: "installing",
         })
         .await?;
@@ -180,6 +183,12 @@ pub async fn update(server: &Server, fields: ServerFields) -> laravel::Result<Up
         }
         if let Some(limit) = fields.database_limit {
             update!(locked { database_limit: limit }).await?;
+        }
+        if let Some(skip) = fields.skip_install_script {
+            update!(locked {
+                skip_install_script: skip
+            })
+            .await?;
         }
 
         let mut revoked = 0;

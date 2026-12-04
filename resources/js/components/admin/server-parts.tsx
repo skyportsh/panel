@@ -21,6 +21,7 @@ import {
     AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PlaceholderPattern } from '@/components/ui/placeholder-pattern';
@@ -107,6 +108,7 @@ export type AdminServer = {
     status: string;
     suspended_at?: string | null;
     last_error: string | null;
+    skip_install_script?: boolean;
     created_at: string;
     updated_at: string;
     allocation: Omit<AllocationOption, 'node_id' | 'server_id'> | null;
@@ -128,6 +130,7 @@ export type ServerFormData = {
     backup_limit: number;
     allocation_limit: number | '';
     database_limit: number;
+    skip_install_script: boolean;
 };
 
 export type CreateServerFormData = ServerFormData & {
@@ -449,6 +452,26 @@ export function ServerFormFields({
                     <InputError message={errors.database_limit} />
                 </div>
             </div>
+
+            <label className="flex items-start gap-3 rounded-lg border border-border/70 px-3 py-2.5">
+                <Checkbox
+                    className="mt-0.5"
+                    checked={data.skip_install_script}
+                    onCheckedChange={(checked) =>
+                        setData('skip_install_script', checked === true)
+                    }
+                />
+                <span className="grid gap-0.5">
+                    <span className="text-sm font-medium text-foreground">
+                        Skip the install script
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                        skyportd starts the server without running the cargo's
+                        install script, now and on reinstalls. Use it when the
+                        files are already in place.
+                    </span>
+                </span>
+            </label>
         </div>
     );
 }

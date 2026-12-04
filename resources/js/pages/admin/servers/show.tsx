@@ -44,8 +44,18 @@ import {
     update,
 } from '@/routes/admin/servers';
 
+type ServerEvent = {
+    id: number;
+    kind: string;
+    message: string | null;
+    user: { id: number; name: string } | null;
+    created_at: string | null;
+};
+
 type Props = {
     server: AdminServer;
+    history: ServerEvent[];
+    installing_since: string | null;
     users: UserOption[];
     nodes: NodeOption[];
     allocations: AllocationOption[];
@@ -58,6 +68,7 @@ const TABS = [
     { id: 'settings', label: 'Settings' },
     { id: 'allocations', label: 'Allocations' },
     { id: 'startup', label: 'Startup' },
+    { id: 'history', label: 'History' },
     { id: 'transfer', label: 'Transfer' },
     { id: 'danger', label: 'Danger' },
 ];
@@ -94,8 +105,113 @@ function StatusPill({ server }: { server: AdminServer }) {
     );
 }
 
+/** How long an install may run before the page suggests it is stuck: skyportd's default limit. */
+const STUCK_INSTALL_MS = 2 * 60 * 60 * 1000;
+
+const EVENT_LABELS: Record<string, string> = {
+    created: 'Server created',
+    install_started: 'Install started',
+    installed: 'Install finished',
+    install_failed: 'Install failed',
+    error: 'Error reported',
+    reinstall_requested: 'Reinstall requested',
+    suspended: 'Suspended',
+    unsuspended: 'Unsuspended',
+};
+
+function eventTone(kind: string): string {
+    switch (kind) {
+        case 'install_failed':
+        case 'error':
+            return 'bg-destructive';
+        case 'installed':
+            return 'bg-emerald-500';
+        case 'suspended':
+            return 'bg-amber-500';
+        default:
+            return 'bg-muted-foreground/50';
+    }
+}
+
+function HistoryTab({ history }: { history: ServerEvent[] }) {
+    if (history.length === 0) {
+        return (
+            <RecordSection title="History">
+                <p className="text-sm text-muted-foreground">
+                    Nothing has happened to this server yet.
+                </p>
+            </RecordSection>
+        );
+    }
+
+    return (
+        <RecordSection
+            title="History"
+            description="Installs, failures and admin actions, newest first. skyportd reports install results and crashes as they happen."
+        >
+            <ol className="relative space-y-0">
+                {history.map((event, index) => (
+                    <li key={event.id} className="relative flex gap-3 pb-5">
+                        {index < history.length - 1 && (
+                            <span
+                                aria-hidden="true"
+                                className="absolute top-4 bottom-0 left-[4.5px] w-px bg-border"
+                            />
+                        )}
+                        <span
+                            className={cn(
+                                'relative mt-1.5 size-2.5 shrink-0 rounded-full ring-4 ring-background',
+                                eventTone(event.kind),
+                            )}
+                        />
+                        <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
+                                <p className="text-sm font-medium text-foreground">
+                                    {EVENT_LABELS[event.kind] ?? event.kind}
+                                </p>
+                                {event.created_at && (
+                                    <time
+                                        className="text-xs text-muted-foreground"
+                                        dateTime={event.created_at}
+                                        title={formatDate(
+                                            event.created_at,
+                                            true,
+                                        )}
+                                    >
+                                        {formatRelativeTime(event.created_at)}
+                                    </time>
+                                )}
+                            </div>
+                            <p className="text-xs text-muted-foreground">
+                                {event.user
+                                    ? `By ${event.user.name}`
+                                    : 'Reported by skyportd'}
+                            </p>
+                            {event.message && (
+                                <p
+                                    className={cn(
+                                        'mt-1.5 text-xs',
+                                        event.kind === 'install_failed' ||
+                                            event.kind === 'error'
+                                            ? 'rounded-md bg-muted/60 px-2.5 py-1.5 font-mono text-foreground'
+                                            : 'text-muted-foreground',
+                                    )}
+                                >
+                                    {event.message}
+                                </p>
+                            )}
+                        </div>
+                    </li>
+                ))}
+            </ol>
+        </RecordSection>
+    );
+}
+
 export default function ShowServer({
     server,
+    history,
+    installing_since,
     users,
     nodes,
     allocations,
@@ -119,6 +235,7 @@ export default function ShowServer({
         backup_limit: server.backup_limit,
         allocation_limit: server.allocation_limit ?? '',
         database_limit: server.database_limit,
+        skip_install_script: server.skip_install_script ?? false,
     });
 
     const act = (method: 'post' | 'delete', url: string, success?: string) => {
@@ -248,6 +365,51 @@ export default function ShowServer({
                 <>
                     {active === 'overview' && (
                         <div className="space-y-4">
+                            {installing_since &&
+                                Date.now() -
+                                    new Date(installing_since).getTime() >
+                                    STUCK_INSTALL_MS && (
+                                    <div className="flex flex-wrap items-start justify-between gap-4 rounded-lg border border-amber-500/30 bg-amber-500/5 p-4">
+                                        <div>
+                                            <p className="text-sm font-semibold text-amber-700 dark:text-amber-400">
+                                                This install may be stuck
+                                            </p>
+                                            <p className="mt-1 max-w-xl text-sm text-muted-foreground">
+                                                It started{' '}
+                                                {formatRelativeTime(
+                                                    installing_since,
+                                                )}
+                                                . skyportd stops installs after
+                                                2 hours by default and reports
+                                                the failure; if nothing arrives,
+                                                the node may be offline. Check
+                                                the install log, or reinstall.
+                                            </p>
+                                        </div>
+                                        <div className="flex gap-2">
+                                            <a
+                                                href={installLog.url(server.id)}
+                                                className={buttonVariants({
+                                                    size: 'table',
+                                                    variant: 'outline',
+                                                })}
+                                            >
+                                                <Download className="h-3.5 w-3.5" />
+                                                Install log
+                                            </a>
+                                            <Button
+                                                size="table"
+                                                variant="outline"
+                                                onClick={() =>
+                                                    setConfirming('reinstall')
+                                                }
+                                            >
+                                                <RotateCcw className="h-3.5 w-3.5" />
+                                                Reinstall
+                                            </Button>
+                                        </div>
+                                    </div>
+                                )}
                             {server.status === 'install_failed' && (
                                 <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4">
                                     <div className="flex flex-wrap items-start justify-between gap-4">
@@ -437,6 +599,8 @@ export default function ShowServer({
                             onClose={() => {}}
                         />
                     )}
+
+                    {active === 'history' && <HistoryTab history={history} />}
 
                     {active === 'transfer' && (
                         <TransferTab

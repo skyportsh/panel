@@ -114,15 +114,26 @@ pub async fn power(
     AuditContext::put(details, None);
 
     match server_power::dispatch(&server, &input.signal).await? {
-        Ok(server) => Ok(Json(json!({
-            "ok": true,
-            "server": {
-                "allowed_actions": server_power_state::map_for(&server.status),
-                "id": server.id,
-                "status": server.status,
-            },
-        }))
-        .into_response()),
+        Ok(server) => {
+            if input.signal == REINSTALL {
+                crate::services::server_events::record(
+                    server.id,
+                    crate::services::server_events::KIND_REINSTALL_REQUESTED,
+                    None,
+                    Some(user.id),
+                )
+                .await?;
+            }
+            Ok(Json(json!({
+                "ok": true,
+                "server": {
+                    "allowed_actions": server_power_state::map_for(&server.status),
+                    "id": server.id,
+                    "status": server.status,
+                },
+            }))
+            .into_response())
+        }
         Err(message) => Ok(unprocessable(&message)),
     }
 }

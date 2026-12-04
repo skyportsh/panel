@@ -4,7 +4,7 @@
 
 use app::config::skyport::PROTOCOL_VERSION;
 use app::http::handlers::daemon::sftp_auth;
-use app::models::{Allocation, Backup, Node, NodeCredential, Server, ServerTransfer, ServerUser, User};
+use app::models::{Allocation, Backup, Node, NodeCredential, Server, ServerEvent, ServerTransfer, ServerUser, User};
 use app::services::server_transfer::{self, Progress};
 use app::services::{node_configuration, panel_version};
 use app::support::hashing::sha256_hex;
@@ -585,6 +585,51 @@ async fn server_sync_denies_other_daemons_and_malformed_queries(app: Application
 
 fn runtime_url(server: &Server) -> String {
     format!("/api/daemon/servers/{}/runtime", server.id)
+}
+
+#[laravel::test]
+async fn runtime_reports_build_the_server_history(app: Application) -> laravel::Result<()> {
+    let server = runtime_server().await?;
+    let report = |body: Value| app.post(runtime_url(&server)).json(identity(body)).token(SECRET);
+
+    report(json!({ "status": "running" })).await.assert_successful();
+    // The same state again adds nothing.
+    report(json!({ "status": "running" })).await.assert_successful();
+    report(json!({ "status": "offline", "last_error": "The server crashed twice within 60 seconds." }))
+        .await
+        .assert_successful();
+    report(json!({ "status": "installing" })).await.assert_successful();
+    report(json!({ "status": "install_failed", "last_error": "Installation timed out." }))
+        .await
+        .assert_successful();
+
+    let events: Vec<(String, Option<String>, Option<i64>)> = ServerEvent::query()
+        .filter(ServerEvent::server_id.eq(server.id))
+        .order_by(ServerEvent::id.asc())
+        .get()
+        .await?
+        .into_iter()
+        .map(|event| (event.kind, event.message, event.user_id))
+        .collect();
+    assert_eq!(
+        events,
+        vec![
+            ("installed".to_owned(), None, None),
+            (
+                "error".to_owned(),
+                Some("The server crashed twice within 60 seconds.".to_owned()),
+                None
+            ),
+            ("install_started".to_owned(), None, None),
+            (
+                "install_failed".to_owned(),
+                Some("Installation timed out.".to_owned()),
+                None
+            ),
+        ]
+    );
+
+    Ok(())
 }
 
 #[laravel::test]

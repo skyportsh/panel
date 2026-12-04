@@ -94,6 +94,7 @@ function CreateServerModal({
         backup_limit: 0,
         allocation_limit: '',
         database_limit: 0,
+        skip_install_script: false,
         docker_image: '',
         variables: variableValues(cargo[0]?.variables ?? []),
     });

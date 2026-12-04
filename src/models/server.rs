@@ -31,6 +31,9 @@ pub struct Server {
     pub startup_command_override: Option<String>,
     #[default]
     pub status: String,
+    /// Whether skyportd skips the cargo's install script for this server.
+    #[default]
+    pub skip_install_script: bool,
     /// When an admin suspended the server; its users can't reach it meanwhile.
     pub suspended_at: Option<Timestamp>,
     pub variables: Option<serde_json::Value>,
@@ -59,6 +62,8 @@ pub struct Server {
     pub server_users: HasMany<ServerUser>,
     #[has_many]
     pub transfers: HasMany<ServerTransfer>,
+    #[has_many]
+    pub events: HasMany<crate::models::ServerEvent>,
     #[belongs_to_many]
     pub interconnects: BelongsToMany<Interconnect>,
 }

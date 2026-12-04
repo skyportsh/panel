@@ -11,10 +11,10 @@ use serde_json::{Map, Value, json};
 
 use super::{counted, search_term, success, success_leaving};
 use crate::daemon;
-use crate::models::{Allocation, Cargo, Node, Server, ServerDatabase, ServerTransfer, User};
+use crate::models::{Allocation, Cargo, Node, Server, ServerDatabase, ServerEvent, ServerTransfer, User};
 use crate::routes::path;
 use crate::services::server_management::{self, PrimaryChange, ServerFields};
-use crate::services::{server_power, server_variables};
+use crate::services::{server_events, server_power, server_variables};
 use crate::support::time::iso8601_opt;
 
 const SYNC_WARNING: &str = "skyportd could not be updated automatically. This server will need to be synced later.";
@@ -133,7 +133,15 @@ async fn form_options() -> laravel::Result<(Vec<Value>, Vec<Value>, Vec<Value>, 
 }
 
 /// The tabs of a server's record page.
-const SERVER_TABS: [&str; 6] = ["overview", "settings", "allocations", "startup", "transfer", "danger"];
+const SERVER_TABS: [&str; 7] = [
+    "overview",
+    "settings",
+    "allocations",
+    "startup",
+    "history",
+    "transfer",
+    "danger",
+];
 
 /// `GET /admin/servers/{server}`: the server's record page.
 pub async fn show(server: Server, Query(query): Query<super::RecordTab>) -> laravel::Result<Response> {
@@ -146,11 +154,32 @@ pub async fn show(server: Server, Query(query): Query<super::RecordTab>) -> lara
     let transfers = active_transfers(&[server.id]).await?;
     let databases = database_counts(&[server.id]).await?;
     let (users, nodes, allocations, cargo) = form_options().await?;
+    let history = history(&server).await?;
+    // When the current install started: the latest install report, while still installing.
+    let installing_since = if matches!(server.status.as_str(), "installing" | "pending") {
+        history
+            .iter()
+            .find(|event| {
+                matches!(
+                    event["kind"].as_str(),
+                    Some(
+                        server_events::KIND_INSTALL_STARTED
+                            | server_events::KIND_CREATED
+                            | server_events::KIND_REINSTALL_REQUESTED
+                    )
+                )
+            })
+            .map(|event| event["created_at"].clone())
+    } else {
+        None
+    };
 
     Ok(inertia::render(
         "admin/servers/show",
         props! {
             server => resource(&server, transfers.get(&server.id), databases.get(&server.id).copied().unwrap_or(0)),
+            history => history,
+            installing_since => installing_since,
             users => users,
             nodes => nodes,
             allocations => allocations,
@@ -161,9 +190,33 @@ pub async fn show(server: Server, Query(query): Query<super::RecordTab>) -> lara
     .into_response())
 }
 
+/// The server's lifecycle events, newest first, with who caused each.
+async fn history(server: &Server) -> laravel::Result<Vec<Value>> {
+    let events = ServerEvent::query()
+        .with(ServerEvent::user)
+        .filter(ServerEvent::server_id.eq(server.id))
+        .order_by(ServerEvent::id.desc())
+        .limit(server_events::KEEP)
+        .get()
+        .await?;
+
+    Ok(events
+        .iter()
+        .map(|event| {
+            json!({
+                "id": event.id,
+                "kind": event.kind,
+                "message": event.message,
+                "user": event.user.as_ref().map(|user| json!({ "id": user.id, "name": user.name })),
+                "created_at": iso8601_opt(event.created_at.as_ref()),
+            })
+        })
+        .collect())
+}
+
 /// Suspends the server: its owner and subusers lose access (web, API, SFTP and console) until it's
 /// unsuspended, and skyportd is told to stop it.
-pub async fn suspend(mut server: Server) -> laravel::Result<Redirect> {
+pub async fn suspend(user: Authenticated<User>, mut server: Server) -> laravel::Result<Redirect> {
     if server.is_suspended() {
         return Ok(success(format!("{} is already suspended.", server.name)));
     }
@@ -171,6 +224,7 @@ pub async fn suspend(mut server: Server) -> laravel::Result<Redirect> {
         suspended_at: laravel::now()
     })
     .await?;
+    server_events::record(server.id, server_events::KIND_SUSPENDED, None, Some(user.id)).await?;
 
     let stopped = match server_power::dispatch(&server, "kill").await {
         Ok(Ok(_)) => true,
@@ -192,11 +246,15 @@ pub async fn suspend(mut server: Server) -> laravel::Result<Redirect> {
 }
 
 /// Gives the server back to its users. It stays stopped until someone starts it.
-pub async fn unsuspend(mut server: Server) -> laravel::Result<Redirect> {
+pub async fn unsuspend(user: Authenticated<User>, mut server: Server) -> laravel::Result<Redirect> {
+    let was_suspended = server.is_suspended();
     update!(server {
         suspended_at: None::<laravel::time::Timestamp>
     })
     .await?;
+    if was_suspended {
+        server_events::record(server.id, server_events::KIND_UNSUSPENDED, None, Some(user.id)).await?;
+    }
 
     Ok(success(format!("{} has been unsuspended.", server.name)))
 }
@@ -340,6 +398,7 @@ fn resource(server: &Server, transfer: Option<&Value>, databases_count: u64) -> 
             Some(Value::Object(values)) => Value::Object(values.clone()),
             _ => json!({}),
         },
+        "skip_install_script": server.skip_install_script,
         "status": server.status,
         "suspended_at": iso8601_opt(server.suspended_at.as_ref()),
         "transfer": transfer,
@@ -404,6 +463,7 @@ pub struct StoreServer {
     allocation_limit: Option<i64>,
     #[validate(min_value(0))]
     database_limit: Option<i64>,
+    skip_install_script: Option<bool>,
     docker_image: Option<String>,
     variables: Option<Value>,
 }
@@ -423,7 +483,7 @@ pub fn variable_map(variables: Option<&Value>) -> Option<Map<String, Value>> {
     }
 }
 
-pub async fn store(Valid(input): Valid<StoreServer>) -> laravel::Result<Redirect> {
+pub async fn store(user: Authenticated<User>, Valid(input): Valid<StoreServer>) -> laravel::Result<Redirect> {
     let cargo = Cargo::find_or_fail(input.cargo_id).await?;
     let mut errors = InvalidInput::new();
     if let Some(image) = input.docker_image.as_deref() {
@@ -454,8 +514,15 @@ pub async fn store(Valid(input): Valid<StoreServer>) -> laravel::Result<Redirect
         backup_limit: input.backup_limit,
         allocation_limit: input.allocation_limit,
         database_limit: input.database_limit,
+        skip_install_script: input.skip_install_script,
     };
-    let (_, synced) = server_management::create(fields, input.docker_image, variables).await?;
+    let (server, synced) = server_management::create(fields, input.docker_image, variables).await?;
+    let message = if server.skip_install_script {
+        "Created without running the install script."
+    } else {
+        "Created. Installing."
+    };
+    server_events::record(server.id, server_events::KIND_CREATED, Some(message), Some(user.id)).await?;
 
     if synced {
         return Ok(success("Server created. skyportd saved the server state."));
@@ -508,6 +575,7 @@ pub struct UpdateServer {
     allocation_limit: Option<i64>,
     #[validate(min_value(0))]
     database_limit: Option<i64>,
+    skip_install_script: Option<bool>,
 }
 
 pub async fn update(server: Server, Valid(input): Valid<UpdateServer>) -> laravel::Result<Redirect> {
@@ -534,6 +602,7 @@ pub async fn update(server: Server, Valid(input): Valid<UpdateServer>) -> larave
         backup_limit: input.backup_limit,
         allocation_limit: input.allocation_limit,
         database_limit: input.database_limit,
+        skip_install_script: input.skip_install_script,
     };
     let updated = server_management::update(&server, fields).await?;
     if updated.revoked_subusers > 0 {
@@ -714,9 +783,12 @@ pub async fn install_log(server: Server) -> laravel::Result<Response> {
         ))
 }
 
-pub async fn reinstall(server: Server) -> laravel::Result<Redirect> {
+pub async fn reinstall(user: Authenticated<User>, server: Server) -> laravel::Result<Redirect> {
     Ok(match daemon::admin::reinstall_server(&server).await? {
-        Ok(()) => success("Server reinstall requested. skyportd will clear the server files and install it again."),
+        Ok(()) => {
+            server_events::record(server.id, server_events::KIND_REINSTALL_REQUESTED, None, Some(user.id)).await?;
+            success("Server reinstall requested. skyportd will clear the server files and install it again.")
+        }
         Err(message) => Redirect::back().with("warning", message),
     })
 }
