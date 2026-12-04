@@ -13,6 +13,15 @@ export const bulkDestroy = defineRoute<NoArgs, ['delete']>(['delete'], '/admin/s
 /** DELETE /admin/servers/{server} (App\Http\Controllers\Admin\ServersController@destroy) */
 export const destroy = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['delete']>(['delete'], '/admin/servers/{server}', ['server'])
 
+/** GET /admin/servers/{server} (App\Http\Controllers\Admin\ServersController@show) */
+export const show = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['get', 'head']>(['get', 'head'], '/admin/servers/{server}', ['server'])
+
+/** POST /admin/servers/{server}/suspend (App\Http\Controllers\Admin\ServersController@suspend) */
+export const suspend = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['post']>(['post'], '/admin/servers/{server}/suspend', ['server'])
+
+/** POST /admin/servers/{server}/unsuspend (App\Http\Controllers\Admin\ServersController@unsuspend) */
+export const unsuspend = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['post']>(['post'], '/admin/servers/{server}/unsuspend', ['server'])
+
 /** PATCH /admin/servers/{server} (App\Http\Controllers\Admin\ServersController@update) */
 export const update = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['patch']>(['patch'], '/admin/servers/{server}', ['server'])
 
@@ -43,6 +52,6 @@ export const transfer = defineRoute<WithArgs<{ server: BoundArg } | [server: Bou
 /** POST /admin/servers/{server}/transfer/cancel (App\Http\Controllers\Admin\ServersController@cancelTransfer) */
 export const cancelTransfer = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['post']>(['post'], '/admin/servers/{server}/transfer/cancel', ['server'])
 
-const ServersController = { index, store, bulkDestroy, destroy, update, storeAllocation, updatePrimaryAllocation, destroyAllocation, downloadInstallLog, reinstall, updateStartup, showTransfer, transfer, cancelTransfer }
+const ServersController = { index, store, bulkDestroy, destroy, show, suspend, unsuspend, update, storeAllocation, updatePrimaryAllocation, destroyAllocation, downloadInstallLog, reinstall, updateStartup, showTransfer, transfer, cancelTransfer }
 
 export default ServersController

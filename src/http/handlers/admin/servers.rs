@@ -4,15 +4,17 @@
 use std::collections::HashMap;
 
 use laravel::inertia::{self, props};
+use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::InvalidInput;
 use serde_json::{Map, Value, json};
 
-use super::{counted, search_term, success};
+use super::{counted, search_term, success, success_leaving};
 use crate::daemon;
 use crate::models::{Allocation, Cargo, Node, Server, ServerDatabase, ServerTransfer, User};
+use crate::routes::path;
 use crate::services::server_management::{self, PrimaryChange, ServerFields};
-use crate::services::server_variables;
+use crate::services::{server_power, server_variables};
 use crate::support::time::iso8601_opt;
 
 const SYNC_WARNING: &str = "skyportd could not be updated automatically. This server will need to be synced later.";
@@ -49,6 +51,25 @@ pub async fn index(Query(filters): Query<ServerFilters>) -> laravel::Result<Resp
         resource(&server, transfer, database_counts.get(&server.id).copied().unwrap_or(0))
     });
 
+    let (users, nodes, allocations, cargo) = form_options().await?;
+
+    Ok(inertia::render(
+        "admin/servers",
+        props! {
+            servers => servers,
+            filters => json!({ "search": filters.search.clone().unwrap_or_default() }),
+            users => users,
+            nodes => nodes,
+            allocations => allocations,
+            cargo => cargo,
+        },
+    )
+    .into_response())
+}
+
+/// The choices the server forms offer: users, nodes, every allocation, and cargo with their images
+/// and variables.
+async fn form_options() -> laravel::Result<(Vec<Value>, Vec<Value>, Vec<Value>, Vec<Value>)> {
     let users: Vec<Value> = User::query()
         .order_by(User::name.asc())
         .get()
@@ -108,18 +129,76 @@ pub async fn index(Query(filters): Query<ServerFilters>) -> laravel::Result<Resp
         })
         .collect();
 
+    Ok((users, nodes, allocations, cargo))
+}
+
+/// The tabs of a server's record page.
+const SERVER_TABS: [&str; 6] = ["overview", "settings", "allocations", "startup", "transfer", "danger"];
+
+/// `GET /admin/servers/{server}`: the server's record page.
+pub async fn show(server: Server, Query(query): Query<super::RecordTab>) -> laravel::Result<Response> {
+    let server = Server::query()
+        .with((Server::allocation, Server::cargo, Server::node, Server::user))
+        .with(Server::allocations.with(Allocation::server))
+        .filter(Server::id.eq(server.id))
+        .first_or_fail()
+        .await?;
+    let transfers = active_transfers(&[server.id]).await?;
+    let databases = database_counts(&[server.id]).await?;
+    let (users, nodes, allocations, cargo) = form_options().await?;
+
     Ok(inertia::render(
-        "admin/servers",
+        "admin/servers/show",
         props! {
-            servers => servers,
-            filters => json!({ "search": filters.search.clone().unwrap_or_default() }),
+            server => resource(&server, transfers.get(&server.id), databases.get(&server.id).copied().unwrap_or(0)),
             users => users,
             nodes => nodes,
             allocations => allocations,
             cargo => cargo,
+            tab => super::record_tab(query.tab.as_deref(), &SERVER_TABS),
         },
     )
     .into_response())
+}
+
+/// Suspends the server: its owner and subusers lose access (web, API, SFTP and console) until it's
+/// unsuspended, and skyportd is told to stop it.
+pub async fn suspend(mut server: Server) -> laravel::Result<Redirect> {
+    if server.is_suspended() {
+        return Ok(success(format!("{} is already suspended.", server.name)));
+    }
+    update!(server {
+        suspended_at: laravel::now()
+    })
+    .await?;
+
+    let stopped = match server_power::dispatch(&server, "kill").await {
+        Ok(Ok(_)) => true,
+        Ok(Err(_)) => false,
+        Err(error) => {
+            tracing::warn!(server_id = server.id, %error, "could not stop a suspended server");
+            false
+        }
+    };
+    let response = success(format!("{} has been suspended.", server.name));
+    if stopped {
+        return Ok(response);
+    }
+
+    Ok(response.with(
+        "warning",
+        "skyportd could not be reached to stop the server. It may keep running until it's stopped from the node.",
+    ))
+}
+
+/// Gives the server back to its users. It stays stopped until someone starts it.
+pub async fn unsuspend(mut server: Server) -> laravel::Result<Redirect> {
+    update!(server {
+        suspended_at: None::<laravel::time::Timestamp>
+    })
+    .await?;
+
+    Ok(success(format!("{} has been unsuspended.", server.name)))
 }
 
 /// The latest active transfer of each server, with its nodes' names.
@@ -262,6 +341,7 @@ fn resource(server: &Server, transfer: Option<&Value>, databases_count: u64) -> 
             _ => json!({}),
         },
         "status": server.status,
+        "suspended_at": iso8601_opt(server.suspended_at.as_ref()),
         "transfer": transfer,
         "updated_at": iso8601_opt(server.updated_at.as_ref()),
         "user": { "email": owner.email, "id": owner.id, "name": owner.name },
@@ -566,22 +646,30 @@ pub async fn show_transfer(server: Server) -> laravel::Result<Json<Value>> {
     Ok(Json(json!({ "transfer": transfer.as_ref().map(format_transfer) })))
 }
 
-pub async fn destroy(server: Server) -> laravel::Result<Redirect> {
+pub async fn destroy(server: Server, request: Request) -> laravel::Result<Redirect> {
     let deleted = server_management::delete(&server).await?;
     let removed_remotely = deleted.remote_failures == 0;
     let databases_failed = deleted.database_cleanup_failures > 0;
+    let done = |message: &str| {
+        success_leaving(
+            &request,
+            &path("admin.servers.show", &[&server.id]),
+            &path("admin.servers.index", &[]),
+            message,
+        )
+    };
 
     Ok(match (removed_remotely, databases_failed) {
-        (true, false) => success("Server deleted. skyportd removed the server state."),
-        (false, true) => success("Server deleted.").with(
+        (true, false) => done("Server deleted. skyportd removed the server state."),
+        (false, true) => done("Server deleted.").with(
             "warning",
             "skyportd and one or more database hosts could not be updated automatically.",
         ),
-        (true, true) => success("Server deleted.").with(
+        (true, true) => done("Server deleted.").with(
             "warning",
             "Some server databases could not be dropped on their database host automatically.",
         ),
-        (false, false) => success("Server deleted.").with(
+        (false, false) => done("Server deleted.").with(
             "warning",
             "skyportd could not be updated automatically. This server may still exist on the node until it is reconciled.",
         ),

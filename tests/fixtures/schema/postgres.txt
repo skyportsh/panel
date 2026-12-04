@@ -82,6 +82,19 @@ cache_locks index btree (expiration) name=cache_locks_expiration_index
 cache_locks.expiration integer null=NO default=NULL
 cache_locks.key character varying(255) null=NO default=NULL
 cache_locks.owner character varying(255) null=NO default=NULL
+cargo_bays cargo_bays_depot_category_unique UNIQUE (depot_category)
+cargo_bays cargo_bays_name_unique UNIQUE (name)
+cargo_bays cargo_bays_pkey PRIMARY KEY (id)
+cargo_bays index UNIQUE btree (depot_category) name=cargo_bays_depot_category_unique
+cargo_bays index UNIQUE btree (id) name=cargo_bays_pkey
+cargo_bays index UNIQUE btree (name) name=cargo_bays_name_unique
+cargo_bays.created_at timestamp without time zone null=YES default=NULL
+cargo_bays.depot_category character varying(255) null=YES default=NULL
+cargo_bays.description text null=YES default=NULL
+cargo_bays.id bigint null=NO default=nextval('cargo_bays_id_seq'::regclass)
+cargo_bays.name character varying(255) null=NO default=NULL
+cargo_bays.updated_at timestamp without time zone null=YES default=NULL
+cargos cargos_cargo_bay_id_foreign FOREIGN KEY (cargo_bay_id) REFERENCES cargo_bays(id) ON DELETE SET NULL
 cargos cargos_name_unique UNIQUE (name)
 cargos cargos_pkey PRIMARY KEY (id)
 cargos cargos_slug_unique UNIQUE (slug)
@@ -89,6 +102,7 @@ cargos index UNIQUE btree (id) name=cargos_pkey
 cargos index UNIQUE btree (name) name=cargos_name_unique
 cargos index UNIQUE btree (slug) name=cargos_slug_unique
 cargos.author character varying(255) null=NO default=NULL
+cargos.cargo_bay_id bigint null=YES default=NULL
 cargos.cargofile text null=NO default=NULL
 cargos.config_files text null=YES default=NULL
 cargos.config_logs text null=YES default=NULL
@@ -235,11 +249,17 @@ nodes.created_at timestamp without time zone null=YES default=NULL
 nodes.daemon_port integer null=NO default=2800
 nodes.daemon_uuid character varying(255) null=YES default=NULL
 nodes.daemon_version character varying(255) null=YES default=NULL
+nodes.description text null=YES default=NULL
+nodes.disk_mib integer null=NO default=0
+nodes.disk_overallocate integer null=NO default=0
 nodes.enrolled_at timestamp without time zone null=YES default=NULL
 nodes.fqdn character varying(255) null=NO default=NULL
 nodes.id bigint null=NO default=nextval('nodes_id_seq'::regclass)
 nodes.last_seen_at timestamp without time zone null=YES default=NULL
 nodes.location_id bigint null=NO default=NULL
+nodes.maintenance_mode boolean null=NO default=false
+nodes.memory_mib integer null=NO default=0
+nodes.memory_overallocate integer null=NO default=0
 nodes.name character varying(255) null=NO default=NULL
 nodes.sftp_port integer null=NO default=3128
 nodes.status character varying(255) null=NO default='draft'::character varying
@@ -357,6 +377,7 @@ servers.name character varying(255) null=NO default=NULL
 servers.node_id bigint null=NO default=NULL
 servers.startup_command_override text null=YES default=NULL
 servers.status character varying(255) null=NO default='pending'::character varying
+servers.suspended_at timestamp without time zone null=YES default=NULL
 servers.updated_at timestamp without time zone null=YES default=NULL
 servers.user_id bigint null=NO default=NULL
 servers.variables json null=YES default=NULL

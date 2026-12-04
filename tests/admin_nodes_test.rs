@@ -8,7 +8,7 @@ use laravel::http::client;
 use laravel::model::update;
 use laravel::testing::prelude::*;
 use laravel::time::{SignedDuration, Timestamp};
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn minutes_ago(minutes: i64) -> Timestamp {
     laravel::now().timestamp() - SignedDuration::from_mins(minutes)
@@ -964,6 +964,117 @@ async fn bulk_allocation_deletes_keep_allocations_reserved_by_a_transfer(app: Ap
         );
     assert!(Allocation::find(free.id).await?.is_some());
     assert!(Allocation::find(reserved.id).await?.is_some());
+
+    Ok(())
+}
+
+// ---------------------------------------------------------------- record page
+
+#[laravel::test]
+async fn admins_see_a_nodes_record_page(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let location = Location::factory().create().await?;
+    let mut node = node_at(&location).await?;
+    update!(node {
+        memory_mib: 8192,
+        memory_overallocate: 50,
+        system_info: Some(json!({ "os": "Debian GNU/Linux 12", "cpu_threads": 8 }))
+    })
+    .await?;
+    let allocation = allocation_on(&node).await?;
+    let server = server_with_primary(&node, &allocation).await?;
+
+    app.get(format!("/admin/nodes/{}?tab=servers", node.id))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("admin/nodes/show")
+        .equals("node.name", node.name.as_str())
+        .equals("node.memory_mib", 8192)
+        .equals("node.maintenance_mode", false)
+        .equals("node.system_info.os", "Debian GNU/Linux 12")
+        .equals("tab", "servers")
+        .has_count("servers", 1)
+        .equals("servers.0.id", server.id)
+        .equals("usage.memory_mib", server.memory_mib)
+        .equals("usage.memory_ceiling", 12288)
+        .equals("usage.disk_ceiling", Value::Null)
+        .has("locations");
+
+    app.get(format!("/admin/nodes/{}", node.id))
+        .acting_as(&user().await?)
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_set_node_limits_maintenance_and_description(app: Application) -> laravel::Result<()> {
+    let _http = fake_daemon();
+    let admin = admin().await?;
+    let location = Location::factory().create().await?;
+    let node = node_at(&location).await?;
+    let mut form = node_form(&node.name, &location, &node.fqdn);
+    form.extend([
+        ("description", "  Ryzen 9 box in Frankfurt  ".to_owned()),
+        ("memory_mib", "65536".to_owned()),
+        ("memory_overallocate", "10".to_owned()),
+        ("disk_mib", "512000".to_owned()),
+        ("disk_overallocate", "0".to_owned()),
+        ("maintenance_mode", "1".to_owned()),
+    ]);
+
+    app.patch(format!("/admin/nodes/{}", node.id))
+        .acting_as(&admin)
+        .form(form)
+        .await
+        .assert_redirect();
+    let updated = Node::find_or_fail(node.id).await?;
+    assert_eq!(updated.description.as_deref(), Some("Ryzen 9 box in Frankfurt"));
+    assert_eq!(updated.memory_mib, 65536);
+    assert_eq!(updated.memory_overallocate, 10);
+    assert_eq!(updated.disk_mib, 512000);
+    assert!(updated.maintenance_mode);
+
+    // Leaving the new fields out keeps them; bad values are refused.
+    app.patch(format!("/admin/nodes/{}", node.id))
+        .acting_as(&admin)
+        .form(node_form(&node.name, &location, &node.fqdn))
+        .await
+        .assert_redirect();
+    let kept = Node::find_or_fail(node.id).await?;
+    assert_eq!(kept.memory_mib, 65536);
+    assert!(kept.maintenance_mode);
+
+    let mut bad = node_form(&node.name, &location, &node.fqdn);
+    bad.extend([
+        ("memory_mib", "-1".to_owned()),
+        ("disk_overallocate", "5000".to_owned()),
+    ]);
+    app.patch(format!("/admin/nodes/{}", node.id))
+        .acting_as(&admin)
+        .from("/admin/nodes")
+        .form(bad)
+        .await
+        .assert_redirect_back_with_errors(&["memory_mib", "disk_overallocate"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_node_from_its_page_returns_to_the_list(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let node = Node::factory().create().await?;
+
+    app.delete(format!("/admin/nodes/{}", node.id))
+        .acting_as(&admin)
+        .from(&format!("/admin/nodes/{}?tab=danger", node.id))
+        .await
+        .assert_redirect_to("/admin/nodes")
+        .assert_session_has("success", "Node deleted.");
+    assert!(Node::find(node.id).await?.is_none());
 
     Ok(())
 }

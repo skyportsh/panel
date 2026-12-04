@@ -135,7 +135,14 @@ pub async fn confirm(user: Authenticated<User>, input: ValidRequest<ConfirmInput
     Ok(status_response(input.request(), "two-factor-authentication-confirmed"))
 }
 
+/// Turns two-factor authentication off, unless the panel requires it for this account.
 pub async fn disable(user: Authenticated<User>, request: Request) -> laravel::Result<Response> {
+    if app_settings::current().await?.requires_two_factor(user.is_admin) {
+        return Err(laravel::abort_with(
+            422,
+            "Your administrator requires two-factor authentication, so it can't be turned off.",
+        ));
+    }
     two_factor::disable(&user).await?;
     Ok(status_response(&request, "two-factor-authentication-disabled"))
 }

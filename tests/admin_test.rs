@@ -1,9 +1,11 @@
 //! Ports of `tests/Feature/Admin/{LocationsTest,AdminActivityTest,AdminSettingsTest,
 //! AdminDashboardTest}.php` and the admin parts of `ThemeSecurityTest.php`.
 
+use app::http::handlers::admin::settings::TestEmail;
 use app::models::{AppSetting, Location, Node, Server, User, UserActivity};
 use app::services::app_settings;
 use app::testing::{admin, user};
+use laravel::mail;
 use laravel::model::update;
 use laravel::testing::prelude::*;
 use laravel::time::{SignedDuration, Timestamp};
@@ -203,6 +205,71 @@ async fn admins_can_bulk_delete_locations(app: Application) -> laravel::Result<(
     Ok(())
 }
 
+#[laravel::test]
+async fn admins_see_a_locations_record_page(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let location = Location::factory()
+        .state(|location, _| location.name("Frankfurt").country("Germany"))
+        .create()
+        .await?;
+    let location_id = location.id;
+    let node = Node::factory()
+        .state(move |node, _| node.location_id(location_id).maintenance_mode(true))
+        .create()
+        .await?;
+    let node_id = node.id;
+    let server = Server::factory()
+        .state(move |server, _| server.node_id(node_id))
+        .create()
+        .await?;
+    Node::factory().create().await?;
+
+    app.get(format!("/admin/locations/{}?tab=nodes", location.id))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("admin/locations/show")
+        .equals("location.name", "Frankfurt")
+        .equals("location.nodes_count", 1)
+        .equals("location.servers_count", 1)
+        .equals("tab", "nodes")
+        .has_count("nodes", 1)
+        .equals("nodes.0.id", node.id)
+        .equals("nodes.0.maintenance_mode", true)
+        .equals("nodes.0.servers_count", 1)
+        .equals("nodes.0.memory_allocated_mib", server.memory_mib);
+
+    app.get(format!("/admin/locations/{}?tab=nope", location.id))
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("tab", "overview");
+
+    app.get(format!("/admin/locations/{}", location.id))
+        .acting_as(&user().await?)
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_location_from_its_page_returns_to_the_list(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let location = Location::factory().create().await?;
+
+    app.delete(format!("/admin/locations/{}", location.id))
+        .acting_as(&admin)
+        .from(&format!("/admin/locations/{}?tab=danger", location.id))
+        .await
+        .assert_redirect_to("/admin/locations")
+        .assert_session_has("success", "Location deleted.");
+    assert!(Location::find(location.id).await?.is_none());
+
+    Ok(())
+}
+
 // ---------------------------------------------------------------- activity
 
 #[laravel::test]
@@ -365,7 +432,65 @@ async fn admins_see_the_settings(app: Application) -> laravel::Result<()> {
         .equals("settings.sftp_ip_mode", app_settings::SFTP_IP_MODE_NODE_HOST)
         .equals("settings.theme", app_settings::DEFAULT_THEME)
         .equals("name", app_name.as_str())
+        .equals("settings.two_factor_requirement", "none")
+        .equals("mail.mailer", laravel::config().mail.default.as_str())
+        .has("mail.from_address")
         .has("themes");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_choose_who_must_use_two_factor(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let form = |requirement: &'static str| {
+        [
+            ("app_name", "Skyport"),
+            ("sftp_ip_mode", "node_host"),
+            ("two_factor_requirement", requirement),
+        ]
+    };
+
+    app.patch("/admin/settings")
+        .acting_as(&admin)
+        .from("/admin/settings")
+        .form(form("sometimes"))
+        .await
+        .assert_redirect_back_with_errors(&["two_factor_requirement"]);
+
+    // Saved last: from here on this admin, who has no 2FA, is sent to set it up.
+    app.patch("/admin/settings")
+        .acting_as(&admin)
+        .form(form("all"))
+        .await
+        .assert_session_has("success", "Settings updated.");
+    assert_eq!(app_settings::current().await?.two_factor_requirement(), "all");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_send_a_test_email_to_themselves(app: Application) -> laravel::Result<()> {
+    let mail = mail::fake();
+    let admin = admin().await?;
+    let mailer = laravel::config().mail.default.clone();
+    let expected = if matches!(mailer.as_str(), "log" | "array") {
+        format!("The {mailer} mailer wrote the test email to the log instead of sending it.")
+    } else {
+        format!("Test email sent to {}.", admin.email)
+    };
+
+    app.post("/admin/settings/mail/test")
+        .acting_as(&admin)
+        .await
+        .assert_redirect()
+        .assert_session_has("success", expected);
+    mail.assert_sent_where::<TestEmail>(|sent| sent.has_to(&admin.email));
+
+    app.post("/admin/settings/mail/test")
+        .acting_as(&user().await?)
+        .await
+        .assert_forbidden();
 
     Ok(())
 }

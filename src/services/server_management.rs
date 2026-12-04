@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 
 use crate::daemon;
 use crate::models::{Allocation, Interconnect, Node, Server, ServerTransfer, ServerUser};
-use crate::services::{database_provisioner, server_configuration};
+use crate::services::{database_provisioner, node_capacity, server_configuration};
 
 /// The fields an admin sets on a server.
 #[derive(Debug, Clone)]
@@ -90,6 +90,7 @@ pub async fn create(
                 "The selected node is not online. Servers can only be created on nodes that are currently connected."
             );
         }
+        node_capacity::ensure_fits(&node, None, fields.memory_mib, fields.disk_mib).await?;
 
         let server = create!(Server {
             name: fields.name.clone(),
@@ -151,6 +152,16 @@ pub async fn update(server: &Server, fields: ServerFields) -> laravel::Result<Up
 
         let mut allocation =
             ensure_allocation_is_available(fields.allocation_id, fields.node_id, Some(locked.id)).await?;
+        if fields.memory_mib > locked.memory_mib || fields.disk_mib > locked.disk_mib {
+            let node = Node::find_or_fail(locked.node_id).await?;
+            let used = node_capacity::allocated(&node, Some(locked.id)).await?;
+            let mut limits = node_capacity::Limits::of(&node);
+            // A server already on a node in maintenance may still be resized.
+            limits.maintenance_mode = false;
+            if let Some(reason) = node_capacity::refusal(&limits, used, fields.memory_mib, fields.disk_mib) {
+                return Err(laravel::abort_with(422, &reason));
+            }
+        }
 
         update!(locked {
             name: fields.name.clone(),

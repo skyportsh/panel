@@ -4,6 +4,9 @@ import { defineRoute, type Arg, type BoundArg, type NoArgs, type WithArgs } from
 /** GET /admin/locations (App\Http\Controllers\Admin\LocationsController@index) */
 export const index = defineRoute<NoArgs, ['get', 'head']>(['get', 'head'], '/admin/locations', [])
 
+/** GET /admin/locations/{location} (App\Http\Controllers\Admin\LocationsController@show) */
+export const show = defineRoute<WithArgs<{ location: BoundArg } | [location: BoundArg] | BoundArg>, ['get', 'head']>(['get', 'head'], '/admin/locations/{location}', ['location'])
+
 /** POST /admin/locations (App\Http\Controllers\Admin\LocationsController@store) */
 export const store = defineRoute<NoArgs, ['post']>(['post'], '/admin/locations', [])
 
@@ -16,6 +19,6 @@ export const destroy = defineRoute<WithArgs<{ location: BoundArg } | [location: 
 /** PATCH /admin/locations/{location} (App\Http\Controllers\Admin\LocationsController@update) */
 export const update = defineRoute<WithArgs<{ location: BoundArg } | [location: BoundArg] | BoundArg>, ['patch']>(['patch'], '/admin/locations/{location}', ['location'])
 
-const LocationsController = { index, store, bulkDestroy, destroy, update }
+const LocationsController = { index, show, store, bulkDestroy, destroy, update }
 
 export default LocationsController

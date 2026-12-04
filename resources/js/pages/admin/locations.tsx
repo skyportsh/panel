@@ -1,23 +1,22 @@
 import { Head, router, useForm } from '@inertiajs/react';
 import { Ellipsis, Plus, Trash2 } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { LocationFormFields } from '@/components/admin/location-parts';
+import type { LocationFormData } from '@/components/admin/location-parts';
 import {
     bulkDestroy,
     destroy,
     index as adminLocations,
+    show,
     store,
-    update,
 } from '@/routes/admin/locations';
 import { ConfirmDeleteDialog, DataTable } from '@/components/admin/data-table';
 import type { Column, PaginatedData } from '@/components/admin/data-table';
-import { CountryFlagIcon, CountryFlagOption } from '@/components/country-flag';
-import InputError from '@/components/input-error';
 import { toast } from '@/components/ui/sonner';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
     DialogContent,
-    DialogContentFull,
     DialogDescription,
     DialogHeader,
     DialogTitle,
@@ -28,23 +27,11 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-} from '@/components/ui/select';
-import { SlidingTabs } from '@/components/ui/sliding-tabs';
-import type { Tab } from '@/components/ui/sliding-tabs';
 import { Spinner } from '@/components/ui/spinner';
-import { countryFlags } from '@/data/country-flags';
 import { useDialogState } from '@/hooks/use-dialog-state';
 import AdminLayout from '@/layouts/admin/layout';
 import AppLayout from '@/layouts/app-layout';
-import { formatDate, formatRelativeTime } from '@/lib/format';
-import { cn } from '@/lib/utils';
+import { formatRelativeTime } from '@/lib/format';
 import type { BreadcrumbItem } from '@/types';
 
 type AdminLocation = {
@@ -61,123 +48,10 @@ type Props = {
     filters?: { search?: string };
 };
 
-type LocationFormData = {
-    name: string;
-    country: string;
-};
-
 const breadcrumbs: BreadcrumbItem[] = [
     { title: 'Admin', href: '/admin' },
     { title: 'Locations', href: adminLocations.url() },
 ];
-
-const countryOptions = countryFlags
-    .map((country) => country.name)
-    .toSorted((left, right) => left.localeCompare(right));
-
-const tabs: Tab[] = [
-    { id: 'overview', label: 'Overview' },
-    { id: 'edit', label: 'Edit' },
-    { id: 'danger', label: 'Danger' },
-];
-
-function StackedStatCard({
-    label,
-    value,
-    description,
-}: {
-    label: string;
-    value: string;
-    description?: string;
-}) {
-    return (
-        <div className="overflow-hidden rounded-lg bg-muted/40">
-            <div className="px-4 py-2.5">
-                <span className="text-xs font-medium text-muted-foreground">
-                    {label}
-                </span>
-            </div>
-            <div className="rounded-lg border border-border/70 bg-background p-5">
-                <p className="text-3xl font-semibold text-foreground">
-                    {value}
-                </p>
-                {description ? (
-                    <p className="mt-1 text-xs text-muted-foreground">
-                        {description}
-                    </p>
-                ) : null}
-            </div>
-        </div>
-    );
-}
-
-function CountrySelect({
-    value,
-    onChange,
-}: {
-    value: string;
-    onChange: (value: string) => void;
-}) {
-    return (
-        <Select value={value} onValueChange={onChange}>
-            <SelectTrigger className="w-full">
-                <span
-                    className={cn(
-                        'truncate',
-                        !value && 'text-muted-foreground',
-                    )}
-                >
-                    {value || 'Choose a country'}
-                </span>
-            </SelectTrigger>
-            <SelectContent>
-                {countryOptions.map((country) => (
-                    <SelectItem key={country} value={country}>
-                        <CountryFlagOption countryName={country} />
-                    </SelectItem>
-                ))}
-            </SelectContent>
-        </Select>
-    );
-}
-
-function LocationFormFields({
-    data,
-    setData,
-    errors,
-}: {
-    data: LocationFormData;
-    setData: <K extends keyof LocationFormData>(
-        key: K,
-        value: LocationFormData[K],
-    ) => void;
-    errors: Partial<Record<keyof LocationFormData, string>>;
-}) {
-    return (
-        <div className="grid gap-4">
-            <div className="grid gap-2">
-                <Label htmlFor="location-name">Name</Label>
-                <Input
-                    id="location-name"
-                    value={data.name}
-                    onChange={(event) => setData('name', event.target.value)}
-                    placeholder="Frankfurt"
-                    required
-                />
-                <InputError message={errors.name} />
-            </div>
-
-            <div className="grid gap-2">
-                <Label>Country</Label>
-                <CountrySelect
-                    value={data.country}
-                    onChange={(value) => setData('country', value)}
-                />
-                <InputError message={errors.country} />
-            </div>
-        </div>
-    );
-}
 
 function CreateLocationModal({
     open,
@@ -251,212 +125,8 @@ function CreateLocationModal({
     );
 }
 
-function LocationModal({
-    location,
-    open,
-    onClose,
-    onDelete,
-}: {
-    location: AdminLocation;
-    open: boolean;
-    onClose: () => void;
-    onDelete: (location: AdminLocation) => void;
-}) {
-    const [tab, setTab] = useState('overview');
-    const form = useForm<LocationFormData>({
-        name: location.name,
-        country: location.country,
-    });
-    const minimumMs = 500;
-    const submitStart = useRef(0);
-    const [submitting, setSubmitting] = useState(false);
-
-    const submit = (event: React.FormEvent<HTMLFormElement>) => {
-        event.preventDefault();
-        form.patch(update.url(location.id), {
-            preserveScroll: true,
-            onStart: () => {
-                submitStart.current = Date.now();
-                setSubmitting(true);
-            },
-            onFinish: () => {
-                const remaining =
-                    minimumMs - (Date.now() - submitStart.current);
-                setTimeout(() => setSubmitting(false), Math.max(0, remaining));
-            },
-            onSuccess: () => {
-                toast.success('Location updated');
-            },
-            onError: (errors) => {
-                Object.values(errors).forEach((message) =>
-                    toast.error(message),
-                );
-            },
-        });
-    };
-
-    return (
-        <Dialog open={open} onOpenChange={(open) => !open && onClose()}>
-            <DialogContentFull>
-                <div className="px-8 pt-8 pb-4">
-                    <div className="min-w-0">
-                        <DialogTitle className="text-lg">
-                            {location.name}
-                        </DialogTitle>
-                        <DialogDescription className="sr-only">
-                            View and manage details for {location.name}.
-                        </DialogDescription>
-                        <p className="text-sm text-muted-foreground">
-                            {location.country}
-                        </p>
-                    </div>
-
-                    <div className="mt-6">
-                        <SlidingTabs
-                            tabs={tabs}
-                            active={tab}
-                            onChange={setTab}
-                        />
-                    </div>
-                </div>
-
-                <div className="border-t border-border/60" />
-
-                <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-6 py-6">
-                    {tab === 'overview' ? (
-                        <div className="flex gap-6">
-                            <div className="min-w-0 flex-1 space-y-1">
-                                {[
-                                    {
-                                        label: 'Location ID',
-                                        value: `#${location.id}`,
-                                    },
-                                    { label: 'Name', value: location.name },
-                                    {
-                                        label: 'Country',
-                                        value: location.country,
-                                    },
-                                    {
-                                        label: 'Created',
-                                        value: formatDate(
-                                            location.created_at,
-                                            true,
-                                        ),
-                                    },
-                                    {
-                                        label: 'Last updated',
-                                        value: formatDate(
-                                            location.updated_at,
-                                            true,
-                                        ),
-                                    },
-                                ].map((item) => (
-                                    <div
-                                        key={item.label}
-                                        className="flex items-center justify-between rounded-md px-3 py-2.5"
-                                    >
-                                        <span className="text-sm text-muted-foreground">
-                                            {item.label}
-                                        </span>
-                                        <span className="text-sm font-medium text-foreground">
-                                            {item.value}
-                                        </span>
-                                    </div>
-                                ))}
-                            </div>
-
-                            <div className="w-75 shrink-0 space-y-3">
-                                <StackedStatCard
-                                    label="Nodes"
-                                    value={String(location.nodes_count)}
-                                    description={
-                                        location.nodes_count === 1
-                                            ? 'Attached node'
-                                            : 'Attached nodes'
-                                    }
-                                />
-                                <StackedStatCard
-                                    label="Region"
-                                    value={location.country}
-                                    description="Used for admin organization and node grouping."
-                                />
-                            </div>
-                        </div>
-                    ) : null}
-
-                    {tab === 'edit' ? (
-                        <div className="max-w-xl">
-                            <h3 className="text-sm font-semibold text-foreground">
-                                Details
-                            </h3>
-                            <p className="mt-1 text-xs text-muted-foreground">
-                                Update this location's name and regional
-                                metadata.
-                            </p>
-
-                            <form onSubmit={submit} className="mt-6 space-y-4">
-                                <LocationFormFields
-                                    data={form.data}
-                                    setData={form.setData}
-                                    errors={form.errors}
-                                />
-
-                                <div className="flex justify-end">
-                                    <Button
-                                        type="submit"
-                                        disabled={submitting || form.processing}
-                                    >
-                                        {(submitting || form.processing) && (
-                                            <Spinner />
-                                        )}
-                                        Save changes
-                                    </Button>
-                                </div>
-                            </form>
-                        </div>
-                    ) : null}
-
-                    {tab === 'danger' ? (
-                        <div className="max-w-xl space-y-4">
-                            <div className="overflow-hidden rounded-lg bg-muted/40">
-                                <div className="px-4 py-2.5">
-                                    <span className="text-xs font-medium text-muted-foreground">
-                                        Danger zone
-                                    </span>
-                                </div>
-                                <div className="rounded-lg border border-border/70 bg-background p-5">
-                                    <div className="flex items-center justify-between gap-4">
-                                        <div>
-                                            <h3 className="text-sm font-semibold text-foreground">
-                                                Delete location
-                                            </h3>
-                                            <p className="mt-1 text-sm text-muted-foreground">
-                                                Permanently remove this location
-                                                and any nodes assigned to it.
-                                            </p>
-                                        </div>
-                                        <Button
-                                            variant="destructive"
-                                            className="cursor-pointer"
-                                            onClick={() => onDelete(location)}
-                                        >
-                                            <Trash2 className="h-4 w-4" />
-                                            Delete
-                                        </Button>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    ) : null}
-                </div>
-            </DialogContentFull>
-        </Dialog>
-    );
-}
-
 export default function Locations({ locations, filters }: Props) {
     const [search, setSearch] = useState(filters?.search ?? '');
-    const viewingLocationDialog = useDialogState<AdminLocation>();
     const creatingLocationDialog = useDialogState<boolean>();
     const [deletingLocation, setDeletingLocation] =
         useState<AdminLocation | null>(null);
@@ -473,12 +143,6 @@ export default function Locations({ locations, filters }: Props) {
         setSearch(value);
         navigate({ search: value || undefined });
     };
-
-    const locationMap = useMemo(
-        () =>
-            new Map(locations.data.map((location) => [location.id, location])),
-        [locations.data],
-    );
 
     const columns: Column<AdminLocation>[] = [
         {
@@ -551,9 +215,7 @@ export default function Locations({ locations, filters }: Props) {
                     searchValue={search}
                     onSearch={handleSearch}
                     onRowClick={(location) =>
-                        viewingLocationDialog.show(
-                            locationMap.get(location.id) ?? location,
-                        )
+                        router.visit(show.url(location.id))
                     }
                     rowMenu={rowMenu}
                     bulkDeleteUrl={bulkDestroy.url()}
@@ -578,15 +240,6 @@ export default function Locations({ locations, filters }: Props) {
                 />
             ) : null}
 
-            {viewingLocationDialog.payload ? (
-                <LocationModal
-                    location={viewingLocationDialog.payload}
-                    open={viewingLocationDialog.open}
-                    onClose={viewingLocationDialog.hide}
-                    onDelete={setDeletingLocation}
-                />
-            ) : null}
-
             <ConfirmDeleteDialog
                 open={deletingLocation !== null}
                 onOpenChange={(open) => {
@@ -606,12 +259,6 @@ export default function Locations({ locations, filters }: Props) {
                     router.delete(destroy.url(deletingLocation.id), {
                         onSuccess: () => {
                             toast.success(`${deletingLocation.name} deleted`);
-                            if (
-                                viewingLocationDialog.payload?.id ===
-                                deletingLocation.id
-                            ) {
-                                viewingLocationDialog.hide();
-                            }
                             setDeletingLocation(null);
                         },
                         onFinish: () => setSingleDeleting(false),

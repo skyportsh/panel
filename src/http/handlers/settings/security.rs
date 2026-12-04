@@ -11,7 +11,7 @@ use crate::support::hashing::verify_password;
 
 /// Laravel's `current_password` message.
 pub const CURRENT_PASSWORD_INCORRECT: &str = "The password is incorrect.";
-use crate::services::user_sessions;
+use crate::services::{app_settings, user_sessions};
 use crate::support::time::iso8601_opt;
 
 pub async fn edit(user: Authenticated<User>) -> laravel::Result<Response> {
@@ -38,6 +38,7 @@ pub async fn edit(user: Authenticated<User>) -> laravel::Result<Response> {
             passkeys => passkeys,
             twoFactorEnabled => user.has_enabled_two_factor(),
             requiresConfirmation => true,
+            twoFactorRequired => app_settings::current().await?.requires_two_factor(user.is_admin),
         },
     )
     .into_response())

@@ -68,9 +68,19 @@ cache_locks index sqlite_autoindex_cache_locks_1 unique=1 origin=pk cols=key
 cache_locks.expiration integer notnull=1 default=NULL pk=0
 cache_locks.key varchar notnull=1 default=NULL pk=1
 cache_locks.owner varchar notnull=1 default=NULL pk=0
+cargo_bays index cargo_bays_depot_category_unique unique=1 origin=c cols=depot_category
+cargo_bays index cargo_bays_name_unique unique=1 origin=c cols=name
+cargo_bays.created_at datetime notnull=0 default=NULL pk=0
+cargo_bays.depot_category varchar notnull=0 default=NULL pk=0
+cargo_bays.description text notnull=0 default=NULL pk=0
+cargo_bays.id integer notnull=1 default=NULL pk=1
+cargo_bays.name varchar notnull=1 default=NULL pk=0
+cargo_bays.updated_at datetime notnull=0 default=NULL pk=0
+cargos fk cargo_bay_id -> cargo_bays.id on_delete=SET NULL
 cargos index cargos_name_unique unique=1 origin=c cols=name
 cargos index cargos_slug_unique unique=1 origin=c cols=slug
 cargos.author varchar notnull=1 default=NULL pk=0
+cargos.cargo_bay_id integer notnull=0 default=NULL pk=0
 cargos.cargofile text notnull=1 default=NULL pk=0
 cargos.config_files text notnull=0 default=NULL pk=0
 cargos.config_logs text notnull=0 default=NULL pk=0
@@ -193,11 +203,17 @@ nodes.created_at datetime notnull=0 default=NULL pk=0
 nodes.daemon_port integer notnull=1 default='2800' pk=0
 nodes.daemon_uuid varchar notnull=0 default=NULL pk=0
 nodes.daemon_version varchar notnull=0 default=NULL pk=0
+nodes.description text notnull=0 default=NULL pk=0
+nodes.disk_mib integer notnull=1 default='0' pk=0
+nodes.disk_overallocate integer notnull=1 default='0' pk=0
 nodes.enrolled_at datetime notnull=0 default=NULL pk=0
 nodes.fqdn varchar notnull=1 default=NULL pk=0
 nodes.id integer notnull=1 default=NULL pk=1
 nodes.last_seen_at datetime notnull=0 default=NULL pk=0
 nodes.location_id integer notnull=1 default=NULL pk=0
+nodes.maintenance_mode tinyint(1) notnull=1 default='0' pk=0
+nodes.memory_mib integer notnull=1 default='0' pk=0
+nodes.memory_overallocate integer notnull=1 default='0' pk=0
 nodes.name varchar notnull=1 default=NULL pk=0
 nodes.sftp_port integer notnull=1 default='3128' pk=0
 nodes.status varchar notnull=1 default='draft' pk=0
@@ -299,6 +315,7 @@ servers.name varchar notnull=1 default=NULL pk=0
 servers.node_id integer notnull=1 default=NULL pk=0
 servers.startup_command_override text notnull=0 default=NULL pk=0
 servers.status varchar notnull=1 default='pending' pk=0
+servers.suspended_at datetime notnull=0 default=NULL pk=0
 servers.updated_at datetime notnull=0 default=NULL pk=0
 servers.user_id integer notnull=1 default=NULL pk=0
 servers.variables text notnull=0 default=NULL pk=0

@@ -6,12 +6,14 @@ import {
     CheckCircle,
     Info,
     Megaphone,
+    Send,
     ShieldAlert,
     Sparkles,
     TriangleAlert,
     X,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import {
     type AnnouncementType,
     typeConfig,
@@ -37,7 +39,11 @@ import { toast } from '@/components/ui/sonner';
 import { cn } from '@/lib/utils';
 import AdminLayout from '@/layouts/admin/layout';
 import AppLayout from '@/layouts/app-layout';
-import { index as adminSettings, update } from '@/routes/admin/settings';
+import {
+    index as adminSettings,
+    testMail,
+    update,
+} from '@/routes/admin/settings';
 import type { BreadcrumbItem } from '@/types';
 
 const announcementIconOptions = [
@@ -98,7 +104,26 @@ type Props = {
         allocations_limit: number;
         sftp_ip_mode: SftpIpMode;
         theme: string;
+        two_factor_requirement: TwoFactorRequirement;
     };
+    mail: MailSummary;
+};
+
+type TwoFactorRequirement = 'none' | 'admins' | 'all';
+
+type MailSummary = {
+    mailer: string;
+    delivers: boolean;
+    from_address: string;
+    from_name: string | null;
+    smtp: {
+        host: string;
+        port: number;
+        security: string;
+        username: string | null;
+        password_set: boolean;
+        verify_peer: boolean;
+    } | null;
 };
 
 type SettingsFormData = {
@@ -113,6 +138,7 @@ type SettingsFormData = {
     allocations_limit: number;
     sftp_ip_mode: SftpIpMode;
     theme: string;
+    two_factor_requirement: TwoFactorRequirement;
 };
 
 const breadcrumbs: BreadcrumbItem[] = [
@@ -125,8 +151,128 @@ const pageTabs: Tab[] = [
     { id: 'announcement', label: 'Announcement' },
     { id: 'telemetry', label: 'Telemetry' },
     { id: 'features', label: 'Features' },
+    { id: 'security', label: 'Security' },
+    { id: 'mail', label: 'Mail' },
     { id: 'themes', label: 'Themes' },
 ];
+
+const twoFactorOptions: Tab[] = [
+    { id: 'none', label: 'Optional' },
+    { id: 'admins', label: 'Administrators' },
+    { id: 'all', label: 'Everyone' },
+];
+
+const twoFactorDescriptions: Record<TwoFactorRequirement, string> = {
+    none: 'Users choose for themselves whether to use two-factor authentication.',
+    admins: 'Administrators must set up two-factor authentication before they can use the panel, and can not turn it off.',
+    all: 'Every account must set up two-factor authentication before it can use the panel, and can not turn it off.',
+};
+
+function MailTab({ mail }: { mail: MailSummary }) {
+    const [sending, setSending] = useState(false);
+    const rows: { label: string; value: ReactNode }[] = [
+        { label: 'Mailer', value: mail.mailer },
+        {
+            label: 'From',
+            value: mail.from_name
+                ? `${mail.from_name} <${mail.from_address}>`
+                : mail.from_address,
+        },
+        ...(mail.smtp
+            ? [
+                  {
+                      label: 'SMTP server',
+                      value: `${mail.smtp.host}:${mail.smtp.port}`,
+                  },
+                  { label: 'Encryption', value: mail.smtp.security },
+                  {
+                      label: 'Username',
+                      value: mail.smtp.username ?? 'None (no login)',
+                  },
+                  {
+                      label: 'Password',
+                      value: mail.smtp.password_set ? 'Set' : 'Not set',
+                  },
+                  {
+                      label: 'Certificate check',
+                      value: mail.smtp.verify_peer ? 'On' : 'Off',
+                  },
+              ]
+            : []),
+    ];
+
+    return (
+        <div className="space-y-4">
+            {!mail.delivers && (
+                <div className="flex items-start gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">
+                    <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                    <p>
+                        The <code className="font-mono">{mail.mailer}</code>{' '}
+                        mailer only writes email to the log, so password resets
+                        and verification links never reach users. Set{' '}
+                        <code className="font-mono">MAIL_MAILER</code> to send
+                        them.
+                    </p>
+                </div>
+            )}
+
+            <div className="rounded-md bg-sidebar p-1">
+                <div className="rounded-md border border-sidebar-accent bg-background p-6">
+                    <div className="flex items-start justify-between gap-4">
+                        <Heading
+                            variant="small"
+                            title="Outgoing mail"
+                            description="Read from the MAIL_* variables in the panel's .env file. Change them there and restart the panel."
+                        />
+                        <Button
+                            type="button"
+                            variant="outline"
+                            disabled={sending}
+                            onClick={() =>
+                                router.post(
+                                    testMail.url(),
+                                    {},
+                                    {
+                                        preserveScroll: true,
+                                        onStart: () => setSending(true),
+                                        onFinish: () => setSending(false),
+                                        onError: (errors) =>
+                                            Object.values(errors).forEach(
+                                                (message) =>
+                                                    toast.error(message),
+                                            ),
+                                    },
+                                )
+                            }
+                        >
+                            {sending ? <Spinner /> : <Send />}
+                            Send test email
+                        </Button>
+                    </div>
+
+                    <dl className="mt-6 max-w-xl divide-y divide-border/60">
+                        {rows.map((row) => (
+                            <div
+                                key={row.label}
+                                className="flex items-center justify-between gap-4 py-2.5"
+                            >
+                                <dt className="text-sm text-muted-foreground">
+                                    {row.label}
+                                </dt>
+                                <dd className="truncate font-mono text-sm text-foreground">
+                                    {row.value}
+                                </dd>
+                            </div>
+                        ))}
+                    </dl>
+                    <p className="mt-4 text-xs text-muted-foreground">
+                        The test email goes to your own address.
+                    </p>
+                </div>
+            </div>
+        </div>
+    );
+}
 
 const sftpIpModeOptions: Tab[] = [
     { id: 'node_host', label: 'Node host' },
@@ -198,7 +344,7 @@ function AnnouncementPreview({
     );
 }
 
-export default function Settings({ settings, themes }: Props) {
+export default function Settings({ settings, themes, mail }: Props) {
     const [tab, setTab] = useState('general');
     const form = useForm<SettingsFormData>({
         app_name: settings.app_name,
@@ -212,6 +358,7 @@ export default function Settings({ settings, themes }: Props) {
         allocations_limit: settings.allocations_limit,
         sftp_ip_mode: settings.sftp_ip_mode,
         theme: settings.theme,
+        two_factor_requirement: settings.two_factor_requirement,
     });
     const minimumMs = 500;
     const submitStart = useRef(0);
@@ -805,7 +952,68 @@ export default function Settings({ settings, themes }: Props) {
                                 </div>
                             </div>
                         )}
+                        {tab === 'security' && (
+                            <div className="space-y-4">
+                                <div className="rounded-md bg-sidebar p-1">
+                                    <div className="rounded-md border border-sidebar-accent bg-background p-6">
+                                        <Heading
+                                            variant="small"
+                                            title="Require two-factor authentication"
+                                            description="Accounts the requirement covers are sent to their security settings until they set up an authenticator app. Passkeys don't count, as they replace the password rather than adding a second step."
+                                        />
+
+                                        <div className="mt-6 max-w-md space-y-3">
+                                            <SlidingTabs
+                                                tabs={twoFactorOptions}
+                                                active={
+                                                    form.data
+                                                        .two_factor_requirement
+                                                }
+                                                onChange={(value) =>
+                                                    form.setData(
+                                                        'two_factor_requirement',
+                                                        value as TwoFactorRequirement,
+                                                    )
+                                                }
+                                            />
+                                            <InputError
+                                                message={
+                                                    form.errors
+                                                        .two_factor_requirement
+                                                }
+                                            />
+                                            <p className="text-xs text-muted-foreground">
+                                                {
+                                                    twoFactorDescriptions[
+                                                        form.data
+                                                            .two_factor_requirement
+                                                    ]
+                                                }
+                                            </p>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="flex items-center gap-4">
+                                    <Button
+                                        type="submit"
+                                        disabled={
+                                            submitting ||
+                                            form.processing ||
+                                            !form.isDirty
+                                        }
+                                    >
+                                        {(submitting || form.processing) && (
+                                            <Spinner />
+                                        )}
+                                        Save
+                                    </Button>
+                                </div>
+                            </div>
+                        )}
                     </form>
+
+                    {tab === 'mail' && <MailTab mail={mail} />}
 
                     {tab === 'themes' && (
                         <div className="space-y-4">

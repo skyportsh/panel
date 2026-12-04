@@ -25,6 +25,18 @@ export const suspend = defineRoute<WithArgs<{ user: BoundArg } | [user: BoundArg
 /** POST /admin/users/{user}/unsuspend (App\Http\Controllers\Admin\UsersController@unsuspend) */
 export const unsuspend = defineRoute<WithArgs<{ user: BoundArg } | [user: BoundArg] | BoundArg>, ['post']>(['post'], '/admin/users/{user}/unsuspend', ['user'])
 
+/** GET /admin/users/{user} (App\Http\Controllers\Admin\UsersController@show) */
+export const show = defineRoute<WithArgs<{ user: BoundArg } | [user: BoundArg] | BoundArg>, ['get', 'head']>(['get', 'head'], '/admin/users/{user}', ['user'])
+
+/** PUT /admin/users/{user}/password (App\Http\Controllers\Admin\UsersController@updatePassword) */
+export const updatePassword = defineRoute<WithArgs<{ user: BoundArg } | [user: BoundArg] | BoundArg>, ['put']>(['put'], '/admin/users/{user}/password', ['user'])
+
+/** PUT /admin/users/{user}/role (App\Http\Controllers\Admin\UsersController@updateRole) */
+export const updateRole = defineRoute<WithArgs<{ user: BoundArg } | [user: BoundArg] | BoundArg>, ['put']>(['put'], '/admin/users/{user}/role', ['user'])
+
+/** DELETE /admin/users/{user}/two-factor (App\Http\Controllers\Admin\UsersController@resetTwoFactor) */
+export const resetTwoFactor = defineRoute<WithArgs<{ user: BoundArg } | [user: BoundArg] | BoundArg>, ['delete']>(['delete'], '/admin/users/{user}/two-factor', ['user'])
+
 const users = {
     index: index,
     store: store,
@@ -34,6 +46,10 @@ const users = {
     impersonate: impersonate,
     suspend: suspend,
     unsuspend: unsuspend,
+    show: show,
+    updatePassword: updatePassword,
+    updateRole: updateRole,
+    resetTwoFactor: resetTwoFactor,
 }
 
 export default users

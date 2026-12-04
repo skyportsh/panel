@@ -45,6 +45,7 @@ type Props = {
     passkeys: Passkey[];
     requiresConfirmation?: boolean;
     twoFactorEnabled?: boolean;
+    twoFactorRequired?: boolean;
 };
 
 const breadcrumbs: BreadcrumbItem[] = [
@@ -59,6 +60,7 @@ export default function Security({
     passkeys,
     requiresConfirmation = false,
     twoFactorEnabled = false,
+    twoFactorRequired = false,
 }: Props) {
     const passwordInput = useRef<HTMLInputElement>(null);
     const currentPasswordInput = useRef<HTMLInputElement>(null);
@@ -159,6 +161,17 @@ export default function Security({
             <h1 className="sr-only">Security settings</h1>
 
             <SettingsLayout>
+                {twoFactorRequired && !twoFactorEnabled && (
+                    <div className="flex items-start gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">
+                        <ShieldCheck className="mt-0.5 size-4 shrink-0" />
+                        <p>
+                            Your administrator requires two-factor
+                            authentication. Set it up below to keep using the
+                            panel.
+                        </p>
+                    </div>
+                )}
+
                 <div className="space-y-6">
                     <Heading
                         variant="small"
@@ -429,19 +442,27 @@ export default function Security({
                                     phone.
                                 </p>
 
-                                <div className="relative inline">
-                                    <Form {...disable.form()}>
-                                        {({ processing }) => (
-                                            <Button
-                                                variant="destructive"
-                                                type="submit"
-                                                disabled={processing}
-                                            >
-                                                Disable 2FA
-                                            </Button>
-                                        )}
-                                    </Form>
-                                </div>
+                                {twoFactorRequired ? (
+                                    <p className="text-xs text-muted-foreground">
+                                        Your administrator requires two-factor
+                                        authentication, so it can't be turned
+                                        off.
+                                    </p>
+                                ) : (
+                                    <div className="relative inline">
+                                        <Form {...disable.form()}>
+                                            {({ processing }) => (
+                                                <Button
+                                                    variant="destructive"
+                                                    type="submit"
+                                                    disabled={processing}
+                                                >
+                                                    Disable 2FA
+                                                </Button>
+                                            )}
+                                        </Form>
+                                    </div>
+                                )}
 
                                 <TwoFactorRecoveryCodes
                                     recoveryCodesList={recoveryCodesList}

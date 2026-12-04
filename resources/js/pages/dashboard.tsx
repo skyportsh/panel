@@ -26,6 +26,7 @@ type DashboardServer = {
     cpu_limit: number;
     is_owner?: boolean;
     can_console?: boolean;
+    is_suspended?: boolean;
     entry_url?: string;
     allocation: {
         bind_ip: string;
@@ -335,9 +336,15 @@ export default function Home({ auth, filters, servers }: Props) {
                                     Shared
                                 </span>
                             ) : null}
-                            <ServerStatusIndicator
-                                status={serverStats.state || server.status}
-                            />
+                            {server.is_suspended ? (
+                                <span className="inline-flex shrink-0 items-center rounded-full bg-destructive/10 px-2 py-0.5 text-[11px] font-medium text-destructive">
+                                    Suspended
+                                </span>
+                            ) : (
+                                <ServerStatusIndicator
+                                    status={serverStats.state || server.status}
+                                />
+                            )}
                         </div>
                         <p className="mt-1 truncate text-xs text-muted-foreground">
                             {formatServerAddress(server)}

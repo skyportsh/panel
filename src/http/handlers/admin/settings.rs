@@ -1,14 +1,16 @@
 //! `/admin/settings` (`SettingsController`): the panel name, announcement, telemetry,
-//! allocation, SFTP and theme settings.
+//! allocation, SFTP, two-factor and theme settings.
 
+use laravel::auth::Authenticated;
 use laravel::inertia::{self, props};
+use laravel::mail::{self, Mailable};
 use laravel::prelude::*;
 use laravel::validation::{Rule, Rules, Sometimes, ValidatesRequest};
 use serde_json::json;
 
-use super::success;
+use super::{back_with_error, success};
 use crate::config::Skyport;
-use crate::models::AppSetting;
+use crate::models::{AppSetting, User};
 use crate::services::app_settings::{self, ANNOUNCEMENT_KEY};
 
 pub async fn index() -> laravel::Result<Response> {
@@ -35,8 +37,10 @@ pub async fn index() -> laravel::Result<Response> {
                 "allocations_limit": settings.allocations_limit(),
                 "sftp_ip_mode": settings.sftp_ip_mode(),
                 "theme": settings.theme(),
+                "two_factor_requirement": settings.two_factor_requirement(),
             }),
             themes => settings.available_themes(),
+            mail => crate::config::mail::summary(&laravel::config().mail),
         },
     )
     .into_response())
@@ -67,6 +71,8 @@ pub struct UpdateSettings {
     sftp_ip_mode: Option<String>,
     #[validate(max_length(64))]
     theme: Sometimes<Option<String>>,
+    #[validate(one_of("none", "admins", "all").message("The selected two-factor requirement is invalid."))]
+    two_factor_requirement: Option<String>,
 }
 
 impl ValidatesRequest for UpdateSettings {
@@ -107,9 +113,43 @@ pub async fn update(Valid(input): Valid<UpdateSettings>) -> laravel::Result<Redi
     if let Some(mode) = input.sftp_ip_mode.as_deref() {
         app_settings::set_sftp_ip_mode(mode).await?;
     }
+    if let Some(requirement) = input.two_factor_requirement.as_deref() {
+        app_settings::set_two_factor_requirement(requirement).await?;
+    }
     if let Sometimes::Present(theme) = &input.theme {
         app_settings::set_theme(&settings, theme.as_deref().unwrap_or(app_settings::DEFAULT_THEME)).await?;
     }
 
     Ok(success("Settings updated."))
+}
+
+/// The email the settings page sends to check the mail setup.
+#[derive(Mailable)]
+#[mail(subject = "Test email from {app_name}")]
+pub struct TestEmail {
+    pub app_name: String,
+    pub mailer: String,
+}
+
+/// Sends a [`TestEmail`] to the admin asking, through the configured mailer.
+pub async fn send_test_mail(user: Authenticated<User>) -> laravel::Result<Redirect> {
+    let config = laravel::config();
+    let mailer = config.mail.default.clone();
+    let email = TestEmail {
+        app_name: app_settings::current().await?.app_name(),
+        mailer: mailer.clone(),
+    };
+
+    if let Err(error) = mail::to(&*user).send(email).await {
+        return Ok(back_with_error(
+            "mail",
+            format!("The test email couldn't be sent: {error}"),
+        ));
+    }
+
+    Ok(success(if matches!(mailer.as_str(), "log" | "array") {
+        format!("The {mailer} mailer wrote the test email to the log instead of sending it.")
+    } else {
+        format!("Test email sent to {}.", user.email)
+    }))
 }

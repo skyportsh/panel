@@ -77,6 +77,16 @@ cache_locks table engine=InnoDB collation=utf8mb4_unicode_ci
 cache_locks.expiration int(11) null=NO default=NULL extra= collation=-
 cache_locks.key varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
 cache_locks.owner varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
+cargo_bays index cargo_bays_depot_category_unique unique=1 cols=depot_category
+cargo_bays index cargo_bays_name_unique unique=1 cols=name
+cargo_bays index PRIMARY unique=1 cols=id
+cargo_bays table engine=InnoDB collation=utf8mb4_unicode_ci
+cargo_bays.created_at timestamp null=YES default=NULL extra= collation=-
+cargo_bays.depot_category varchar(255) null=YES default=NULL extra= collation=utf8mb4_unicode_ci
+cargo_bays.description text null=YES default=NULL extra= collation=utf8mb4_unicode_ci
+cargo_bays.id bigint(20) unsigned null=NO default=NULL extra=auto_increment collation=-
+cargo_bays.name varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
+cargo_bays.updated_at timestamp null=YES default=NULL extra= collation=-
 cargos index cargos_name_unique unique=1 cols=name
 cargos index cargos_slug_unique unique=1 cols=slug
 cargos index PRIMARY unique=1 cols=id
@@ -105,6 +115,9 @@ cargos.source_type varchar(255) null=NO default='native' extra= collation=utf8mb
 cargos.startup_command text null=YES default=NULL extra= collation=utf8mb4_unicode_ci
 cargos.updated_at timestamp null=YES default=NULL extra= collation=-
 cargos.variables longtext null=YES default=NULL extra= collation=utf8mb4_bin
+cargos fk cargos_cargo_bay_id_foreign cargo_bay_id -> cargo_bays.id on_delete=SET NULL
+cargos index cargos_cargo_bay_id_foreign unique=0 cols=cargo_bay_id
+cargos.cargo_bay_id bigint(20) unsigned null=YES default=NULL extra= collation=-
 database_hosts fk database_hosts_node_id_foreign node_id -> nodes.id on_delete=SET NULL
 database_hosts index database_hosts_node_id_foreign unique=0 cols=node_id
 database_hosts index PRIMARY unique=1 cols=id
@@ -207,11 +220,17 @@ nodes.created_at timestamp null=YES default=NULL extra= collation=-
 nodes.daemon_port int(10) unsigned null=NO default=2800 extra= collation=-
 nodes.daemon_uuid varchar(255) null=YES default=NULL extra= collation=utf8mb4_unicode_ci
 nodes.daemon_version varchar(255) null=YES default=NULL extra= collation=utf8mb4_unicode_ci
+nodes.description text null=YES default=NULL extra= collation=utf8mb4_unicode_ci
+nodes.disk_mib int(10) unsigned null=NO default=0 extra= collation=-
+nodes.disk_overallocate int(10) unsigned null=NO default=0 extra= collation=-
 nodes.enrolled_at timestamp null=YES default=NULL extra= collation=-
 nodes.fqdn varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
 nodes.id bigint(20) unsigned null=NO default=NULL extra=auto_increment collation=-
 nodes.last_seen_at timestamp null=YES default=NULL extra= collation=-
 nodes.location_id bigint(20) unsigned null=NO default=NULL extra= collation=-
+nodes.maintenance_mode tinyint(1) null=NO default=0 extra= collation=-
+nodes.memory_mib int(10) unsigned null=NO default=0 extra= collation=-
+nodes.memory_overallocate int(10) unsigned null=NO default=0 extra= collation=-
 nodes.name varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
 nodes.sftp_port int(10) unsigned null=NO default=3128 extra= collation=-
 nodes.status varchar(255) null=NO default='draft' extra= collation=utf8mb4_unicode_ci
@@ -285,6 +304,7 @@ servers.name varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_
 servers.node_id bigint(20) unsigned null=NO default=NULL extra= collation=-
 servers.startup_command_override text null=YES default=NULL extra= collation=utf8mb4_unicode_ci
 servers.status varchar(255) null=NO default='pending' extra= collation=utf8mb4_unicode_ci
+servers.suspended_at timestamp null=YES default=NULL extra= collation=-
 servers.updated_at timestamp null=YES default=NULL extra= collation=-
 servers.user_id bigint(20) unsigned null=NO default=NULL extra= collation=-
 servers.variables longtext null=YES default=NULL extra= collation=utf8mb4_bin

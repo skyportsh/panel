@@ -10,10 +10,10 @@ use laravel::session::Session;
 use laravel::validation::{Rule, Rules, ValidatesRequest};
 use serde_json::{Value, json};
 
-use super::{back_with_error, counted, php_boolean, search_term, success};
-use crate::models::User;
+use super::{RecordTab, back_with_error, counted, php_boolean, record_tab, search_term, success, success_leaving};
+use crate::models::{Node, Server, User};
 use crate::routes::path;
-use crate::services::{api_keys, user_deletion, user_sessions};
+use crate::services::{api_keys, two_factor, user_deletion, user_sessions};
 use crate::support::time::iso8601_opt;
 
 /// The session key that marks an impersonated session with the admin behind it.
@@ -74,6 +74,47 @@ pub fn admin_user(user: &User) -> Value {
         "created_at": iso8601_opt(user.created_at.as_ref()),
         "updated_at": iso8601_opt(user.updated_at.as_ref()),
     })
+}
+
+/// The tabs of a user's record page.
+const USER_TABS: [&str; 4] = ["overview", "settings", "servers", "danger"];
+
+/// `GET /admin/users/{user}`: the user's record page, with the servers they own.
+pub async fn show(target: User, Query(query): Query<RecordTab>) -> laravel::Result<Response> {
+    let servers = Server::query()
+        .filter(Server::user_id.eq(target.id))
+        .order_by(Server::id.asc())
+        .get()
+        .await?;
+    let node_ids: Vec<i64> = servers.iter().map(|server| server.node_id).collect();
+    let nodes = Node::query().filter(Node::id.is_in(node_ids)).get().await?;
+    let servers: Vec<Value> = servers
+        .iter()
+        .map(|server| {
+            json!({
+                "id": server.id,
+                "name": server.name,
+                "status": server.status,
+                "memory_mib": server.memory_mib,
+                "disk_mib": server.disk_mib,
+                "cpu_limit": server.cpu_limit,
+                "node": nodes.iter().find(|node| node.id == server.node_id).map(|node| node.name.clone()),
+            })
+        })
+        .collect();
+
+    let mut user = admin_user(&target);
+    user["two_factor_enabled"] = json!(target.has_enabled_two_factor());
+
+    Ok(inertia::render(
+        "admin/users/show",
+        props! {
+            user => user,
+            servers => servers,
+            tab => record_tab(query.tab.as_deref(), &USER_TABS),
+        },
+    )
+    .into_response())
 }
 
 #[laravel::input]
@@ -170,6 +211,77 @@ pub async fn update(
     Ok(success("User updated."))
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateUserPassword {
+    #[validate(required, password, confirmed)]
+    password: Password,
+}
+
+/// Sets a new password for the user and signs every one of their sessions out.
+pub async fn update_password(mut target: User, Valid(input): Valid<UpdateUserPassword>) -> laravel::Result<Redirect> {
+    update!(target {
+        password: input.password
+    })
+    .await?;
+    user_sessions::revoke_all(target.id, None).await?;
+
+    Ok(success("Password updated. The user has been signed out everywhere."))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateUserRole {
+    #[serde(default)]
+    is_admin: bool,
+}
+
+/// Grants or revokes administrator access. Admins can't change their own role, so the panel
+/// can't lose its last administrator this way. A changed role revokes the user's sessions and keys'
+/// cached verification, so the change takes effect at once.
+pub async fn update_role(
+    acting: Authenticated<User>,
+    mut target: User,
+    Valid(input): Valid<UpdateUserRole>,
+) -> laravel::Result<Redirect> {
+    if target.id == acting.id {
+        return Ok(back_with_error("is_admin", "You cannot change your own role."));
+    }
+    if target.is_admin == input.is_admin {
+        return Ok(success("Role unchanged."));
+    }
+
+    update!(target {
+        is_admin: input.is_admin
+    })
+    .await?;
+    user_sessions::revoke_all(target.id, None).await?;
+
+    Ok(success(if input.is_admin {
+        format!("{} is now an administrator.", target.name)
+    } else {
+        format!("{} is no longer an administrator.", target.name)
+    }))
+}
+
+/// Turns two-factor authentication off for a user who lost their device.
+pub async fn reset_two_factor(target: User) -> laravel::Result<Redirect> {
+    if !target.has_two_factor_secret() {
+        return Ok(back_with_error(
+            "two_factor",
+            "Two-factor authentication is not enabled for this user.",
+        ));
+    }
+
+    two_factor::disable(&target).await?;
+    user_sessions::revoke_all(target.id, None).await?;
+
+    Ok(success(format!(
+        "Two-factor authentication has been reset for {}.",
+        target.name
+    )))
+}
+
 pub async fn suspend(acting: Authenticated<User>, mut target: User) -> laravel::Result<Redirect> {
     if target.id == acting.id {
         return Ok(back_with_error("suspend", "You cannot suspend yourself."));
@@ -254,13 +366,18 @@ pub async fn stop_impersonating(auth: Auth<User>, session: Session) -> laravel::
     Ok(inertia::location(path("admin.users.index", &[]))?.into_response())
 }
 
-pub async fn destroy(acting: Authenticated<User>, target: User) -> laravel::Result<Redirect> {
+pub async fn destroy(acting: Authenticated<User>, target: User, request: Request) -> laravel::Result<Redirect> {
     if target.id == acting.id {
         return Ok(back_with_error("delete", "You cannot delete yourself."));
     }
 
     let result = user_deletion::delete_by_ids(&[target.id]).await?;
-    let response = success(format!("{} has been deleted.", target.name));
+    let response = success_leaving(
+        &request,
+        &path("admin.users.show", &[&target.id]),
+        &path("admin.users.index", &[]),
+        format!("{} has been deleted.", target.name),
+    );
     if result.remote_failures > 0 {
         return Ok(response.with(
             "warning",

@@ -13,7 +13,7 @@ use crate::config::Skyport;
 use crate::config::php_env::PhpEnv;
 use crate::http::middleware::{
     HandleInertiaRequests, apply_app_settings, ensure_user_is_not_suspended, handle_appearance, record_user_activity,
-    secure_headers,
+    require_two_factor, secure_headers,
 };
 use crate::models::User;
 use crate::routes;
@@ -67,6 +67,7 @@ fn builder() -> ApplicationBuilder {
                 web.append(apply_app_settings);
                 web.append(handle_appearance);
                 web.append(ensure_user_is_not_suspended);
+                web.append(require_two_factor);
                 web.append(record_user_activity);
                 web.append(secure_headers);
                 web.append(inertia::middleware(HandleInertiaRequests));

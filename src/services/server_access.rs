@@ -9,19 +9,31 @@ use crate::models::{Server, ServerUser, User};
 /// The message PHP's controllers abort with when a subuser lacks a permission.
 pub const PERMISSION_DENIED: &str = "You do not have permission to perform this action.";
 
+/// The refusal for anyone but an admin while the server is suspended.
+pub const SERVER_SUSPENDED: &str = "This server is suspended. Contact an administrator.";
+
+/// Whether the server is closed to `user`: suspended servers are open to admins only.
+pub fn is_closed_to(user: &User, server: &Server) -> bool {
+    server.is_suspended() && !user.is_admin
+}
+
 /// The subuser row linking `user` to `server`.
 pub async fn find_server_user(user: &User, server: &Server) -> laravel::Result<Option<ServerUser>> {
     ServerUser::first_where(ServerUser::server_id.eq(server.id) & ServerUser::user_id.eq(user.id)).await
 }
 
+/// Admins, and the owner while the server isn't suspended.
 pub fn is_owner_or_admin(user: &User, server: &Server) -> bool {
-    user.is_admin || user.id == server.user_id
+    user.is_admin || (user.id == server.user_id && !server.is_suspended())
 }
 
 /// Whether `user` holds `permission` on `server` (owners and admins hold every permission).
 pub async fn has_permission(user: &User, server: &Server, permission: &str) -> laravel::Result<bool> {
     if is_owner_or_admin(user, server) {
         return Ok(true);
+    }
+    if is_closed_to(user, server) {
+        return Ok(false);
     }
 
     Ok(find_server_user(user, server)
@@ -34,6 +46,9 @@ pub async fn has_permission(user: &User, server: &Server, permission: &str) -> l
 pub async fn permissions(user: &User, server: &Server) -> laravel::Result<Vec<String>> {
     if is_owner_or_admin(user, server) {
         return Ok(vec!["*".to_owned()]);
+    }
+    if is_closed_to(user, server) {
+        return Ok(Vec::new());
     }
 
     Ok(find_server_user(user, server)
@@ -48,6 +63,9 @@ pub async fn permissions(user: &User, server: &Server) -> laravel::Result<Vec<St
 pub async fn authorize(user: &User, server: &Server, permission: Option<&str>) -> laravel::Result<()> {
     if is_owner_or_admin(user, server) {
         return Ok(());
+    }
+    if is_closed_to(user, server) {
+        return Err(laravel::abort_with(403, SERVER_SUSPENDED));
     }
 
     let Some(subuser) = find_server_user(user, server).await? else {
@@ -64,6 +82,8 @@ pub async fn authorize(user: &User, server: &Server, permission: Option<&str>) -
 pub fn authorize_owner_or_admin(user: &User, server: &Server, message: &str) -> laravel::Result<()> {
     if is_owner_or_admin(user, server) {
         Ok(())
+    } else if is_closed_to(user, server) {
+        Err(laravel::abort_with(403, SERVER_SUSPENDED))
     } else {
         Err(laravel::abort_with(403, message))
     }

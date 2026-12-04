@@ -614,3 +614,61 @@ async fn depot_cargo_is_removed_only_without_servers(app: Application) -> larave
 
     Ok(())
 }
+
+// ---------------------------------------------------------------- record page
+
+#[laravel::test]
+async fn admins_see_a_cargo_record_page(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let cargo = Cargo::factory().create().await?;
+    let cargo_id = cargo.id;
+    let server = Server::factory()
+        .state(move |server, _| server.cargo_id(cargo_id))
+        .create()
+        .await?;
+    Server::factory().create().await?;
+
+    app.get(format!("/admin/cargo/{}?tab=variables", cargo.id))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("admin/cargo/show")
+        .equals("cargo.id", cargo.id)
+        .equals("cargo.name", cargo.name.as_str())
+        .has("cargo.definition")
+        .equals("tab", "variables")
+        .has_count("servers", 1)
+        .equals("servers.0.id", server.id)
+        .has("servers.0.owner.name")
+        .has("servers.0.node");
+
+    app.get(format!("/admin/cargo/{}?tab=nope", cargo.id))
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("tab", "overview");
+
+    app.get(format!("/admin/cargo/{}", cargo.id))
+        .acting_as(&user().await?)
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_cargo_from_its_page_returns_to_the_list(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let cargo = Cargo::factory().create().await?;
+
+    app.delete(format!("/admin/cargo/{}", cargo.id))
+        .acting_as(&admin)
+        .from(&format!("/admin/cargo/{}?tab=danger", cargo.id))
+        .await
+        .assert_redirect_to("/admin/cargo")
+        .assert_session_has("success", "Cargo deleted.");
+    assert!(Cargo::find(cargo.id).await?.is_none());
+
+    Ok(())
+}

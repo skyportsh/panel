@@ -23,6 +23,14 @@ pub fn find(key: &str) -> Option<&'static Value> {
     items().iter().find(|item| item["key"] == key)
 }
 
+/// The category with `key`.
+pub fn category(key: &str) -> Option<&'static Value> {
+    CATALOG["categories"]
+        .as_array()?
+        .iter()
+        .find(|category| category["key"] == key)
+}
+
 /// The entry with `key`, or the PHP service's message for an unknown key.
 pub fn find_or_fail(key: &str) -> Result<&'static Value, String> {
     find(key).ok_or_else(|| "That depot entry does not exist.".to_owned())

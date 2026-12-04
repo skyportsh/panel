@@ -1590,3 +1590,44 @@ async fn file_daemon_failures_become_unprocessable_responses(app: Application) -
 
     Ok(())
 }
+
+#[laravel::test]
+async fn suspended_servers_are_closed_to_their_owner_and_subusers(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let sub = app::testing::user().await?;
+    share(&f.server, &sub, &["control.console"]).await?;
+    let sub_token = issue(&sub, &["*"], None).await?;
+    let mut server = f.server.clone();
+    update!(server {
+        suspended_at: Some(laravel::now().timestamp())
+    })
+    .await?;
+
+    for token in [&f.token, &sub_token] {
+        app.get(format!("/api/v1/client/servers/{}", f.server.id))
+            .token(token)
+            .await
+            .assert_forbidden();
+    }
+    app.get(format!("/server/{}/console", f.server.id))
+        .acting_as(&f.owner)
+        .await
+        .assert_forbidden();
+
+    // The dashboard still lists it, marked as suspended and without the console.
+    app.get("/home")
+        .acting_as(&f.owner)
+        .await
+        .assert_inertia()
+        .equals("servers.data.0.is_suspended", true)
+        .equals("servers.data.0.can_console", false);
+
+    // Admins keep full access.
+    let admin = app::testing::admin().await?;
+    app.get(format!("/server/{}/console", f.server.id))
+        .acting_as(&admin)
+        .await
+        .assert_ok();
+
+    Ok(())
+}

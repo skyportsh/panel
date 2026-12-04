@@ -14,6 +14,9 @@ export const bulkDestroy = defineRoute<NoArgs, ['delete']>(['delete'], '/admin/n
 /** DELETE /admin/nodes/{node} (App\Http\Controllers\Admin\NodesController@destroy) */
 export const destroy = defineRoute<WithArgs<{ node: BoundArg } | [node: BoundArg] | BoundArg>, ['delete']>(['delete'], '/admin/nodes/{node}', ['node'])
 
+/** GET /admin/nodes/{node} (App\Http\Controllers\Admin\NodesController@show) */
+export const show = defineRoute<WithArgs<{ node: BoundArg } | [node: BoundArg] | BoundArg>, ['get', 'head']>(['get', 'head'], '/admin/nodes/{node}', ['node'])
+
 /** PATCH /admin/nodes/{node} (App\Http\Controllers\Admin\NodesController@update) */
 export const update = defineRoute<WithArgs<{ node: BoundArg } | [node: BoundArg] | BoundArg>, ['patch']>(['patch'], '/admin/nodes/{node}', ['node'])
 
@@ -25,6 +28,7 @@ const nodes = {
     store: store,
     bulkDestroy: bulkDestroy,
     destroy: destroy,
+    show: show,
     update: update,
     configureToken: configureToken,
     allocations: allocationsRoutes,

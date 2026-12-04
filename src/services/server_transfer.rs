@@ -144,6 +144,13 @@ pub async fn initiate(
         if !node_online(&target_node) {
             laravel::abort!(422, "The target node is not online.");
         }
+        crate::services::node_capacity::ensure_fits(
+            &target_node,
+            None,
+            locked_server.memory_mib,
+            locked_server.disk_mib,
+        )
+        .await?;
         if target_node.daemon_uuid.as_deref().is_none_or(str::is_empty) || !has_callback_token(&target_node).await? {
             laravel::abort!(422, "The target node is not configured for daemon communication.");
         }

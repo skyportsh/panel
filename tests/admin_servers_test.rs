@@ -958,3 +958,215 @@ async fn the_transfer_endpoint_shows_the_latest_transfer(app: Application) -> la
 
     Ok(())
 }
+
+#[laravel::test]
+async fn nodes_refuse_servers_past_their_limits_or_in_maintenance(app: Application) -> laravel::Result<()> {
+    let http = fake_daemon();
+    let admin = admin().await?;
+    let owner = user().await?;
+    let mut node = online_node().await?;
+    let cargo = Cargo::factory().create().await?;
+    let (existing, _) = server_on(&node).await?;
+    let mut existing = existing;
+    update!(existing {
+        memory_mib: 4096,
+        disk_mib: 10240
+    })
+    .await?;
+    // 6144 MiB with 25% overallocation: 7680 MiB, 3584 MiB of it free.
+    update!(node {
+        memory_mib: 6144,
+        memory_overallocate: 25
+    })
+    .await?;
+    let http = http.with(&daemon_url(&node, "/api/daemon/servers/sync"), json!({ "ok": true }));
+
+    let allocation = allocation_on(&node).await?;
+    app.post("/admin/servers")
+        .acting_as(&admin)
+        .json(server_form(&owner, &node, &cargo, &allocation))
+        .await
+        .assert_status(422);
+    assert_eq!(Server::query().count().await?, 1);
+
+    let mut form = server_form(&owner, &node, &cargo, &allocation);
+    form["memory_mib"] = json!(3584);
+    app.post("/admin/servers")
+        .acting_as(&admin)
+        .json(form.clone())
+        .await
+        .assert_redirect()
+        .assert_session_has("success", "Server created. skyportd saved the server state.");
+    assert_eq!(Server::query().count().await?, 2);
+
+    // Disk is limited on its own, and maintenance refuses everything.
+    update!(node {
+        memory_mib: 0,
+        disk_mib: 20000,
+        disk_overallocate: 0
+    })
+    .await?;
+    let second = allocation_on(&node).await?;
+    let mut form = server_form(&owner, &node, &cargo, &second);
+    form["disk_mib"] = json!(20000);
+    app.post("/admin/servers")
+        .acting_as(&admin)
+        .json(form.clone())
+        .await
+        .assert_status(422);
+    update!(node {
+        disk_mib: 0,
+        maintenance_mode: true
+    })
+    .await?;
+    app.post("/admin/servers")
+        .acting_as(&admin)
+        .json(form)
+        .await
+        .assert_status(422);
+    assert_eq!(Server::query().count().await?, 2);
+    http.assert_sent_count(1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn resizing_a_server_respects_its_nodes_limits(app: Application) -> laravel::Result<()> {
+    let http = fake_daemon();
+    let admin = admin().await?;
+    let mut node = online_node().await?;
+    let (server, allocation) = server_on(&node).await?;
+    let mut server = server;
+    update!(server {
+        memory_mib: 4096,
+        disk_mib: 10240
+    })
+    .await?;
+    update!(node {
+        memory_mib: 6144,
+        maintenance_mode: true
+    })
+    .await?;
+    let _http = http.with(&daemon_url(&node, "/api/daemon/servers/sync"), json!({ "ok": true }));
+
+    // update_form asks for 8192 MiB: more than the node has.
+    app.patch(format!("/admin/servers/{}", server.id))
+        .acting_as(&admin)
+        .json(update_form(&server, allocation.id))
+        .await
+        .assert_status(422);
+    assert_eq!(Server::find_or_fail(server.id).await?.memory_mib, 4096);
+
+    // Within the limit it passes, even while the node is in maintenance.
+    let mut form = update_form(&server, allocation.id);
+    form["memory_mib"] = json!(6144);
+    app.patch(format!("/admin/servers/{}", server.id))
+        .acting_as(&admin)
+        .json(form)
+        .await
+        .assert_redirect();
+    assert_eq!(Server::find_or_fail(server.id).await?.memory_mib, 6144);
+
+    Ok(())
+}
+
+// ---------------------------------------------------------------- record page and suspension
+
+#[laravel::test]
+async fn admins_see_a_servers_record_page(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let node = online_node().await?;
+    let (server, allocation) = server_on(&node).await?;
+
+    app.get(format!("/admin/servers/{}?tab=startup", server.id))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("admin/servers/show")
+        .equals("server.id", server.id)
+        .equals("server.allocation.id", allocation.id)
+        .equals("server.suspended_at", Value::Null)
+        .equals("tab", "startup")
+        .has("users")
+        .has("nodes")
+        .has("allocations")
+        .has("cargo");
+
+    app.get(format!("/admin/servers/{}", server.id))
+        .acting_as(&user().await?)
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_suspend_servers_which_stops_them(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let node = online_node().await?;
+    let (server, _) = server_on(&node).await?;
+    let power = daemon_url(&node, &format!("/api/daemon/servers/{}/power", server.id));
+    let http = fake_daemon().with(&power, json!({ "ok": true }));
+
+    app.post(format!("/admin/servers/{}/suspend", server.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect()
+        .assert_session_has("success", format!("{} has been suspended.", server.name))
+        .assert_session_missing("warning");
+    assert!(Server::find_or_fail(server.id).await?.is_suspended());
+    http.assert_sent(|request| request.url().ends_with(&power) && request.data()["signal"] == "kill");
+
+    app.post(format!("/admin/servers/{}/suspend", server.id))
+        .acting_as(&admin)
+        .await
+        .assert_session_has("success", format!("{} is already suspended.", server.name));
+
+    app.post(format!("/admin/servers/{}/unsuspend", server.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect()
+        .assert_session_has("success", format!("{} has been unsuspended.", server.name));
+    assert!(!Server::find_or_fail(server.id).await?.is_suspended());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn suspending_warns_when_skyportd_cannot_stop_the_server(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let node = online_node().await?;
+    let (server, _) = server_on(&node).await?;
+    let power = daemon_url(&node, &format!("/api/daemon/servers/{}/power", server.id));
+    let _http = fake_daemon().with(&power, client::response().status(500).json(json!({})));
+
+    app.post(format!("/admin/servers/{}/suspend", server.id))
+        .acting_as(&admin)
+        .await
+        .assert_redirect()
+        .assert_session_has(
+            "warning",
+            "skyportd could not be reached to stop the server. It may keep running until it's stopped from the node.",
+        );
+    assert!(Server::find_or_fail(server.id).await?.is_suspended());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_server_from_its_page_returns_to_the_list(app: Application) -> laravel::Result<()> {
+    let _http = fake_daemon();
+    let admin = admin().await?;
+    let node = online_node().await?;
+    let (server, _) = server_on(&node).await?;
+
+    app.delete(format!("/admin/servers/{}", server.id))
+        .acting_as(&admin)
+        .from(&format!("/admin/servers/{}?tab=danger", server.id))
+        .await
+        .assert_redirect_to("/admin/servers");
+    assert!(Server::find(server.id).await?.is_none());
+
+    Ok(())
+}
