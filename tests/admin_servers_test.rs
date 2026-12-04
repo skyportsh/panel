@@ -1107,7 +1107,10 @@ async fn admins_suspend_servers_which_stops_them(app: Application) -> laravel::R
     let node = online_node().await?;
     let (server, _) = server_on(&node).await?;
     let power = daemon_url(&node, &format!("/api/daemon/servers/{}/power", server.id));
-    let http = fake_daemon().with(&power, json!({ "ok": true }));
+    let sync = daemon_url(&node, "/api/daemon/servers/sync");
+    let http = fake_daemon()
+        .with(&power, json!({ "ok": true }))
+        .with(&sync, json!({ "ok": true }));
 
     app.post(format!("/admin/servers/{}/suspend", server.id))
         .acting_as(&admin)
@@ -1117,6 +1120,11 @@ async fn admins_suspend_servers_which_stops_them(app: Application) -> laravel::R
         .assert_session_missing("warning");
     assert!(Server::find_or_fail(server.id).await?.is_suspended());
     http.assert_sent(|request| request.url().ends_with(&power) && request.data()["signal"] == "kill");
+    http.assert_sent(|request| {
+        request.url().ends_with(&sync)
+            && request.data()["server"]["id"] == server.id
+            && request.data()["server"]["suspended"] == true
+    });
 
     app.post(format!("/admin/servers/{}/suspend", server.id))
         .acting_as(&admin)
@@ -1127,8 +1135,14 @@ async fn admins_suspend_servers_which_stops_them(app: Application) -> laravel::R
         .acting_as(&admin)
         .await
         .assert_redirect()
-        .assert_session_has("success", format!("{} has been unsuspended.", server.name));
+        .assert_session_has("success", format!("{} has been unsuspended.", server.name))
+        .assert_session_missing("warning");
     assert!(!Server::find_or_fail(server.id).await?.is_suspended());
+    http.assert_sent(|request| {
+        request.url().ends_with(&sync)
+            && request.data()["server"]["id"] == server.id
+            && request.data()["server"]["suspended"] == false
+    });
 
     Ok(())
 }
