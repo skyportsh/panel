@@ -28,6 +28,9 @@ export const list = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundAr
 /** POST /api/v1/client/servers/{server}/files/move (App\Http\Controllers\Api\V1\Client\ServerFileController@move) */
 export const move = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['post']>(['post'], '/api/v1/client/servers/{server}/files/move', ['server'])
 
+/** POST /api/v1/client/servers/{server}/files/pull (App\Http\Controllers\Api\V1\Client\ServerFileController@pull) */
+export const pull = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['post']>(['post'], '/api/v1/client/servers/{server}/files/pull', ['server'])
+
 /** PATCH /api/v1/client/servers/{server}/files/rename (App\Http\Controllers\Api\V1\Client\ServerFileController@rename) */
 export const rename = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['patch']>(['patch'], '/api/v1/client/servers/{server}/files/rename', ['server'])
 
@@ -43,6 +46,7 @@ const files = {
     extract: extract,
     list: list,
     move: move,
+    pull: pull,
     rename: rename,
     upload: upload,
     directories: directoriesRoutes,

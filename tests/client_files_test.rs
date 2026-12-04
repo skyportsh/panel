@@ -584,6 +584,67 @@ async fn upload_overwrite_requires_file_update(app: Application) -> laravel::Res
 }
 
 #[laravel::test]
+async fn files_can_be_pulled_from_a_url_and_overwrite_requires_file_update(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let http = fake_daemon().with(
+        &server_url(&f, "/files/pull"),
+        json!({ "message": "File downloaded successfully.", "ok": true }),
+    );
+    let reader = subuser(&f, &["file.read"]).await?;
+    let creator = subuser(&f, &["file.read", "file.create"]).await?;
+    let url = format!("/api/client/servers/{}/files/pull", f.server.id);
+
+    app.post(&url)
+        .acting_as(&f.owner)
+        .json(json!({ "url": " https://example.com/paper.jar ", "path": "plugins", "name": "" }))
+        .await
+        .assert_status(201)
+        .assert_json_path("message", "File downloaded successfully.");
+    http.assert_sent(|request| {
+        let body = request.data();
+        request.url().ends_with("/files/pull")
+            && body["url"] == "https://example.com/paper.jar"
+            && body["path"] == "plugins"
+            && body["name"].is_null()
+            && body["overwrite"] == true
+    });
+
+    app.post(&url)
+        .acting_as(&creator)
+        .json(json!({ "url": "https://example.com/a.jar", "name": "b.jar" }))
+        .await
+        .assert_status(201);
+    http.assert_sent(|request| {
+        let body = request.data();
+        body["name"] == "b.jar" && body["path"] == "" && body["overwrite"] == false
+    });
+
+    app.post(&url)
+        .acting_as(&reader)
+        .json(json!({ "url": "https://example.com/a.jar" }))
+        .await
+        .assert_forbidden();
+    for (body, field) in [
+        (json!({}), "url"),
+        (json!({ "url": "ftp://example.com/a.jar" }), "url"),
+        (
+            json!({ "url": "https://example.com/a.jar", "name": "../a.jar" }),
+            "name",
+        ),
+    ] {
+        app.post(&url)
+            .acting_as(&f.owner)
+            .json(body)
+            .await
+            .assert_status(422)
+            .assert_invalid(&[field]);
+    }
+    http.assert_sent_count(2);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn web_archive_route_is_throttled_per_user(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     let _http = fake_daemon().with(&server_url(&f, "/files/archive"), ok());

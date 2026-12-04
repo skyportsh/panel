@@ -6,6 +6,7 @@ import {
     destroy,
     extract,
     move,
+    pull,
     rename,
     show,
     storeDirectory,
@@ -69,6 +70,7 @@ import {
     FileVideo2,
     Folder,
     FolderPlus,
+    Link2,
     FolderUp,
     MoveRight,
     Pencil,
@@ -172,6 +174,11 @@ type ExtractState = {
     path: string;
 } | null;
 
+type PullState = {
+    name: string;
+    url: string;
+} | null;
+
 type MutationErrorPayload = {
     errors?: Record<string, string[]>;
     message?: string;
@@ -224,8 +231,29 @@ function defaultArchiveName(paths: string[]): string {
     return 'archive.zip';
 }
 
+const ARCHIVE_EXTENSIONS = ['.zip', '.tar', '.tar.gz', '.tgz'];
+
+function isArchiveName(name: string): boolean {
+    const lowerName = name.toLowerCase();
+
+    return ARCHIVE_EXTENSIONS.some((extension) =>
+        lowerName.endsWith(extension),
+    );
+}
+
 function isArchive(entry: DirectoryEntry): boolean {
-    return entry.kind === 'file' && entry.name.toLowerCase().endsWith('.zip');
+    return entry.kind === 'file' && isArchiveName(entry.name);
+}
+
+/** The name the daemon saves a pulled URL under when none is given. */
+function fileNameFromUrl(value: string): string {
+    try {
+        const segments = new URL(value.trim()).pathname.split('/');
+
+        return decodeURIComponent(segments.at(-1) ?? '');
+    } catch {
+        return '';
+    }
 }
 
 function fileVisual(entry: DirectoryEntry): {
@@ -245,7 +273,7 @@ function fileVisual(entry: DirectoryEntry): {
 
     const lowerName = entry.name.toLowerCase();
 
-    if (lowerName.endsWith('.zip')) {
+    if (isArchiveName(lowerName)) {
         return {
             icon: FileArchive,
             iconClassName: 'text-orange-600 dark:text-orange-400',
@@ -578,14 +606,22 @@ function FilesBulkActionBar({
                     </span>
                     <div className="h-4 w-px bg-border" />
                     {canCreate ? (
-                        <Button size="table" variant="secondary" onClick={onCopy}>
+                        <Button
+                            size="table"
+                            variant="secondary"
+                            onClick={onCopy}
+                        >
                             <CopyIcon className="h-3.5 w-3.5" />
                             Copy
                         </Button>
                     ) : null}
                     {canUpdate ? (
                         <>
-                            <Button size="table" variant="secondary" onClick={onMove}>
+                            <Button
+                                size="table"
+                                variant="secondary"
+                                onClick={onMove}
+                            >
                                 <MoveRight className="h-3.5 w-3.5" />
                                 Move
                             </Button>
@@ -644,8 +680,11 @@ function UploadProgressCard({
         (item) => item.status === 'complete',
     ).length;
     const hasFailures = items.some((item) => item.status === 'error');
-    const allDone = !hasFailures && completedCount === items.length && items.length > 0;
-    const uploading = items.some((item) => item.status === 'pending' || item.status === 'uploading');
+    const allDone =
+        !hasFailures && completedCount === items.length && items.length > 0;
+    const uploading = items.some(
+        (item) => item.status === 'pending' || item.status === 'uploading',
+    );
 
     useEffect(() => {
         if (!allDone) {
@@ -719,46 +758,46 @@ function UploadProgressCard({
                                           : 'border-border/70'
                                 }`}
                             >
-                            <div className="flex items-center justify-between gap-3">
-                                <div className="min-w-0">
-                                    <p className="truncate text-sm font-medium text-foreground">
-                                        {item.name}
-                                    </p>
-                                    <p className="text-xs text-muted-foreground">
-                                        {formatBytes(item.size)}
-                                    </p>
+                                <div className="flex items-center justify-between gap-3">
+                                    <div className="min-w-0">
+                                        <p className="truncate text-sm font-medium text-foreground">
+                                            {item.name}
+                                        </p>
+                                        <p className="text-xs text-muted-foreground">
+                                            {formatBytes(item.size)}
+                                        </p>
+                                    </div>
+                                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                                        {item.status === 'uploading' ? (
+                                            <Spinner />
+                                        ) : null}
+                                        {item.status === 'complete' ? (
+                                            <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                                        ) : null}
+                                        {item.status === 'error' ? (
+                                            <XCircle className="h-4 w-4 text-destructive" />
+                                        ) : null}
+                                        <span>{item.progress}%</span>
+                                    </div>
                                 </div>
-                                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                                    {item.status === 'uploading' ? (
-                                        <Spinner />
-                                    ) : null}
-                                    {item.status === 'complete' ? (
-                                        <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                                    ) : null}
-                                    {item.status === 'error' ? (
-                                        <XCircle className="h-4 w-4 text-destructive" />
-                                    ) : null}
-                                    <span>{item.progress}%</span>
+                                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
+                                    <div
+                                        className={
+                                            item.status === 'error'
+                                                ? 'h-full rounded-full bg-destructive transition-all duration-200'
+                                                : 'h-full rounded-full bg-brand transition-all duration-200'
+                                        }
+                                        style={{ width: `${item.progress}%` }}
+                                    />
                                 </div>
+                                {item.error ? (
+                                    <p className="mt-2 text-xs text-destructive">
+                                        {item.error}
+                                    </p>
+                                ) : null}
                             </div>
-                            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
-                                <div
-                                    className={
-                                        item.status === 'error'
-                                            ? 'h-full rounded-full bg-destructive transition-all duration-200'
-                                            : 'h-full rounded-full bg-brand transition-all duration-200'
-                                    }
-                                    style={{ width: `${item.progress}%` }}
-                                />
-                            </div>
-                            {item.error ? (
-                                <p className="mt-2 text-xs text-destructive">
-                                    {item.error}
-                                </p>
-                            ) : null}
-                        </div>
-                    ))}
-                </div>
+                        ))}
+                    </div>
                 </div>
             </div>
         </div>
@@ -789,11 +828,19 @@ async function uploadWithProgress(
         request.timeout = 300000; // 5 minutes
 
         request.onerror = () => {
-            reject(new Error('Upload failed. Check your connection and try again.'));
+            reject(
+                new Error(
+                    'Upload failed. Check your connection and try again.',
+                ),
+            );
         };
 
         request.ontimeout = () => {
-            reject(new Error('Upload timed out. The file may be too large for the connection speed.'));
+            reject(
+                new Error(
+                    'Upload timed out. The file may be too large for the connection speed.',
+                ),
+            );
         };
 
         request.onload = () => {
@@ -870,6 +917,9 @@ export default function ServerFiles({
     const [archiveError, setArchiveError] = useState<string | null>(null);
     const [extractState, setExtractState] = useState<ExtractState>(null);
     const [extractError, setExtractError] = useState<string | null>(null);
+    const [pullState, setPullState] = useState<PullState>(null);
+    const [pullError, setPullError] = useState<string | null>(null);
+    const [pulling, setPulling] = useState(false);
     const [mutationProcessing, setMutationProcessing] = useState(false);
     const [uploadItems, setUploadItems] = useState<UploadItemState[]>([]);
     const [isDragOver, setIsDragOver] = useState(false);
@@ -1329,6 +1379,35 @@ export default function ServerFiles({
         }
     };
 
+    const submitPull = async (): Promise<void> => {
+        if (!pullState) {
+            return;
+        }
+
+        setPulling(true);
+        setPullError(null);
+
+        try {
+            const payload = await requestMutation(pull.url(server.id), 'POST', {
+                name: pullState.name.trim() || null,
+                path: currentPath,
+                url: pullState.url.trim(),
+            });
+
+            toast.success(payload.message || 'File downloaded successfully.');
+            setPullState(null);
+            reloadDirectory();
+        } catch (error) {
+            setPullError(
+                error instanceof Error
+                    ? error.message
+                    : 'The file could not be downloaded.',
+            );
+        } finally {
+            setPulling(false);
+        }
+    };
+
     const uploadFiles = async (files: FileList | null): Promise<void> => {
         if (!files?.length) {
             return;
@@ -1526,12 +1605,26 @@ export default function ServerFiles({
                             <>
                                 <Button
                                     variant="secondary"
-                                    onClick={() => uploadInputRef.current?.click()}
+                                    onClick={() =>
+                                        uploadInputRef.current?.click()
+                                    }
                                 >
                                     <Upload className="h-3.5 w-3.5" />
                                     Upload
                                 </Button>
-                                <Button onClick={() => setCreateDirectoryOpen(true)}>
+                                <Button
+                                    variant="secondary"
+                                    onClick={() => {
+                                        setPullError(null);
+                                        setPullState({ name: '', url: '' });
+                                    }}
+                                >
+                                    <Link2 className="h-3.5 w-3.5" />
+                                    From URL
+                                </Button>
+                                <Button
+                                    onClick={() => setCreateDirectoryOpen(true)}
+                                >
                                     <FolderPlus className="h-3.5 w-3.5" />
                                     New folder
                                 </Button>
@@ -1649,7 +1742,8 @@ export default function ServerFiles({
                                                 setPermissionsState({
                                                     paths: [entry.path],
                                                     permissions:
-                                                        entry.permissions ?? '644',
+                                                        entry.permissions ??
+                                                        '644',
                                                 })
                                             }
                                         >
@@ -1698,7 +1792,9 @@ export default function ServerFiles({
                                         <DropdownMenuItem
                                             className="cursor-pointer"
                                             onSelect={() =>
-                                                setPendingDeletePaths([entry.path])
+                                                setPendingDeletePaths([
+                                                    entry.path,
+                                                ])
                                             }
                                             variant="destructive"
                                         >
@@ -2134,6 +2230,109 @@ export default function ServerFiles({
             </Dialog>
 
             <Dialog
+                open={pullState !== null}
+                onOpenChange={(open) => !open && !pulling && setPullState(null)}
+            >
+                <DialogContent className="sm:max-w-lg">
+                    <DialogHeader>
+                        <DialogTitle>Download From URL</DialogTitle>
+                        <DialogDescription>
+                            The node downloads the file straight into{' '}
+                            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                                {pathLabel(currentPath)}
+                            </span>
+                            {
+                                '. Only public http and https addresses are allowed.'
+                            }
+                        </DialogDescription>
+                    </DialogHeader>
+                    <form
+                        className="space-y-4"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            void submitPull();
+                        }}
+                    >
+                        <div className="grid gap-2">
+                            <Label htmlFor="pull-url">URL</Label>
+                            <Input
+                                id="pull-url"
+                                type="url"
+                                autoFocus
+                                value={pullState?.url ?? ''}
+                                disabled={pulling}
+                                onChange={(event) => {
+                                    setPullError(null);
+                                    setPullState((current) =>
+                                        current
+                                            ? {
+                                                  ...current,
+                                                  url: event.target.value,
+                                              }
+                                            : current,
+                                    );
+                                }}
+                                placeholder="https://example.com/plugin.jar"
+                            />
+                        </div>
+                        <div className="grid gap-2">
+                            <Label htmlFor="pull-name">
+                                Save as{' '}
+                                <span className="font-normal text-muted-foreground">
+                                    (optional)
+                                </span>
+                            </Label>
+                            <Input
+                                id="pull-name"
+                                value={pullState?.name ?? ''}
+                                disabled={pulling}
+                                onChange={(event) => {
+                                    setPullError(null);
+                                    setPullState((current) =>
+                                        current
+                                            ? {
+                                                  ...current,
+                                                  name: event.target.value,
+                                              }
+                                            : current,
+                                    );
+                                }}
+                                placeholder={
+                                    fileNameFromUrl(pullState?.url ?? '') ||
+                                    'Name from the URL'
+                                }
+                            />
+                            <InputError message={pullError ?? undefined} />
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs text-muted-foreground">
+                                {pulling
+                                    ? 'Downloading, large files can take a while...'
+                                    : "Up to 1 GB, within the server's disk limit."}
+                            </p>
+                            <div className="flex gap-2">
+                                <Button
+                                    type="button"
+                                    variant="secondary"
+                                    disabled={pulling}
+                                    onClick={() => setPullState(null)}
+                                >
+                                    Cancel
+                                </Button>
+                                <Button
+                                    type="submit"
+                                    disabled={pulling || !pullState?.url.trim()}
+                                >
+                                    {pulling && <Spinner />}
+                                    Download
+                                </Button>
+                            </div>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            <Dialog
                 open={extractState !== null}
                 onOpenChange={(open) => !open && setExtractState(null)}
             >
@@ -2243,7 +2442,9 @@ export default function ServerFiles({
                             {canUpdate ? (
                                 <Button
                                     onClick={() => void saveFile()}
-                                    disabled={savingFile || editorState === null}
+                                    disabled={
+                                        savingFile || editorState === null
+                                    }
                                 >
                                     {savingFile && <Spinner />}
                                     Save content

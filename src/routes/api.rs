@@ -133,6 +133,9 @@ pub fn routes(route: &mut Router) {
                     .post(&format!("{files}/extract"), client_server_files::extract)
                     .middleware(RequireApiPermission::any(&["file.create"]));
                 route
+                    .post(&format!("{files}/pull"), client_server_files::pull)
+                    .middleware(RequireApiPermission::any(&["file.create"]));
+                route
                     .post(&format!("{files}/upload"), client_server_files::upload)
                     .middleware(RequireApiPermission::any(&["file.create"]))
                     .middleware(LimitUploads::megabytes(101));
