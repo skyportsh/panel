@@ -7,6 +7,7 @@ import cargoBaysRoutes from './cargo-bays'
 import databasesRoutes from './databases'
 import depotRoutes from './depot'
 import locationsRoutes from './locations'
+import mountsRoutes from './mounts'
 import nodesRoutes from './nodes'
 import serversRoutes from './servers'
 import settingsRoutes from './settings'
@@ -28,6 +29,7 @@ const admin = {
     databases: databasesRoutes,
     depot: depotRoutes,
     locations: locationsRoutes,
+    mounts: mountsRoutes,
     nodes: nodesRoutes,
     servers: serversRoutes,
     settings: settingsRoutes,

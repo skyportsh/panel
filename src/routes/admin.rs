@@ -6,7 +6,8 @@ use laravel::routing::Router;
 
 use crate::http::handlers::admin::server_transfers;
 use crate::http::handlers::admin::{
-    activity, api_keys, cargo, cargo_bays, dashboard, database_hosts, locations, nodes, servers, settings, users,
+    activity, api_keys, cargo, cargo_bays, dashboard, database_hosts, locations, mounts, nodes, servers, settings,
+    users,
 };
 use crate::http::middleware::ensure_admin;
 
@@ -92,6 +93,8 @@ pub fn routes(route: &mut Router) {
             "/admin/servers/{server}/allocations/{allocation}",
             servers::destroy_allocation,
         );
+        route.post("/admin/servers/{server}/mounts", mounts::attach);
+        route.delete("/admin/servers/{server}/mounts/{mount}", mounts::detach);
         route.get("/admin/servers/{server}/transfer", servers::show_transfer);
         route.post("/admin/servers/{server}/transfer", server_transfers::transfer);
         route.post(
@@ -100,6 +103,12 @@ pub fn routes(route: &mut Router) {
         );
         route.delete("/admin/servers/bulk-destroy", servers::bulk_destroy);
         route.delete("/admin/servers/{server}", servers::destroy);
+
+        route.get("/admin/mounts", mounts::index);
+        route.post("/admin/mounts", mounts::store);
+        route.get("/admin/mounts/{mount}", mounts::show);
+        route.patch("/admin/mounts/{mount}", mounts::update);
+        route.delete("/admin/mounts/{mount}", mounts::destroy);
 
         route.get("/admin/activity", activity::index);
 
@@ -112,6 +121,8 @@ pub fn routes(route: &mut Router) {
         route.get("/admin/settings", settings::index);
         route.patch("/admin/settings", settings::update);
         route.post("/admin/settings/mail/test", settings::send_test_mail);
+        route.patch("/admin/settings/backups", settings::update_backups);
+        route.post("/admin/settings/backups/test", settings::test_backups);
     });
 
     route.middleware(Authenticate).group(|route| {

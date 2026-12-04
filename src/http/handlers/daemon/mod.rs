@@ -2,6 +2,8 @@
 //! Each authenticates the daemon by the bearer secret it got at enrollment; failures answer JSON
 //! `{"message": ..}` with the PHP panel's statuses, which skyportd shows or acts on.
 
+pub mod activity;
+pub mod backup_upload;
 pub mod configuration;
 pub mod heartbeat;
 pub mod server_runtime;
@@ -25,6 +27,39 @@ pub fn daemon_secret(request: &Request) -> Option<String> {
         .bearer_token()
         .filter(|token| !token.is_empty())
         .map(str::to_owned)
+}
+
+/// The node whose daemon holds `secret`, after checking its identity and protocol version, or the
+/// response a failure gets.
+pub async fn authenticated_node(
+    secret: Option<String>,
+    daemon_uuid: &str,
+    protocol_version: i64,
+) -> laravel::Result<Result<crate::models::Node, Response>> {
+    let Some(secret) = secret else {
+        return Ok(Err(message(StatusCode::UNAUTHORIZED, MISSING_SECRET)));
+    };
+    let Some(credential) = crate::services::node_configuration::credential_for_secret(&secret).await? else {
+        return Ok(Err(message(StatusCode::UNAUTHORIZED, "Invalid daemon secret.")));
+    };
+    let Some(node) = crate::models::Node::find(credential.node_id).await? else {
+        return Ok(Err(message(StatusCode::UNAUTHORIZED, "Invalid daemon secret.")));
+    };
+    if let Err(error) = crate::services::panel_version::ensure_compatible(protocol_version) {
+        return Ok(Err(message(StatusCode::UNPROCESSABLE_ENTITY, &error)));
+    }
+    if node
+        .daemon_uuid
+        .as_deref()
+        .is_some_and(|uuid| !uuid.is_empty() && !crate::support::hashing::hash_equals(uuid, daemon_uuid))
+    {
+        return Ok(Err(message(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The daemon identity does not match this node.",
+        )));
+    }
+
+    Ok(Ok(node))
 }
 
 /// Whether `value` is a UUID in its hyphenated form, as Laravel's `uuid` rule checks.

@@ -9,6 +9,7 @@ import {
     faGlobe,
     faHouse,
     faList,
+    faMagicWandSparkles,
     faServer,
     faSitemap,
     faTableCellsLarge,
@@ -29,6 +30,7 @@ export const LEGACY_ADMIN_ICONS: Record<string, IconDefinition> = {
     users: faUsers,
     'cargo-bays': faTableCellsLarge,
     cargo: faEgg,
+    mounts: faMagicWandSparkles,
 };
 
 /** Pterodactyl's admin sidebar sections; ids not listed here are left out. */
@@ -41,7 +43,7 @@ export const LEGACY_ADMIN_SECTIONS: { title: string; ids: string[] }[] = [
         title: 'Management',
         ids: ['databases', 'locations', 'nodes', 'servers', 'users'],
     },
-    { title: 'Service Management', ids: ['cargo-bays', 'cargo'] },
+    { title: 'Service Management', ids: ['mounts', 'cargo-bays', 'cargo'] },
 ];
 
 /** Pterodactyl's server tab order, using our item ids. */
@@ -56,4 +58,5 @@ export const LEGACY_SERVER_ORDER = [
     'firewall',
     'interconnect',
     'server-settings',
+    'server-activity',
 ];

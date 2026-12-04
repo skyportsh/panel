@@ -90,6 +90,8 @@ function CreateServerModal({
         allocation_id: '',
         memory_mib: 2048,
         cpu_limit: 100,
+        cpu_pinning: '',
+        io_weight: 500,
         disk_mib: 10240,
         backup_limit: 0,
         allocation_limit: '',

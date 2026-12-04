@@ -6,6 +6,7 @@ import {
     CheckCircle,
     Info,
     Megaphone,
+    PlugZap,
     Send,
     ShieldAlert,
     Sparkles,
@@ -46,6 +47,10 @@ import {
     testMail,
     update,
 } from '@/routes/admin/settings';
+import {
+    test as testBackups,
+    update as updateBackups,
+} from '@/routes/admin/settings/backups';
 import type { BreadcrumbItem } from '@/types';
 
 const announcementIconOptions = [
@@ -110,6 +115,20 @@ type Props = {
         two_factor_requirement: TwoFactorRequirement;
     };
     mail: MailSummary;
+    backups: BackupSummary;
+};
+
+type BackupSummary = {
+    driver: 'local' | 's3';
+    s3: {
+        endpoint: string;
+        region: string;
+        bucket: string;
+        prefix: string;
+        access_key: string;
+        has_secret_key: boolean;
+        path_style: boolean;
+    };
 };
 
 type TwoFactorRequirement = 'none' | 'admins' | 'all';
@@ -157,6 +176,7 @@ const pageTabs: Tab[] = [
     { id: 'features', label: 'Features' },
     { id: 'security', label: 'Security' },
     { id: 'mail', label: 'Mail' },
+    { id: 'backups', label: 'Backups' },
     { id: 'themes', label: 'Themes' },
     { id: 'layout', label: 'Layout' },
 ];
@@ -279,6 +299,201 @@ function MailTab({ mail }: { mail: MailSummary }) {
     );
 }
 
+const backupDriverOptions: Tab[] = [
+    { id: 'local', label: 'On the node' },
+    { id: 's3', label: 'S3 storage' },
+];
+
+function BackupsTab({ backups }: { backups: BackupSummary }) {
+    const [testing, setTesting] = useState(false);
+    const form = useForm({
+        driver: backups.driver,
+        endpoint: backups.s3.endpoint,
+        region: backups.s3.region,
+        bucket: backups.s3.bucket,
+        prefix: backups.s3.prefix,
+        access_key: backups.s3.access_key,
+        secret_key: '',
+        path_style: backups.s3.path_style,
+    });
+    const showErrors = (errors: Record<string, string>) =>
+        Object.values(errors).forEach((message) => toast.error(message));
+    const field = (
+        key: 'endpoint' | 'region' | 'bucket' | 'prefix' | 'access_key',
+        label: string,
+        placeholder: string,
+        hint?: string,
+    ) => (
+        <div className="grid gap-2">
+            <Label htmlFor={`backup-${key}`}>{label}</Label>
+            <Input
+                id={`backup-${key}`}
+                value={form.data[key]}
+                onChange={(event) => form.setData(key, event.target.value)}
+                placeholder={placeholder}
+                autoComplete="off"
+            />
+            {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+            <InputError message={form.errors[key]} />
+        </div>
+    );
+
+    return (
+        <form
+            className="space-y-4"
+            onSubmit={(event) => {
+                event.preventDefault();
+                form.patch(updateBackups.url(), {
+                    preserveScroll: true,
+                    onSuccess: () => {
+                        form.setData('secret_key', '');
+                        form.setDefaults();
+                    },
+                    onError: showErrors,
+                });
+            }}
+        >
+            <div className="rounded-md bg-sidebar p-1">
+                <div className="rounded-md border border-sidebar-accent bg-background p-6">
+                    <Heading
+                        variant="small"
+                        title="Backup storage"
+                        description="Where new backups are kept. Existing backups stay where they were made."
+                    />
+                    <div className="mt-4">
+                        <SlidingTabs
+                            tabs={backupDriverOptions}
+                            active={form.data.driver}
+                            onChange={(driver) =>
+                                form.setData(
+                                    'driver',
+                                    driver as BackupSummary['driver'],
+                                )
+                            }
+                        />
+                    </div>
+                    <p className="mt-3 text-sm text-muted-foreground">
+                        {form.data.driver === 'local'
+                            ? "Archives stay on the server's node. They are lost if the node's disk is."
+                            : 'Nodes upload each archive straight to the bucket in parts, through links the panel signs. Credentials never leave the panel.'}
+                    </p>
+                </div>
+            </div>
+
+            {form.data.driver === 's3' && (
+                <div className="rounded-md bg-sidebar p-1">
+                    <div className="rounded-md border border-sidebar-accent bg-background p-6">
+                        <div className="flex items-start justify-between gap-4">
+                            <Heading
+                                variant="small"
+                                title="S3 bucket"
+                                description="Any S3-compatible storage: AWS, Cloudflare R2, Backblaze B2, MinIO, Wasabi and others."
+                            />
+                            <Button
+                                type="button"
+                                variant="outline"
+                                disabled={testing || form.isDirty}
+                                title={
+                                    form.isDirty
+                                        ? 'Save your changes first'
+                                        : undefined
+                                }
+                                onClick={() =>
+                                    router.post(
+                                        testBackups.url(),
+                                        {},
+                                        {
+                                            preserveScroll: true,
+                                            onStart: () => setTesting(true),
+                                            onFinish: () => setTesting(false),
+                                            onError: showErrors,
+                                        },
+                                    )
+                                }
+                            >
+                                {testing ? <Spinner /> : <PlugZap />}
+                                Test connection
+                            </Button>
+                        </div>
+                        <div className="mt-6 grid max-w-2xl gap-4 sm:grid-cols-2">
+                            <div className="sm:col-span-2">
+                                {field(
+                                    'endpoint',
+                                    'Endpoint',
+                                    'https://s3.eu-central-1.amazonaws.com',
+                                )}
+                            </div>
+                            {field('bucket', 'Bucket', 'skyport-backups')}
+                            {field('region', 'Region', 'us-east-1')}
+                            {field('access_key', 'Access key ID', 'AKIA…')}
+                            <div className="grid gap-2">
+                                <Label htmlFor="backup-secret_key">
+                                    Secret access key
+                                </Label>
+                                <Input
+                                    id="backup-secret_key"
+                                    type="password"
+                                    value={form.data.secret_key}
+                                    onChange={(event) =>
+                                        form.setData(
+                                            'secret_key',
+                                            event.target.value,
+                                        )
+                                    }
+                                    placeholder={
+                                        backups.s3.has_secret_key
+                                            ? 'Saved — leave empty to keep it'
+                                            : ''
+                                    }
+                                    autoComplete="new-password"
+                                />
+                                <InputError message={form.errors.secret_key} />
+                            </div>
+                            <div className="sm:col-span-2">
+                                {field(
+                                    'prefix',
+                                    'Key prefix',
+                                    'Optional',
+                                    'Archives are stored as <prefix>/servers/<server id>/<backup uuid>.tar.gz.',
+                                )}
+                            </div>
+                            <div className="flex items-start justify-between gap-4 rounded-lg border border-border/70 px-3 py-2.5 sm:col-span-2">
+                                <div>
+                                    <Label htmlFor="backup-path-style">
+                                        Path-style URLs
+                                    </Label>
+                                    <p className="text-xs text-muted-foreground">
+                                        Put the bucket in the path instead of
+                                        the host name. MinIO and some other
+                                        self-hosted storage need this.
+                                    </p>
+                                </div>
+                                <Switch
+                                    id="backup-path-style"
+                                    checked={form.data.path_style}
+                                    onCheckedChange={(checked) =>
+                                        form.setData('path_style', checked)
+                                    }
+                                />
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            <div className="flex justify-end">
+                <Button
+                    type="submit"
+                    disabled={form.processing || !form.isDirty}
+                >
+                    {form.processing && <Spinner />}
+                    Save backup settings
+                </Button>
+            </div>
+        </form>
+    );
+}
+
 const sftpIpModeOptions: Tab[] = [
     { id: 'node_host', label: 'Node host' },
     { id: 'allocation_ip', label: 'Allocation IP' },
@@ -349,7 +564,12 @@ function AnnouncementPreview({
     );
 }
 
-export default function Settings({ settings, themes, mail }: Props) {
+export default function Settings({
+    settings,
+    themes,
+    mail,
+    backups,
+}: Props) {
     const [tab, setTab] = useState('general');
     const form = useForm<SettingsFormData>({
         app_name: settings.app_name,
@@ -1060,6 +1280,8 @@ export default function Settings({ settings, themes, mail }: Props) {
                     </form>
 
                     {tab === 'mail' && <MailTab mail={mail} />}
+
+                    {tab === 'backups' && <BackupsTab backups={backups} />}
 
                     {tab === 'themes' && (
                         <div className="space-y-4">

@@ -26,6 +26,11 @@ pub fn routes(route: &mut Router) {
         route.post("/servers/{server}/runtime", daemon::server_runtime::store);
         route.get("/servers/{server}/sync", daemon::server_sync::show);
         route.post("/sftp/auth", daemon::sftp_auth::store);
+        route.post("/activity", daemon::activity::store);
+        route.post(
+            "/servers/{server}/backups/{backup}/upload",
+            daemon::backup_upload::store,
+        );
     });
 
     route.prefix("/v1").middleware(api_security_headers).group(|route| {

@@ -94,6 +94,8 @@ export type AdminServer = {
     name: string;
     memory_mib: number;
     cpu_limit: number;
+    cpu_pinning: string | null;
+    io_weight: number;
     disk_mib: number;
     backup_limit: number;
     allocation_limit: number | null;
@@ -126,6 +128,8 @@ export type ServerFormData = {
     allocation_id: number | '';
     memory_mib: number;
     cpu_limit: number;
+    cpu_pinning: string;
+    io_weight: number;
     disk_mib: number;
     backup_limit: number;
     allocation_limit: number | '';
@@ -450,6 +454,45 @@ export function ServerFormFields({
                         0 = databases disabled
                     </p>
                     <InputError message={errors.database_limit} />
+                </div>
+            </div>
+
+            <div className="grid gap-2 sm:grid-cols-2 sm:gap-4">
+                <div className="grid content-start gap-2">
+                    <Label htmlFor="server-cpu-pinning">CPU pinning</Label>
+                    <Input
+                        id="server-cpu-pinning"
+                        value={data.cpu_pinning}
+                        onChange={(event) =>
+                            setData('cpu_pinning', event.target.value)
+                        }
+                        placeholder="Any core"
+                        className="font-mono"
+                    />
+                    <p className="text-xs text-muted-foreground">
+                        Cores the server may run on, such as 0-3 or 0,2,4.
+                        Leave empty to allow any.
+                    </p>
+                    <InputError message={errors.cpu_pinning} />
+                </div>
+                <div className="grid content-start gap-2">
+                    <Label htmlFor="server-io-weight">Disk I/O weight</Label>
+                    <Input
+                        id="server-io-weight"
+                        type="number"
+                        min={10}
+                        max={1000}
+                        value={data.io_weight}
+                        onChange={(event) =>
+                            setData('io_weight', Number(event.target.value))
+                        }
+                        required
+                    />
+                    <p className="text-xs text-muted-foreground">
+                        10–1000, default 500. Higher gets a bigger share of
+                        the disk when servers compete.
+                    </p>
+                    <InputError message={errors.io_weight} />
                 </div>
             </div>
 

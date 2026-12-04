@@ -35,6 +35,18 @@ pub const LAYOUTS: [&str; 3] = [LAYOUT_SIDEBAR, LAYOUT_COMPACT, LAYOUT_LEGACY];
 /// Who must use two-factor authentication: nobody, administrators, or everyone.
 pub const TWO_FACTOR_REQUIREMENTS: [&str; 3] = ["none", "admins", "all"];
 
+/// Where new backups are stored: on the node (`local`) or in S3-compatible storage (`s3`).
+pub const BACKUP_DRIVER_KEY: &str = "backup_driver";
+pub const BACKUP_DRIVERS: [&str; 2] = ["local", "s3"];
+pub const S3_ENDPOINT_KEY: &str = "backup_s3_endpoint";
+pub const S3_REGION_KEY: &str = "backup_s3_region";
+pub const S3_BUCKET_KEY: &str = "backup_s3_bucket";
+pub const S3_PREFIX_KEY: &str = "backup_s3_prefix";
+pub const S3_ACCESS_KEY_KEY: &str = "backup_s3_access_key";
+/// Stored encrypted with the app key.
+pub const S3_SECRET_KEY_KEY: &str = "backup_s3_secret_key";
+pub const S3_PATH_STYLE_KEY: &str = "backup_s3_path_style";
+
 pub const ANNOUNCEMENT_ICONS: [&str; 5] = ["megaphone", "bell", "info", "triangle-alert", "sparkles"];
 pub const SFTP_IP_MODES: [&str; 2] = [SFTP_IP_MODE_NODE_HOST, SFTP_IP_MODE_ALLOCATION_IP];
 
@@ -215,6 +227,58 @@ impl AppSettings {
         }
     }
 
+    /// One of [`BACKUP_DRIVERS`]; `local` unless S3 is chosen.
+    pub fn backup_driver(&self) -> &'static str {
+        if self.value(BACKUP_DRIVER_KEY) == Some("s3") {
+            "s3"
+        } else {
+            "local"
+        }
+    }
+
+    /// What the backups settings form shows; the secret only as whether one is stored.
+    pub fn s3_summary(&self) -> serde_json::Value {
+        serde_json::json!({
+            "endpoint": self.value(S3_ENDPOINT_KEY).unwrap_or_default(),
+            "region": self.value(S3_REGION_KEY).unwrap_or("us-east-1"),
+            "bucket": self.value(S3_BUCKET_KEY).unwrap_or_default(),
+            "prefix": self.value(S3_PREFIX_KEY).unwrap_or_default(),
+            "access_key": self.value(S3_ACCESS_KEY_KEY).unwrap_or_default(),
+            "has_secret_key": self.value(S3_SECRET_KEY_KEY).is_some_and(|secret| !secret.is_empty()),
+            "path_style": self.flag(S3_PATH_STYLE_KEY),
+        })
+    }
+
+    /// The S3 storage, when every setting it needs is filled in and the secret decrypts.
+    pub fn s3_config(&self) -> Option<crate::services::s3::S3Config> {
+        let filled = |key| {
+            self.value(key)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        };
+        let secret = laravel::crypt::decrypt_string(&filled(S3_SECRET_KEY_KEY)?).ok()?;
+
+        Some(crate::services::s3::S3Config {
+            endpoint: filled(S3_ENDPOINT_KEY)?,
+            region: filled(S3_REGION_KEY).unwrap_or_else(|| "us-east-1".to_owned()),
+            bucket: filled(S3_BUCKET_KEY)?,
+            access_key: filled(S3_ACCESS_KEY_KEY)?,
+            secret_key: secret,
+            path_style: self.flag(S3_PATH_STYLE_KEY),
+        })
+    }
+
+    /// Where a backup's archive is kept in the bucket.
+    pub fn s3_object_key(&self, server_id: i64, backup_uuid: &str) -> String {
+        let prefix = self.value(S3_PREFIX_KEY).unwrap_or_default().trim().trim_matches('/');
+        if prefix.is_empty() {
+            format!("servers/{server_id}/{backup_uuid}.tar.gz")
+        } else {
+            format!("{prefix}/servers/{server_id}/{backup_uuid}.tar.gz")
+        }
+    }
+
     pub fn uses_allocation_ip_for_sftp(&self) -> bool {
         self.sftp_ip_mode() == SFTP_IP_MODE_ALLOCATION_IP
     }
@@ -290,6 +354,31 @@ pub async fn put(key: &str, value: impl Into<String>) -> laravel::Result<()> {
     }
 
     Ok(())
+}
+
+/// The backups settings form. An empty secret keeps the stored one.
+pub struct BackupSettings<'a> {
+    pub driver: &'a str,
+    pub endpoint: &'a str,
+    pub region: &'a str,
+    pub bucket: &'a str,
+    pub prefix: &'a str,
+    pub access_key: &'a str,
+    pub secret_key: Option<&'a str>,
+    pub path_style: bool,
+}
+
+pub async fn set_backup_settings(settings: &BackupSettings<'_>) -> laravel::Result<()> {
+    put(BACKUP_DRIVER_KEY, settings.driver).await?;
+    put(S3_ENDPOINT_KEY, settings.endpoint.trim()).await?;
+    put(S3_REGION_KEY, settings.region.trim()).await?;
+    put(S3_BUCKET_KEY, settings.bucket.trim()).await?;
+    put(S3_PREFIX_KEY, settings.prefix.trim()).await?;
+    put(S3_ACCESS_KEY_KEY, settings.access_key.trim()).await?;
+    if let Some(secret) = settings.secret_key.filter(|secret| !secret.is_empty()) {
+        put(S3_SECRET_KEY_KEY, laravel::crypt::encrypt_string(secret)?).await?;
+    }
+    put(S3_PATH_STYLE_KEY, if settings.path_style { "1" } else { "0" }).await
 }
 
 pub async fn set_app_name(name: &str) -> laravel::Result<()> {

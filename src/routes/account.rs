@@ -6,9 +6,10 @@ use laravel::http::middleware::Throttle;
 use laravel::routing::Router;
 
 use crate::http::handlers::auth::passkeys as passkey_login;
-use crate::http::handlers::settings::{api_keys, passkeys};
+use crate::http::handlers::settings::{api_keys, passkeys, ssh_keys};
 use crate::http::middleware::{
-    forbid_api_keys_while_impersonating, forbid_passkeys_while_impersonating, require_password_confirmation,
+    forbid_api_keys_while_impersonating, forbid_passkeys_while_impersonating, forbid_ssh_keys_while_impersonating,
+    require_password_confirmation,
 };
 
 pub fn routes(route: &mut Router) {
@@ -29,6 +30,16 @@ pub fn routes(route: &mut Router) {
             route.get("/settings/passkeys/options", passkeys::create);
             route.post("/settings/passkeys", passkeys::store);
             route.delete("/settings/passkeys/{passkey}", passkeys::destroy);
+        });
+
+    route
+        .middleware(Authenticate)
+        .middleware(Throttle::per_minute(20).bucket("ssh-keys"))
+        .middleware(forbid_ssh_keys_while_impersonating)
+        .middleware(require_password_confirmation)
+        .group(|route| {
+            route.post("/settings/ssh-keys", ssh_keys::store);
+            route.delete("/settings/ssh-keys/{sshKey}", ssh_keys::destroy);
         });
 
     route.middleware(Authenticate).group(|route| {

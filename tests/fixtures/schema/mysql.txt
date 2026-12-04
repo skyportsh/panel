@@ -57,6 +57,7 @@ backups table engine=InnoDB collation=utf8mb4_unicode_ci
 backups.checksum varchar(255) null=YES default=NULL extra= collation=utf8mb4_unicode_ci
 backups.completed_at timestamp null=YES default=NULL extra= collation=-
 backups.created_at timestamp null=YES default=NULL extra= collation=-
+backups.disk varchar(255) null=NO default='local' extra= collation=utf8mb4_unicode_ci
 backups.error text null=YES default=NULL extra= collation=utf8mb4_unicode_ci
 backups.id bigint(20) unsigned null=NO default=NULL extra=auto_increment collation=-
 backups.name varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
@@ -64,6 +65,7 @@ backups.server_id bigint(20) unsigned null=NO default=NULL extra= collation=-
 backups.size_bytes bigint(20) unsigned null=NO default=0 extra= collation=-
 backups.status varchar(255) null=NO default='creating' extra= collation=utf8mb4_unicode_ci
 backups.updated_at timestamp null=YES default=NULL extra= collation=-
+backups.upload_id varchar(255) null=YES default=NULL extra= collation=utf8mb4_unicode_ci
 backups.uuid uuid null=NO default=NULL extra= collation=-
 cache index cache_expiration_index unique=0 cols=expiration
 cache index PRIMARY unique=1 cols=key
@@ -210,6 +212,28 @@ locations.created_at timestamp null=YES default=NULL extra= collation=-
 locations.id bigint(20) unsigned null=NO default=NULL extra=auto_increment collation=-
 locations.name varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
 locations.updated_at timestamp null=YES default=NULL extra= collation=-
+mounts index mounts_name_unique unique=1 cols=name
+mounts index PRIMARY unique=1 cols=id
+mounts table engine=InnoDB collation=utf8mb4_unicode_ci
+mounts.created_at timestamp null=YES default=NULL extra= collation=-
+mounts.description text null=YES default=NULL extra= collation=utf8mb4_unicode_ci
+mounts.id bigint(20) unsigned null=NO default=NULL extra=auto_increment collation=-
+mounts.name varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
+mounts.read_only tinyint(1) null=NO default=0 extra= collation=-
+mounts.source varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
+mounts.target varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
+mounts.updated_at timestamp null=YES default=NULL extra= collation=-
+mount_server fk mount_server_mount_id_foreign mount_id -> mounts.id on_delete=CASCADE
+mount_server fk mount_server_server_id_foreign server_id -> servers.id on_delete=CASCADE
+mount_server index mount_server_mount_id_server_id_unique unique=1 cols=mount_id,server_id
+mount_server index mount_server_server_id_foreign unique=0 cols=server_id
+mount_server index PRIMARY unique=1 cols=id
+mount_server table engine=InnoDB collation=utf8mb4_unicode_ci
+mount_server.created_at timestamp null=YES default=NULL extra= collation=-
+mount_server.id bigint(20) unsigned null=NO default=NULL extra=auto_increment collation=-
+mount_server.mount_id bigint(20) unsigned null=NO default=NULL extra= collation=-
+mount_server.server_id bigint(20) unsigned null=NO default=NULL extra= collation=-
+mount_server.updated_at timestamp null=YES default=NULL extra= collation=-
 nodes fk nodes_location_id_foreign location_id -> locations.id on_delete=CASCADE
 nodes index nodes_fqdn_unique unique=1 cols=fqdn
 nodes index nodes_location_id_foreign unique=0 cols=location_id
@@ -274,6 +298,20 @@ password_reset_tokens table engine=InnoDB collation=utf8mb4_unicode_ci
 password_reset_tokens.created_at timestamp null=YES default=NULL extra= collation=-
 password_reset_tokens.email varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
 password_reset_tokens.token varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
+server_activities fk server_activities_server_id_foreign server_id -> servers.id on_delete=CASCADE
+server_activities fk server_activities_user_id_foreign user_id -> users.id on_delete=SET NULL
+server_activities index PRIMARY unique=1 cols=id
+server_activities index server_activities_server_id_created_at_index unique=0 cols=server_id,created_at
+server_activities index server_activities_user_id_foreign unique=0 cols=user_id
+server_activities table engine=InnoDB collation=utf8mb4_unicode_ci
+server_activities.created_at timestamp null=YES default=NULL extra= collation=-
+server_activities.event varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
+server_activities.id bigint(20) unsigned null=NO default=NULL extra=auto_increment collation=-
+server_activities.ip varchar(255) null=YES default=NULL extra= collation=utf8mb4_unicode_ci
+server_activities.properties longtext null=YES default=NULL extra= collation=utf8mb4_bin
+server_activities.server_id bigint(20) unsigned null=NO default=NULL extra= collation=-
+server_activities.updated_at timestamp null=YES default=NULL extra= collation=-
+server_activities.user_id bigint(20) unsigned null=YES default=NULL extra= collation=-
 server_events fk server_events_server_id_foreign server_id -> servers.id on_delete=CASCADE
 server_events fk server_events_user_id_foreign user_id -> users.id on_delete=SET NULL
 server_events index PRIMARY unique=1 cols=id
@@ -305,12 +343,14 @@ servers.allocation_limit int(10) unsigned null=YES default=NULL extra= collation
 servers.backup_limit int(10) unsigned null=NO default=0 extra= collation=-
 servers.cargo_id bigint(20) unsigned null=NO default=NULL extra= collation=-
 servers.cpu_limit int(10) unsigned null=NO default=0 extra= collation=-
+servers.cpu_pinning varchar(255) null=YES default=NULL extra= collation=utf8mb4_unicode_ci
 servers.created_at timestamp null=YES default=NULL extra= collation=-
 servers.database_limit int(10) unsigned null=NO default=0 extra= collation=-
 servers.disk_mib int(10) unsigned null=NO default=NULL extra= collation=-
 servers.docker_image varchar(255) null=YES default=NULL extra= collation=utf8mb4_unicode_ci
 servers.docker_image_override varchar(500) null=YES default=NULL extra= collation=utf8mb4_unicode_ci
 servers.id bigint(20) unsigned null=NO default=NULL extra=auto_increment collation=-
+servers.io_weight int(10) unsigned null=NO default=500 extra= collation=-
 servers.last_error text null=YES default=NULL extra= collation=utf8mb4_unicode_ci
 servers.memory_mib int(10) unsigned null=NO default=NULL extra= collation=-
 servers.name varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
@@ -426,6 +466,17 @@ user_activities.status_code smallint(5) unsigned null=YES default=NULL extra= co
 user_activities.updated_at timestamp null=YES default=NULL extra= collation=-
 user_activities.user_agent text null=YES default=NULL extra= collation=utf8mb4_unicode_ci
 user_activities.user_id bigint(20) unsigned null=NO default=NULL extra= collation=-
+user_ssh_keys fk user_ssh_keys_user_id_foreign user_id -> users.id on_delete=CASCADE
+user_ssh_keys index PRIMARY unique=1 cols=id
+user_ssh_keys index user_ssh_keys_user_id_fingerprint_unique unique=1 cols=user_id,fingerprint
+user_ssh_keys table engine=InnoDB collation=utf8mb4_unicode_ci
+user_ssh_keys.created_at timestamp null=YES default=NULL extra= collation=-
+user_ssh_keys.fingerprint varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
+user_ssh_keys.id bigint(20) unsigned null=NO default=NULL extra=auto_increment collation=-
+user_ssh_keys.name varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
+user_ssh_keys.public_key text null=NO default=NULL extra= collation=utf8mb4_unicode_ci
+user_ssh_keys.updated_at timestamp null=YES default=NULL extra= collation=-
+user_ssh_keys.user_id bigint(20) unsigned null=NO default=NULL extra= collation=-
 workflows fk workflows_server_id_foreign server_id -> servers.id on_delete=CASCADE
 workflows index PRIMARY unique=1 cols=id
 workflows index workflows_server_id_foreign unique=0 cols=server_id

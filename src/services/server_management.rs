@@ -27,6 +27,33 @@ pub struct ServerFields {
     pub database_limit: Option<i64>,
     /// `None` when not submitted, which keeps the stored setting on update.
     pub skip_install_script: Option<bool>,
+    /// `--cpuset-cpus` form; `Some("")` clears it, `None` keeps the stored value on update.
+    pub cpu_pinning: Option<String>,
+    /// Block IO weight (10-1000); `None` keeps the stored weight on update.
+    pub io_weight: Option<i64>,
+}
+
+/// Whether `value` is a CPU list Docker's `--cpuset-cpus` takes, such as `0-3,6`.
+pub fn is_valid_cpuset(value: &str) -> bool {
+    let value = value.trim();
+    !value.is_empty()
+        && value.len() <= 255
+        && value.split(',').all(|part| {
+            let mut bounds = part.splitn(2, '-');
+            let low = bounds.next().and_then(|cpu| cpu.parse::<u16>().ok());
+            match (low, bounds.next()) {
+                (Some(_), None) => true,
+                (Some(low), Some(high)) => high.parse::<u16>().is_ok_and(|high| high >= low),
+                _ => false,
+            }
+        })
+}
+
+fn cpu_pinning_value(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
 /// Locks the allocation and checks that it can be the server's primary on `node_id`
@@ -109,6 +136,8 @@ pub async fn create(
             docker_image: docker_image.clone(),
             variables: Some(Value::Object(variables.clone())),
             skip_install_script: fields.skip_install_script.unwrap_or(false),
+            cpu_pinning: cpu_pinning_value(fields.cpu_pinning.as_deref()),
+            io_weight: fields.io_weight.unwrap_or(500),
             status: "installing",
         })
         .await?;
@@ -183,6 +212,15 @@ pub async fn update(server: &Server, fields: ServerFields) -> laravel::Result<Up
         }
         if let Some(limit) = fields.database_limit {
             update!(locked { database_limit: limit }).await?;
+        }
+        if let Some(pinning) = &fields.cpu_pinning {
+            update!(locked {
+                cpu_pinning: cpu_pinning_value(Some(pinning))
+            })
+            .await?;
+        }
+        if let Some(weight) = fields.io_weight {
+            update!(locked { io_weight: weight }).await?;
         }
         if let Some(skip) = fields.skip_install_script {
             update!(locked {
@@ -573,4 +611,17 @@ pub async fn release_allocation(server: &Server, allocation_id: i64) -> laravel:
     .await?;
 
     sync(server.id).await
+}
+
+#[cfg(test)]
+mod cpuset_tests {
+    #[test]
+    fn cpu_lists_are_validated() {
+        for valid in ["0", "0-3", "0,2,4-7", " 1 "] {
+            assert!(super::is_valid_cpuset(valid), "{valid}");
+        }
+        for invalid in ["", "a", "1-", "-1", "3-1", "0,,1", "0;rm", "1-2-3", "99999"] {
+            assert!(!super::is_valid_cpuset(invalid), "{invalid}");
+        }
+    }
 }

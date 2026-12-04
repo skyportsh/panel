@@ -8,6 +8,8 @@ import {
 } from '@/routes/passkeys';
 import { toast } from '@/components/ui/sonner';
 import ConfirmPasswordDialog from '@/components/confirm-password-dialog';
+import SshKeysSection from '@/components/ssh-keys-section';
+import type { SshKey } from '@/components/ssh-keys-section';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
 import PasswordInput from '@/components/password-input';
@@ -43,6 +45,7 @@ import type { BreadcrumbItem, Passkey } from '@/types';
 type Props = {
     canManageTwoFactor?: boolean;
     passkeys: Passkey[];
+    sshKeys: SshKey[];
     requiresConfirmation?: boolean;
     twoFactorEnabled?: boolean;
     twoFactorRequired?: boolean;
@@ -58,6 +61,7 @@ const breadcrumbs: BreadcrumbItem[] = [
 export default function Security({
     canManageTwoFactor = false,
     passkeys,
+    sshKeys,
     requiresConfirmation = false,
     twoFactorEnabled = false,
     twoFactorRequired = false,
@@ -310,6 +314,8 @@ export default function Security({
                             }}
                         />
                     </div>
+
+                    <SshKeysSection keys={sshKeys} />
 
                     <Heading
                         variant="small"

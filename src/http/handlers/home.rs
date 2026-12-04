@@ -125,6 +125,7 @@ pub fn entry_url(server_id: i64, full_access: bool, subuser: Option<&ServerUser>
         ("firewall.read", "client.servers.firewall"),
         ("settings.read", "client.servers.settings"),
         ("user.read", "client.servers.users"),
+        ("activity.read", "client.servers.activity"),
     ];
     pages
         .iter()

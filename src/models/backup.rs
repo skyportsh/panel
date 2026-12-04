@@ -12,6 +12,11 @@ pub struct Backup {
     pub server_id: i64,
     pub checksum: Option<String>,
     pub completed_at: Option<Timestamp>,
+    /// Where the archive is: `local` (on the node) or `s3`.
+    #[default]
+    pub disk: String,
+    /// The S3 multipart upload in progress, while the node uploads the archive.
+    pub upload_id: Option<String>,
     pub error: Option<String>,
     pub name: String,
     #[default]

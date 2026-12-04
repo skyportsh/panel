@@ -49,6 +49,7 @@ backups index backups_uuid_unique unique=1 origin=c cols=uuid
 backups.checksum varchar notnull=0 default=NULL pk=0
 backups.completed_at datetime notnull=0 default=NULL pk=0
 backups.created_at datetime notnull=0 default=NULL pk=0
+backups.disk varchar notnull=1 default='local' pk=0
 backups.error text notnull=0 default=NULL pk=0
 backups.id integer notnull=1 default=NULL pk=1
 backups.name varchar notnull=1 default=NULL pk=0
@@ -57,6 +58,7 @@ backups.size_bytes integer notnull=1 default='0' pk=0
 backups.status check in('creating','completed','failed','restoring')
 backups.status varchar notnull=1 default='creating' pk=0
 backups.updated_at datetime notnull=0 default=NULL pk=0
+backups.upload_id varchar notnull=0 default=NULL pk=0
 backups.uuid varchar notnull=1 default=NULL pk=0
 cache index cache_expiration_index unique=0 origin=c cols=expiration
 cache index sqlite_autoindex_cache_1 unique=1 origin=pk cols=key
@@ -181,6 +183,23 @@ locations.created_at datetime notnull=0 default=NULL pk=0
 locations.id integer notnull=1 default=NULL pk=1
 locations.name varchar notnull=1 default=NULL pk=0
 locations.updated_at datetime notnull=0 default=NULL pk=0
+mount_server fk mount_id -> mounts.id on_delete=CASCADE
+mount_server fk server_id -> servers.id on_delete=CASCADE
+mount_server index mount_server_mount_id_server_id_unique unique=1 origin=c cols=mount_id,server_id
+mount_server.created_at datetime notnull=0 default=NULL pk=0
+mount_server.id integer notnull=1 default=NULL pk=1
+mount_server.mount_id integer notnull=1 default=NULL pk=0
+mount_server.server_id integer notnull=1 default=NULL pk=0
+mount_server.updated_at datetime notnull=0 default=NULL pk=0
+mounts index mounts_name_unique unique=1 origin=c cols=name
+mounts.created_at datetime notnull=0 default=NULL pk=0
+mounts.description text notnull=0 default=NULL pk=0
+mounts.id integer notnull=1 default=NULL pk=1
+mounts.name varchar notnull=1 default=NULL pk=0
+mounts.read_only tinyint(1) notnull=1 default='0' pk=0
+mounts.source varchar notnull=1 default=NULL pk=0
+mounts.target varchar notnull=1 default=NULL pk=0
+mounts.updated_at datetime notnull=0 default=NULL pk=0
 node_credentials fk node_id -> nodes.id on_delete=CASCADE
 node_credentials index node_credentials_daemon_secret_hash_unique unique=1 origin=c cols=daemon_secret_hash
 node_credentials index node_credentials_enrollment_token_hash_unique unique=1 origin=c cols=enrollment_token_hash
@@ -237,6 +256,17 @@ password_reset_tokens index sqlite_autoindex_password_reset_tokens_1 unique=1 or
 password_reset_tokens.created_at datetime notnull=0 default=NULL pk=0
 password_reset_tokens.email varchar notnull=1 default=NULL pk=1
 password_reset_tokens.token varchar notnull=1 default=NULL pk=0
+server_activities fk server_id -> servers.id on_delete=CASCADE
+server_activities fk user_id -> users.id on_delete=SET NULL
+server_activities index server_activities_server_id_created_at_index unique=0 origin=c cols=server_id,created_at
+server_activities.created_at datetime notnull=0 default=NULL pk=0
+server_activities.event varchar notnull=1 default=NULL pk=0
+server_activities.id integer notnull=1 default=NULL pk=1
+server_activities.ip varchar notnull=0 default=NULL pk=0
+server_activities.properties text notnull=0 default=NULL pk=0
+server_activities.server_id integer notnull=1 default=NULL pk=0
+server_activities.updated_at datetime notnull=0 default=NULL pk=0
+server_activities.user_id integer notnull=0 default=NULL pk=0
 server_databases fk database_host_id -> database_hosts.id on_delete=RESTRICT
 server_databases fk server_id -> servers.id on_delete=CASCADE
 server_databases index server_databases_database_host_id_database_unique unique=1 origin=c cols=database_host_id,database
@@ -313,12 +343,14 @@ servers.allocation_limit integer notnull=0 default=NULL pk=0
 servers.backup_limit integer notnull=1 default='0' pk=0
 servers.cargo_id integer notnull=1 default=NULL pk=0
 servers.cpu_limit integer notnull=1 default='0' pk=0
+servers.cpu_pinning varchar notnull=0 default=NULL pk=0
 servers.created_at datetime notnull=0 default=NULL pk=0
 servers.database_limit integer notnull=1 default='0' pk=0
 servers.disk_mib integer notnull=1 default=NULL pk=0
 servers.docker_image varchar notnull=0 default=NULL pk=0
 servers.docker_image_override varchar notnull=0 default=NULL pk=0
 servers.id integer notnull=1 default=NULL pk=1
+servers.io_weight integer notnull=1 default='500' pk=0
 servers.last_error text notnull=0 default=NULL pk=0
 servers.memory_mib integer notnull=1 default=NULL pk=0
 servers.name varchar notnull=1 default=NULL pk=0
@@ -354,6 +386,15 @@ user_activities.status_code integer notnull=0 default=NULL pk=0
 user_activities.updated_at datetime notnull=0 default=NULL pk=0
 user_activities.user_agent text notnull=0 default=NULL pk=0
 user_activities.user_id integer notnull=1 default=NULL pk=0
+user_ssh_keys fk user_id -> users.id on_delete=CASCADE
+user_ssh_keys index user_ssh_keys_user_id_fingerprint_unique unique=1 origin=c cols=user_id,fingerprint
+user_ssh_keys.created_at datetime notnull=0 default=NULL pk=0
+user_ssh_keys.fingerprint varchar notnull=1 default=NULL pk=0
+user_ssh_keys.id integer notnull=1 default=NULL pk=1
+user_ssh_keys.name varchar notnull=1 default=NULL pk=0
+user_ssh_keys.public_key text notnull=1 default=NULL pk=0
+user_ssh_keys.updated_at datetime notnull=0 default=NULL pk=0
+user_ssh_keys.user_id integer notnull=1 default=NULL pk=0
 users index users_email_unique unique=1 origin=c cols=email
 users.created_at datetime notnull=0 default=NULL pk=0
 users.email varchar notnull=1 default=NULL pk=0

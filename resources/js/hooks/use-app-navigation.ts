@@ -1,5 +1,5 @@
 import { usePage } from '@inertiajs/react';
-import { KeyRound } from 'lucide-react';
+import { History, HardDrive, KeyRound } from 'lucide-react';
 import { useMemo } from 'react';
 import AuditLogIcon from '@/components/audit-log-icon';
 import BackupsIcon from '@/components/backups-icon';
@@ -92,6 +92,12 @@ function adminItems(): AppNavItem[] {
             title: 'Cargo Bays',
             href: adminCargoBays.url(),
             icon: CargoBayIcon,
+        },
+        {
+            id: 'mounts',
+            title: 'Mounts',
+            href: '/admin/mounts',
+            icon: HardDrive,
         },
         {
             id: 'locations',
@@ -234,6 +240,15 @@ function serverItems(
             title: 'Users',
             href: `/server/${serverId}/users`,
             icon: ServerUsersIcon,
+        });
+    }
+
+    if (hasServerPermission(serverAccess, 'activity.read')) {
+        items.push({
+            id: 'server-activity',
+            title: 'Activity',
+            href: `/server/${serverId}/activity`,
+            icon: History,
         });
     }
 

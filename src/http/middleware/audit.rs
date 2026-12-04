@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 
 use crate::models::{User, UserActivity};
 use crate::services::api_key_authentication::ApiAuth;
+use crate::services::server_activity;
 
 const ACTION_KEY: &str = "audit.action";
 const CONTEXT_KEY: &str = "audit.context";
@@ -76,6 +77,7 @@ pub async fn record_user_activity(auth: Auth<User>, request: Request, next: Next
         .collect();
     let referer = request.header("referer").map(str::to_owned);
     let user_agent = request.header("user-agent").map(str::to_owned);
+    let ip = request.ip().to_canonical().to_string();
 
     let response = next.run(request).await;
     let (action_override, details) = AuditContext::pull();
@@ -120,6 +122,28 @@ pub async fn record_user_activity(auth: Auth<User>, request: Request, next: Next
         .filter(|(key, _)| !(session_revoke && key == "session"))
         .collect();
 
+    let server_id = server_activity::server_route(
+        route_name,
+        response.status().as_u16(),
+        route_parameters.get("server").and_then(Value::as_str),
+    );
+    let action = action_override.unwrap_or_else(|| action_for(route_name));
+    if let Some(server_id) = server_id {
+        let mut properties = details.clone();
+        properties.insert("description".to_owned(), Value::String(action.clone()));
+        if let Some(impersonator_id) = &impersonator_id {
+            properties.insert("impersonator_id".to_owned(), impersonator_id.clone());
+        }
+        server_activity::record(
+            server_id,
+            Some(user.id),
+            route_name,
+            Some(ip),
+            Value::Object(properties),
+        )
+        .await?;
+    }
+
     let mut entry = json!({
         "full_url": if session_revoke { format!("{scheme_and_host}{path}") } else { full_url },
         "query": query,
@@ -134,7 +158,7 @@ pub async fn record_user_activity(auth: Auth<User>, request: Request, next: Next
 
     create!(UserActivity {
         user_id: user.id,
-        action: action_override.unwrap_or_else(|| action_for(route_name)),
+        action: action,
         route_name: route_name,
         method: method,
         path: path,
@@ -171,6 +195,7 @@ pub async fn record_api_activity(request: Request, next: Next) -> laravel::Resul
         .collect();
     let referer = request.header("referer").map(str::to_owned);
     let user_agent = request.header("user-agent").map(str::to_owned);
+    let ip = request.ip().to_canonical().to_string();
 
     let response = next.run(request).await;
     let (action_override, details) = AuditContext::pull();
@@ -197,6 +222,25 @@ pub async fn record_api_activity(request: Request, next: Next) -> laravel::Resul
         .filter(|(key, _)| !(session_revoke && key == "session"))
         .map(|(key, value)| (key, Value::String(value)))
         .collect();
+    let action = action_override.unwrap_or_else(|| action_for(route_name));
+    if let Some(server_id) = server_activity::server_route(
+        route_name,
+        response.status().as_u16(),
+        route_parameters.get("server").and_then(Value::as_str),
+    ) {
+        let mut properties = details.clone();
+        properties.insert("description".to_owned(), Value::String(action.clone()));
+        properties.insert("api_key_identifier".to_owned(), json!(auth.key.identifier));
+        server_activity::record(
+            server_id,
+            Some(auth.user.id),
+            route_name,
+            Some(ip),
+            Value::Object(properties),
+        )
+        .await?;
+    }
+
     // PHP encodes an empty array as a list.
     let as_php_array = |map: Map<String, Value>| if map.is_empty() { json!([]) } else { Value::Object(map) };
 
@@ -213,7 +257,7 @@ pub async fn record_api_activity(request: Request, next: Next) -> laravel::Resul
 
     create!(UserActivity {
         user_id: auth.user.id,
-        action: action_override.unwrap_or_else(|| action_for(route_name)),
+        action: action,
         route_name: route_name,
         method: method,
         path: path,
@@ -244,6 +288,8 @@ pub fn action_for(route_name: &str) -> String {
         "sessions.destroy-others" => "Revoked other sessions",
         "passkeys.store" => "Registered a passkey",
         "passkeys.destroy" => "Deleted a passkey",
+        "ssh-keys.store" => "Added an SSH key",
+        "ssh-keys.destroy" => "Deleted an SSH key",
         "api-keys.store" => "Created a Client API key",
         "api-keys.update" => "Updated a Client API key",
         "api-keys.destroy" => "Deleted a Client API key",
@@ -267,6 +313,13 @@ pub fn action_for(route_name: &str) -> String {
         "admin.servers.destroy" => "Deleted a server",
         "admin.servers.bulk-destroy" => "Bulk deleted servers",
         "admin.servers.reinstall" => "Reinstalled a server",
+        "admin.servers.mounts.store" => "Attached a mount to a server",
+        "admin.servers.mounts.destroy" => "Detached a mount from a server",
+        "admin.mounts.store" => "Created a mount",
+        "admin.mounts.update" => "Updated a mount",
+        "admin.mounts.destroy" => "Deleted a mount",
+        "admin.settings.backups.update" => "Updated backup storage settings",
+        "admin.settings.backups.test" => "Tested backup storage",
         "admin.nodes.store" => "Created a node",
         "admin.nodes.update" => "Updated a node",
         "admin.nodes.destroy" => "Deleted a node",

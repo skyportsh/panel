@@ -7,6 +7,7 @@ import DashboardController from './DashboardController'
 import DatabaseHostsController from './DatabaseHostsController'
 import DepotController from './DepotController'
 import LocationsController from './LocationsController'
+import MountsController from './MountsController'
 import NodesController from './NodesController'
 import ServersController from './ServersController'
 import SettingsController from './SettingsController'
@@ -21,6 +22,7 @@ const Admin = {
     DatabaseHostsController,
     DepotController,
     LocationsController,
+    MountsController,
     NodesController,
     ServersController,
     SettingsController,

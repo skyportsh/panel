@@ -132,6 +132,15 @@ pub async fn payload(server: &Server) -> laravel::Result<Option<Value>> {
         .into_iter()
         .map(|workflow| json!({ "id": workflow.id, "name": workflow.name, "nodes": workflow.nodes }))
         .collect();
+    let mounts: Vec<Value> = server
+        .mounts()
+        .query()
+        .order_by(crate::models::Mount::id)
+        .get()
+        .await?
+        .into_iter()
+        .map(|mount| json!({ "source": mount.source, "target": mount.target, "read_only": mount.read_only }))
+        .collect();
     let firewall_rules: Vec<Value> = FirewallRule::query()
         .filter(FirewallRule::server_id.eq(server.id))
         .order_by(FirewallRule::id)
@@ -190,9 +199,12 @@ pub async fn payload(server: &Server) -> laravel::Result<Option<Value>> {
         "id": server.id,
         "limits": {
             "cpu_limit": server.cpu_limit,
+            "cpu_pinning": server.cpu_pinning.clone().unwrap_or_default(),
             "disk_mib": server.disk_mib,
+            "io_weight": server.io_weight,
             "memory_mib": server.memory_mib,
         },
+        "mounts": mounts,
         "name": server.name,
         "node_id": server.node_id,
         "status": server.status,
