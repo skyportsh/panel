@@ -2,16 +2,13 @@
 //! under the bay for its depot category, which is created the first time it's needed.
 
 use laravel::model::create;
+use serde_json::Value;
 
 use crate::models::CargoBay;
-use crate::services::depot;
 
-/// The bay that collects the depot category `key`, created from the category when there is none
-/// yet. `None` for a category the depot doesn't have.
-pub async fn for_depot_category(key: &str) -> laravel::Result<Option<CargoBay>> {
-    let Some(category) = depot::category(key) else {
-        return Ok(None);
-    };
+/// The bay that collects the depot category `key`, created from `category` (its label and
+/// description) when there is none yet.
+pub async fn for_depot_category(key: &str, category: &Value) -> laravel::Result<Option<CargoBay>> {
     if let Some(bay) = CargoBay::first_where(CargoBay::depot_category.eq(key.to_owned())).await? {
         return Ok(Some(bay));
     }

@@ -15,7 +15,7 @@ use crate::http::handlers::invalid;
 use crate::models::Cargo;
 use crate::services::api_key_authentication::ApiAuth;
 use crate::services::cargo_definitions::{self, DefinitionError};
-use crate::services::depot;
+use crate::services::depot::{self, Catalog, Install};
 
 /// `GET /api/v1/application/cargo`: by ID with their server counts, filtered by `?source_type=`
 /// and `?search=` (name, author, description or slug); `?include_definition=false` leaves out
@@ -195,51 +195,47 @@ pub async fn bulk_destroy(_auth: ApiAuth, request: Request) -> laravel::Result<R
 
 /// `GET /api/v1/application/depot`: the catalog and the installed entries.
 pub async fn depot_index(_auth: ApiAuth) -> laravel::Result<Response> {
-    Ok(resource("depot_catalog", depot::payload().await?, StatusCode::OK, None))
-}
-
-/// `resolve`: the depot entry, or a validation error on `key`.
-fn resolve(key: &str) -> laravel::Result<&'static serde_json::Value> {
-    depot::find_or_fail(key).map_err(|message| invalid("key", &message))
+    let catalog = Catalog::current().await?;
+    Ok(resource(
+        "depot_catalog",
+        depot::payload(&catalog).await?,
+        StatusCode::OK,
+        None,
+    ))
 }
 
 /// `POST /api/v1/application/depot/{key}/install`: installs the entry as a cargo (`201`), or
 /// returns the cargo that has its slug already (`200`), with `meta.already_installed`.
-pub async fn depot_install(_auth: ApiAuth, Params(key): Params<String>) -> laravel::Result<Response> {
-    let item = resolve(&key)?;
-    let compiled = cargo_definitions::compile(&depot::build_definition(item)).map_err(definition_error("key"))?;
+pub async fn depot_install(auth: ApiAuth, Params(key): Params<String>) -> laravel::Result<Response> {
+    let catalog = Catalog::current().await?;
+    let item = catalog.find_or_fail(&key).map_err(|message| invalid("key", &message))?;
 
-    if let Some(existing) = Cargo::query()
-        .filter(Cargo::slug.eq(compiled.slug.clone()))
-        .first()
+    let (cargo, status, already_installed) = match depot::install(&catalog, item, Some(auth.user.id))
         .await?
+        .map_err(definition_error("key"))?
     {
-        return Ok(resource(
-            "cargo",
-            cargo_attributes(&existing, true, None),
-            StatusCode::OK,
-            Some(json!({ "already_installed": true })),
-        ));
-    }
-    let cargo = compiled.create().await?;
+        Install::Installed(cargo) => (cargo, StatusCode::CREATED, false),
+        Install::AlreadyInstalled(cargo) => (cargo, StatusCode::OK, true),
+    };
 
     Ok(resource(
         "cargo",
         cargo_attributes(&cargo, true, None),
-        StatusCode::CREATED,
-        Some(json!({ "already_installed": false })),
+        status,
+        Some(json!({ "already_installed": already_installed })),
     ))
 }
 
 /// `DELETE /api/v1/application/depot/{key}`: removes the entry's cargo unless servers use it; a
 /// cargo that isn't installed is a no-op.
 pub async fn depot_destroy(_auth: ApiAuth, Params(key): Params<String>) -> laravel::Result<Response> {
-    let item = resolve(&key)?;
+    let catalog = Catalog::current().await?;
+    let item = catalog.find_or_fail(&key).map_err(|message| invalid("key", &message))?;
     let name = item["name"].as_str().unwrap_or_default();
 
     let Some(cargo) = Cargo::query()
         .with_count(Cargo::servers)
-        .filter(Cargo::slug.eq(depot::slug(item)))
+        .filter(Cargo::depot_key.eq(key.clone()) | Cargo::slug.eq(depot::slug(item)))
         .first()
         .await?
     else {

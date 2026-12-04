@@ -6,8 +6,8 @@ use laravel::routing::Router;
 
 use crate::http::handlers::admin::server_transfers;
 use crate::http::handlers::admin::{
-    activity, api_keys, cargo, cargo_bays, dashboard, database_hosts, locations, mounts, nodes, servers, settings,
-    users,
+    activity, api_keys, cargo, cargo_bays, dashboard, database_hosts, depot, locations, mounts, nodes, servers,
+    settings, users,
 };
 use crate::http::middleware::ensure_admin;
 
@@ -43,13 +43,18 @@ pub fn routes(route: &mut Router) {
         route.patch("/admin/cargo/{cargo}", cargo::update);
         route.delete("/admin/cargo/bulk-destroy", cargo::bulk_destroy);
         route.delete("/admin/cargo/{cargo}", cargo::destroy);
-        route.post("/admin/depot/{key}/install", cargo::install_from_depot);
         route.get("/admin/cargo-bays", cargo_bays::index);
         route.post("/admin/cargo-bays", cargo_bays::store);
         route.get("/admin/cargo-bays/{cargo_bay}", cargo_bays::show);
         route.patch("/admin/cargo-bays/{cargo_bay}", cargo_bays::update);
         route.delete("/admin/cargo-bays/{cargo_bay}", cargo_bays::destroy);
-        route.delete("/admin/depot/{key}", cargo::remove_from_depot);
+        route.get("/admin/depot", depot::index);
+        route.post("/admin/depot/refresh", depot::refresh);
+        route.patch("/admin/depot/settings", depot::update_settings);
+        route.post("/admin/depot/update-all", depot::update_all);
+        route.post("/admin/depot/cargo/{cargo}/update", depot::update);
+        route.post("/admin/depot/{key}/install", depot::install);
+        route.delete("/admin/depot/{key}", depot::destroy);
 
         route.get("/admin/databases", database_hosts::index);
         route.post("/admin/databases", database_hosts::store);

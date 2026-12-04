@@ -118,9 +118,7 @@ async fn admins_see_search_and_page_through_cargo(app: Application) -> laravel::
         .component("admin/cargo")
         .has_count("cargo.data", 2)
         .has("filters")
-        .has("depot.items")
-        .has("depot.categories")
-        .equals("depot.source_url", "https://github.com/skyportsh/depot");
+        .equals("depot_updates", 0);
 
     app.get("/admin/cargo?search=Pap")
         .acting_as(&admin)
@@ -497,15 +495,16 @@ async fn admins_install_depot_entries_once(app: Application) -> laravel::Result<
 async fn the_depot_lists_installed_entries(app: Application) -> laravel::Result<()> {
     let admin = admin().await?;
 
-    app.get("/admin/cargo")
+    app.get("/admin/depot")
         .acting_as(&admin)
         .await
         .assert_inertia()
-        .equals("depot.installed", json!([]))
-        .has_count("depot.items", 20)
-        .equals("depot.items.0.key", "minecraft-vanilla")
-        .equals("depot.items.0.slug", "minecraft-vanilla")
-        .equals("depot.items.0.docker_image_count", 6);
+        .component("admin/depot")
+        .has_count("items", 20)
+        .equals("items.6.key", "minecraft-vanilla")
+        .equals("items.6.slug", "minecraft-vanilla")
+        .equals("items.6.docker_image_count", 6)
+        .equals("items.6.installed", Value::Null);
 
     app.post("/admin/depot/game-rust/install")
         .acting_as(&admin)
@@ -513,11 +512,13 @@ async fn the_depot_lists_installed_entries(app: Application) -> laravel::Result<
         .assert_redirect();
     let cargo = cargo_by_slug("rust").await?.expect("the cargo should exist");
 
-    app.get("/admin/cargo")
+    app.get("/admin/depot")
         .acting_as(&admin)
         .await
         .assert_inertia()
-        .equals("depot.installed.rust", cargo.id);
+        .equals("items.14.key", "game-rust")
+        .equals("items.14.installed.id", cargo.id)
+        .equals("items.14.installed.version", 1);
 
     Ok(())
 }

@@ -1,5 +1,5 @@
 import { usePage } from '@inertiajs/react';
-import { History, HardDrive, KeyRound } from 'lucide-react';
+import { History, HardDrive, KeyRound, Package } from 'lucide-react';
 import { useMemo } from 'react';
 import AuditLogIcon from '@/components/audit-log-icon';
 import BackupsIcon from '@/components/backups-icon';
@@ -27,6 +27,7 @@ import { index as adminApiKeys } from '@/routes/admin/api-keys';
 import { index as adminCargo } from '@/routes/admin/cargo';
 import { index as adminCargoBays } from '@/routes/admin/cargo-bays';
 import { index as adminDatabases } from '@/routes/admin/databases';
+import { index as adminDepot } from '@/routes/admin/depot';
 import { index as adminLocations } from '@/routes/admin/locations';
 import { index as adminNodes } from '@/routes/admin/nodes';
 import { index as adminServers } from '@/routes/admin/servers';
@@ -92,6 +93,12 @@ function adminItems(): AppNavItem[] {
             title: 'Cargo Bays',
             href: adminCargoBays.url(),
             icon: CargoBayIcon,
+        },
+        {
+            id: 'depot',
+            title: 'Depot',
+            href: adminDepot.url(),
+            icon: Package,
         },
         {
             id: 'mounts',
