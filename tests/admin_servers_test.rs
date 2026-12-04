@@ -2,11 +2,11 @@
 //! `NodeFqdnSecurityTest.php`. Starting and cancelling transfers from the admin area is tested in
 //! `admin_server_transfer_test.rs`.
 
-use app::models::{Allocation, Cargo, Interconnect, Node, Server, ServerTransfer, ServerUser, User};
+use app::models::{Allocation, Cargo, Interconnect, Node, Server, ServerEvent, ServerTransfer, ServerUser, User};
 use app::testing::{DAEMON_TOKEN, admin, daemon_url, enrolled_node, fake_daemon, user};
 use laravel::http::Method;
 use laravel::http::client;
-use laravel::model::update;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
@@ -1167,6 +1167,127 @@ async fn deleting_a_server_from_its_page_returns_to_the_list(app: Application) -
         .await
         .assert_redirect_to("/admin/servers");
     assert!(Server::find(server.id).await?.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_can_skip_the_install_script(app: Application) -> laravel::Result<()> {
+    let http = fake_daemon();
+    let admin = admin().await?;
+    let owner = user().await?;
+    let node = online_node().await?;
+    let cargo = Cargo::factory().create().await?;
+    let allocation = allocation_on(&node).await?;
+    let http = http.with(&daemon_url(&node, "/api/daemon/servers/sync"), json!({ "ok": true }));
+    let mut form = server_form(&owner, &node, &cargo, &allocation);
+    form["skip_install_script"] = json!(true);
+
+    app.post("/admin/servers")
+        .acting_as(&admin)
+        .json(form)
+        .await
+        .assert_redirect()
+        .assert_session_has("success", "Server created. skyportd saved the server state.");
+
+    let server = Server::query()
+        .filter(Server::name.eq("Paper Survival"))
+        .first()
+        .await?
+        .expect("the server should exist");
+    assert!(server.skip_install_script);
+    http.assert_sent(|request| {
+        request.url().ends_with(&daemon_url(&node, "/api/daemon/servers/sync"))
+            && request.data()["server"]["id"] == server.id
+            && request.data()["server"]["cargo"]["install_script"].is_null()
+            && request.data()["server"]["cargo"]["install_container"] == json!(cargo.install_container)
+    });
+
+    let events = ServerEvent::query()
+        .filter(ServerEvent::server_id.eq(server.id))
+        .get()
+        .await?;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, "created");
+    assert_eq!(events[0].user_id, Some(admin.id));
+    assert_eq!(
+        events[0].message.as_deref(),
+        Some("Created without running the install script.")
+    );
+
+    // Turning it back off sends the script again.
+    let mut form = update_form(&server, allocation.id);
+    form["skip_install_script"] = json!(false);
+    app.patch(format!("/admin/servers/{}", server.id))
+        .acting_as(&admin)
+        .json(form)
+        .await
+        .assert_redirect();
+    assert!(!Server::find_or_fail(server.id).await?.skip_install_script);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_server_history_records_admin_actions(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let node = online_node().await?;
+    let (mut server, _) = server_on(&node).await?;
+    // Installed: an installing server would also show when its install started.
+    update!(server { status: "offline" }).await?;
+    let power = daemon_url(&node, &format!("/api/daemon/servers/{}/power", server.id));
+    let _http = fake_daemon().with(&power, json!({ "ok": true }));
+
+    for action in ["reinstall", "suspend", "unsuspend", "unsuspend"] {
+        app.post(format!("/admin/servers/{}/{action}", server.id))
+            .acting_as(&admin)
+            .await
+            .assert_redirect();
+    }
+
+    // Unsuspending a server that isn't suspended records nothing.
+    app.get(format!("/admin/servers/{}?tab=history", server.id))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("admin/servers/show")
+        .equals("tab", "history")
+        .has_count("history", 3)
+        .equals("history.0.kind", "unsuspended")
+        .equals("history.0.user.id", admin.id)
+        .equals("history.0.user.name", admin.name.clone())
+        .equals("history.1.kind", "suspended")
+        .equals("history.2.kind", "reinstall_requested")
+        .equals("installing_since", Value::Null);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_installing_server_shows_when_its_install_started(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let node = online_node().await?;
+    let (server, _) = server_on(&node).await?;
+    let mut server = server;
+    update!(server { status: "installing" }).await?;
+    let event = create!(ServerEvent::factory() {
+        server_id: server.id,
+        kind: "install_started",
+    })
+    .await?;
+
+    app.get(format!("/admin/servers/{}", server.id))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals(
+            "installing_since",
+            app::support::time::iso8601_opt(event.created_at.as_ref()),
+        )
+        .has_count("history", 1)
+        .equals("history.0.user", Value::Null);
 
     Ok(())
 }

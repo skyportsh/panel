@@ -306,6 +306,18 @@ server_databases.remote character varying(255) null=NO default='%'::character va
 server_databases.server_id bigint null=NO default=NULL
 server_databases.updated_at timestamp without time zone null=YES default=NULL
 server_databases.username character varying(32) null=NO default=NULL
+server_events index UNIQUE btree (id) name=server_events_pkey
+server_events index btree (server_id, created_at) name=server_events_server_id_created_at_index
+server_events server_events_pkey PRIMARY KEY (id)
+server_events server_events_server_id_foreign FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+server_events server_events_user_id_foreign FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+server_events.created_at timestamp without time zone null=YES default=NULL
+server_events.id bigint null=NO default=nextval('server_events_id_seq'::regclass)
+server_events.kind character varying(255) null=NO default=NULL
+server_events.message text null=YES default=NULL
+server_events.server_id bigint null=NO default=NULL
+server_events.updated_at timestamp without time zone null=YES default=NULL
+server_events.user_id bigint null=YES default=NULL
 server_transfers index UNIQUE btree (id) name=server_transfers_pkey
 server_transfers index btree (server_id, status) name=server_transfers_server_id_status_index
 server_transfers server_transfers_pkey PRIMARY KEY (id)
@@ -375,6 +387,7 @@ servers.last_error text null=YES default=NULL
 servers.memory_mib integer null=NO default=NULL
 servers.name character varying(255) null=NO default=NULL
 servers.node_id bigint null=NO default=NULL
+servers.skip_install_script boolean null=NO default=false
 servers.startup_command_override text null=YES default=NULL
 servers.status character varying(255) null=NO default='pending'::character varying
 servers.suspended_at timestamp without time zone null=YES default=NULL

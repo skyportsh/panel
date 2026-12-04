@@ -174,7 +174,9 @@ pub async fn payload(server: &Server) -> laravel::Result<Option<Value>> {
             "id": cargo.id,
             "install_container": cargo.install_container,
             "install_entrypoint": cargo.install_entrypoint,
-            "install_script": cargo.install_script,
+            // An admin can create (or keep) a server without its cargo's install script;
+            // skyportd then goes straight to starting it.
+            "install_script": if server.skip_install_script { None } else { cargo.install_script.clone() },
             "requires_privileged": cargo.requires_privileged,
             "memory_mib": server.memory_mib,
             "name": cargo.name,

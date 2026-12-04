@@ -218,7 +218,18 @@ pub async fn power(auth: ApiAuth, server: Server, request: Request) -> laravel::
     AuditContext::put(details, None);
 
     let server = match server_power::dispatch(&server, &signal).await? {
-        Ok(server) => server,
+        Ok(server) => {
+            if signal == server_power_state::REINSTALL {
+                crate::services::server_events::record(
+                    server.id,
+                    crate::services::server_events::KIND_REINSTALL_REQUESTED,
+                    Some("Through the API."),
+                    Some(auth.user.id),
+                )
+                .await?;
+            }
+            server
+        }
         Err(message) => {
             return Ok(error_response(
                 "DaemonPowerError",

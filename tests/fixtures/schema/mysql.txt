@@ -274,6 +274,19 @@ password_reset_tokens table engine=InnoDB collation=utf8mb4_unicode_ci
 password_reset_tokens.created_at timestamp null=YES default=NULL extra= collation=-
 password_reset_tokens.email varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
 password_reset_tokens.token varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
+server_events fk server_events_server_id_foreign server_id -> servers.id on_delete=CASCADE
+server_events fk server_events_user_id_foreign user_id -> users.id on_delete=SET NULL
+server_events index PRIMARY unique=1 cols=id
+server_events index server_events_server_id_created_at_index unique=0 cols=server_id,created_at
+server_events index server_events_user_id_foreign unique=0 cols=user_id
+server_events table engine=InnoDB collation=utf8mb4_unicode_ci
+server_events.created_at timestamp null=YES default=NULL extra= collation=-
+server_events.id bigint(20) unsigned null=NO default=NULL extra=auto_increment collation=-
+server_events.kind varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
+server_events.message text null=YES default=NULL extra= collation=utf8mb4_unicode_ci
+server_events.server_id bigint(20) unsigned null=NO default=NULL extra= collation=-
+server_events.updated_at timestamp null=YES default=NULL extra= collation=-
+server_events.user_id bigint(20) unsigned null=YES default=NULL extra= collation=-
 servers fk servers_allocation_id_foreign allocation_id -> allocations.id on_delete=SET NULL
 servers fk servers_cargo_id_foreign cargo_id -> cargos.id on_delete=CASCADE
 servers fk servers_node_id_foreign node_id -> nodes.id on_delete=CASCADE
@@ -302,6 +315,7 @@ servers.last_error text null=YES default=NULL extra= collation=utf8mb4_unicode_c
 servers.memory_mib int(10) unsigned null=NO default=NULL extra= collation=-
 servers.name varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
 servers.node_id bigint(20) unsigned null=NO default=NULL extra= collation=-
+servers.skip_install_script tinyint(1) null=NO default=0 extra= collation=-
 servers.startup_command_override text null=YES default=NULL extra= collation=utf8mb4_unicode_ci
 servers.status varchar(255) null=NO default='pending' extra= collation=utf8mb4_unicode_ci
 servers.suspended_at timestamp null=YES default=NULL extra= collation=-

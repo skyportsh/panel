@@ -6,7 +6,7 @@ use laravel::model::update;
 
 use crate::models::{Backup, Node, Server, ServerTransfer};
 use crate::services::server_transfer::{self, Progress};
-use crate::services::{node_configuration, panel_version};
+use crate::services::{node_configuration, panel_version, server_events};
 use crate::support::hashing::hash_equals;
 
 /// A runtime callback.
@@ -93,11 +93,21 @@ pub async fn record(
     // backup nor a status; the column is NOT NULL, so such a callback leaves it unchanged.
     match &update.status {
         Some(status) if !server.is_transferring() => {
+            let previous = server.status.clone();
+            let previous_error = server.last_error.clone();
             update!(server {
                 last_error: update.last_error.clone(),
                 status: status.as_str(),
             })
             .await?;
+            for (kind, message) in server_events::for_status_change(
+                &previous,
+                previous_error.as_deref(),
+                status,
+                update.last_error.as_deref(),
+            ) {
+                server_events::record(server.id, kind, message, None).await?;
+            }
         }
         _ => {
             update!(server {
