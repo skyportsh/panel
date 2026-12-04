@@ -105,6 +105,14 @@ pub async fn download(
     if backup.status != "completed" {
         return Err(laravel::abort_with(422, "This backup is not ready for download."));
     }
+    if backup.disk == "s3" {
+        return Ok(
+            match server_backups::s3_download_url(&backup, server_backups::DOWNLOAD_URL_SECONDS).await? {
+                Ok(url) => Redirect::to(url).into_response(),
+                Err(message) => Redirect::back().with("warning", message).into_response(),
+            },
+        );
+    }
 
     Ok(match daemon::backups::download(&server, &backup).await? {
         Ok(stream) => Download::try_stream(format!("{}.tar.gz", backup.name), stream.chunks())

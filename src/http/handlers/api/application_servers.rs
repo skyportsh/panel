@@ -237,6 +237,8 @@ pub async fn store(_auth: ApiAuth, request: Request) -> laravel::Result<Response
         allocation_limit: input.allocation_limit,
         database_limit: input.database_limit,
         skip_install_script: None,
+        cpu_pinning: None,
+        io_weight: None,
     };
     let (server, synced) = server_management::create(fields, input.docker_image, variables).await?;
     let server = with_relations(server.id).await?;
@@ -354,6 +356,8 @@ pub async fn update(_auth: ApiAuth, server: Server, request: Request) -> laravel
         allocation_limit: input.allocation_limit,
         database_limit: input.database_limit,
         skip_install_script: None,
+        cpu_pinning: None,
+        io_weight: None,
     };
     let updated = server_management::update(&server, fields).await?;
     if updated.revoked_subusers > 0 {

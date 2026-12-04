@@ -68,7 +68,11 @@ pub fn daemon_permissions(permissions: &[String]) -> Vec<String> {
 
 /// Signed credentials for the server's console websocket, valid for 15 minutes: the payload's
 /// JSON in hex, a `.`, and its HMAC-SHA256 keyed with the node's callback token.
-pub async fn issue_websocket_token(server: &Server, permissions: &[String]) -> laravel::Result<Result<Value, String>> {
+pub async fn issue_websocket_token(
+    server: &Server,
+    user_id: i64,
+    permissions: &[String],
+) -> laravel::Result<Result<Value, String>> {
     if server.is_transferring() {
         return Ok(Err(
             "The console is unavailable while this server is being transferred to another node.".to_owned(),
@@ -91,6 +95,8 @@ pub async fn issue_websocket_token(server: &Server, permissions: &[String]) -> l
         "permissions": daemon_permissions(permissions),
         "protocol_version": PROTOCOL_VERSION,
         "server_id": server.id,
+        // skyportd records console commands and power actions against this user.
+        "user_id": user_id,
     });
     let payload_hex = hex::encode(serde_json::to_string(&payload)?.replace('/', "\\/"));
 

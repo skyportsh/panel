@@ -79,7 +79,8 @@ pub async fn show(auth: ApiAuth, server: Server, Params((_, backup)): Params<(i6
 }
 
 /// `GET /api/v1/client/servers/{server}/backups/{backup}/download`: streams the archive from
-/// skyportd as `{name}.tar.gz`, or a `502` when the daemon can't provide it.
+/// skyportd as `{name}.tar.gz` (or redirects to S3 for a backup kept there), or a `502` when the
+/// archive can't be reached.
 pub async fn download(
     auth: ApiAuth,
     server: Server,
@@ -90,6 +91,15 @@ pub async fn download(
     ensure_owned(&server, &backup)?;
     if backup.status != "completed" {
         return Err(laravel::abort_with(422, "This backup is not ready for download."));
+    }
+    // An S3 archive is downloaded from the bucket through a short-lived link.
+    if backup.disk == "s3" {
+        return Ok(
+            match server_backups::s3_download_url(&backup, server_backups::DOWNLOAD_URL_SECONDS).await? {
+                Ok(url) => Redirect::to(url).into_response(),
+                Err(message) => error_response("StorageUnavailable", StatusCode::BAD_GATEWAY, &message, None),
+            },
+        );
     }
 
     Ok(match daemon::backups::download(&server, &backup).await? {

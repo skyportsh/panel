@@ -8,7 +8,7 @@ mod access;
 mod api;
 mod app_settings;
 mod appearance;
-mod audit;
+pub mod audit;
 mod daemon;
 pub mod handle_inertia_requests;
 mod headers;
@@ -18,7 +18,7 @@ mod two_factor;
 
 pub use access::{
     ensure_admin, forbid_api_keys_while_impersonating, forbid_passkeys_while_impersonating,
-    require_password_confirmation,
+    forbid_ssh_keys_while_impersonating, require_password_confirmation,
 };
 pub use api::{
     ApiRequestId, AuthenticateApiKey, RequireApiPermission, api_security_headers, error_response, throttle_api_docs,

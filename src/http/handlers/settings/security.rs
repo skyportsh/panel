@@ -36,6 +36,7 @@ pub async fn edit(user: Authenticated<User>) -> laravel::Result<Response> {
         props! {
             canManageTwoFactor => true,
             passkeys => passkeys,
+            sshKeys => super::ssh_keys::list(user.id).await?,
             twoFactorEnabled => user.has_enabled_two_factor(),
             requiresConfirmation => true,
             twoFactorRequired => app_settings::current().await?.requires_two_factor(user.is_admin),

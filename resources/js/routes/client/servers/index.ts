@@ -49,6 +49,9 @@ export const users = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundA
 /** GET /server/{server}/workflows (App\Http\Controllers\Client\ServerWorkflowsController@index) */
 export const workflows = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['get', 'head']>(['get', 'head'], '/server/{server}/workflows', ['server'])
 
+/** GET /server/{server}/activity (App\Http\Controllers\Client\ServerActivityController@index) */
+export const activity = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['get', 'head']>(['get', 'head'], '/server/{server}/activity', ['server'])
+
 const servers = {
     power: power,
     transfer: transfer,
@@ -63,6 +66,7 @@ const servers = {
     settings: Object.assign(settings, settingsRoutes),
     users: Object.assign(users, usersRoutes),
     workflows: Object.assign(workflows, workflowsRoutes),
+    activity: activity,
 }
 
 export default servers

@@ -7,6 +7,7 @@ pub mod passkeys;
 pub mod profile;
 pub mod security;
 pub mod sessions;
+pub mod ssh_keys;
 
 use laravel::inertia;
 use laravel::prelude::*;

@@ -1,5 +1,6 @@
 //! `POST /api/daemon/sftp/auth` (the PHP panel's `Daemon\SftpAuthController`): skyportd's SFTP
-//! server asks whether `email.server_id` may log in with a password.
+//! server asks whether `email.server_id` may log in with a password, or with a public key the user
+//! added to their account.
 //!
 //! Hardening carried over from the PHP panel:
 //! - only the node's daemon secret authenticates; the old callback-token auth is gone (d241d7b);
@@ -15,8 +16,8 @@ use laravel::rate_limit::{self, Limit};
 use serde_json::json;
 
 use super::{MISSING_SECRET, daemon_secret, message};
-use crate::models::{Server, ServerUser, User};
-use crate::services::node_configuration;
+use crate::models::{Server, ServerUser, User, UserSshKey};
+use crate::services::{node_configuration, ssh_keys};
 use crate::support::hashing::verify_password;
 
 const MAX_FAILED_ATTEMPTS: u32 = 5;
@@ -31,8 +32,16 @@ const PERMISSION_FILE_SFTP: &str = "file.sftp";
 pub struct SftpLogin {
     #[validate(required, max_length(512))]
     pub username: String,
-    #[validate(required, max_length(1024))]
-    pub password: String,
+    /// Required for password logins; key logins send `public_key` instead.
+    #[validate(required_unless(kind, "public_key"), max_length(1024))]
+    pub password: Option<String>,
+    /// `password` (the default) or `public_key`.
+    #[validate(one_of("password", "public_key"))]
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+    /// The key the client proved it holds, in OpenSSH form.
+    #[validate(max_length(16384))]
+    pub public_key: Option<String>,
     #[validate(ip)]
     pub remote_ip: Option<String>,
 }
@@ -145,6 +154,16 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
 
     let source_ip = request.ip().to_string();
     let login: SftpLogin = request.validate().await?;
+    // A key login has nothing to burn time on; a missing password is a failed login.
+    let password = login.password.clone().unwrap_or_default();
+    let public_key = match (login.kind.as_deref(), login.public_key.as_deref()) {
+        (Some("public_key"), Some(key)) => match ssh_keys::parse(key) {
+            Ok(key) => Some(key.fingerprint),
+            Err(_) => return Ok(denied()),
+        },
+        (Some("public_key"), None) => return Ok(denied()),
+        _ => None,
+    };
     let node_id = credential.node_id;
     let source_key = source_key(node_id, &source_ip);
 
@@ -154,7 +173,7 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
 
     let Some((email, server_id)) = parse_username(&login.username) else {
         rate_limit::hit(&source_key, source_limit()).await?;
-        burn_password_check(&login.password).await;
+        burn_password_check(&password).await;
         return Ok(denied());
     };
 
@@ -177,10 +196,14 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
     }
 
     // The source key counts only failures; PHP counts every attempt and takes a success back.
-    rate_limit::hit(&email_key, account_limit()).await?;
-    rate_limit::hit(&node_username_key, account_limit()).await?;
-    if let Some(key) = &user_key {
-        rate_limit::hit(key, account_limit()).await?;
+    // Public keys can't be guessed, and SSH clients offer every key they hold in turn, so key
+    // attempts only count against the source.
+    if public_key.is_none() {
+        rate_limit::hit(&email_key, account_limit()).await?;
+        rate_limit::hit(&node_username_key, account_limit()).await?;
+        if let Some(key) = &user_key {
+            rate_limit::hit(key, account_limit()).await?;
+        }
     }
 
     let server = Server::query()
@@ -199,7 +222,7 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
 
     let (Some(server), Some(user)) = (server, user) else {
         rate_limit::hit(&source_key, source_limit()).await?;
-        burn_password_check(&login.password).await;
+        burn_password_check(&password).await;
         return Ok(denied());
     };
     let has_access = !user.is_suspended()
@@ -212,11 +235,20 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
                 .is_some_and(|server_user| server_user.has_permission(PERMISSION_FILE_SFTP)));
     if !has_access {
         rate_limit::hit(&source_key, source_limit()).await?;
-        burn_password_check(&login.password).await;
+        burn_password_check(&password).await;
         return Ok(denied());
     }
 
-    if !verify_password(&login.password, user.password.as_str()).await {
+    let authenticated = match &public_key {
+        Some(fingerprint) => {
+            UserSshKey::query()
+                .filter(UserSshKey::user_id.eq(user.id) & UserSshKey::fingerprint.eq(fingerprint))
+                .exists()
+                .await?
+        }
+        None => !password.is_empty() && verify_password(&password, user.password.as_str()).await,
+    };
+    if !authenticated {
         rate_limit::hit(&source_key, source_limit()).await?;
         return Ok(denied());
     }

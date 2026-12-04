@@ -142,7 +142,7 @@ pub async fn websocket(user: Authenticated<User>, server: Server) -> laravel::Re
     server_access::authorize(&user, &server, Some("control.console")).await?;
     let permissions = server_access::permissions(&user, &server).await?;
 
-    match server_power::issue_websocket_token(&server, &permissions).await? {
+    match server_power::issue_websocket_token(&server, user.id, &permissions).await? {
         Ok(payload) => Ok(Json(json!({ "data": payload })).into_response()),
         Err(message) => Ok(unprocessable(&message)),
     }

@@ -9,9 +9,13 @@ export const enroll = defineRoute<NoArgs, ['post']>(['post'], '/api/daemon/enrol
 /** POST /api/daemon/heartbeat (App\Http\Controllers\Daemon\HeartbeatController@store) */
 export const heartbeat = defineRoute<NoArgs, ['post']>(['post'], '/api/daemon/heartbeat', [])
 
+/** POST /api/daemon/activity (App\Http\Controllers\Daemon\ActivityController@store) */
+export const activity = defineRoute<NoArgs, ['post']>(['post'], '/api/daemon/activity', [])
+
 const daemon = {
     enroll: enroll,
     heartbeat: heartbeat,
+    activity: activity,
     servers: serversRoutes,
     sftp: sftpRoutes,
 }

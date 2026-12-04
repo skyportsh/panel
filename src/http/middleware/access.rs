@@ -53,6 +53,22 @@ pub async fn forbid_passkeys_while_impersonating(request: Request, next: Next) -
     Ok(next.run(request).await)
 }
 
+/// SSH keys grant SFTP access without the password, so they can't be managed while impersonating.
+#[middleware]
+pub async fn forbid_ssh_keys_while_impersonating(request: Request, next: Next) -> laravel::Result<Response> {
+    if request.session()?.has("impersonator_id") {
+        let message = "SSH keys cannot be added or removed while impersonating another user.";
+        let mut errors = laravel::validation::InvalidInput::new();
+        errors.add("public_key", message);
+        return Ok(Redirect::back()
+            .with("warning", message)
+            .with_errors(errors)
+            .into_response());
+    }
+
+    Ok(next.run(request).await)
+}
+
 /// API keys can't be created or changed while impersonating.
 #[middleware]
 pub async fn forbid_api_keys_while_impersonating(request: Request, next: Next) -> laravel::Result<Response> {

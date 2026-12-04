@@ -20,6 +20,11 @@ pub struct Server {
     pub backup_limit: i64,
     #[default]
     pub cpu_limit: i64,
+    /// The CPUs the container may use, in `--cpuset-cpus` form (`0-3,6`). `None` allows all.
+    pub cpu_pinning: Option<String>,
+    /// Block IO weight, 10 to 1000.
+    #[default]
+    pub io_weight: i64,
     #[default]
     pub database_limit: i64,
     pub disk_mib: i64,
@@ -66,6 +71,8 @@ pub struct Server {
     pub events: HasMany<crate::models::ServerEvent>,
     #[belongs_to_many]
     pub interconnects: BelongsToMany<Interconnect>,
+    #[belongs_to_many]
+    pub mounts: BelongsToMany<crate::models::Mount>,
 }
 
 #[factory(Server)]

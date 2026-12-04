@@ -9,6 +9,7 @@ pub mod cargo_bays;
 pub mod dashboard;
 pub mod database_hosts;
 pub mod locations;
+pub mod mounts;
 pub mod nodes;
 pub mod server_transfers;
 pub mod servers;

@@ -71,6 +71,7 @@ pub const AVAILABLE_PERMISSIONS: &[&str] = &[
     "settings.rename",
     "settings.startup",
     "user.read",
+    "activity.read",
 ];
 
 /// Umbrella permissions older panels stored, and the granular permissions each one grants.
@@ -237,6 +238,7 @@ impl ServerUser {
                     { "key": "settings.rename", "label": "Rename server", "description": "Update the server display name." },
                     { "key": "settings.startup", "label": "Change Docker image", "description": "Update the runtime Docker image." },
                     { "key": "user.read", "label": "View subusers", "description": "View subusers assigned to this server." },
+                    { "key": "activity.read", "label": "View activity", "description": "See what people did on this server: power actions, console commands, file and SFTP changes." },
                 ],
             },
         ])

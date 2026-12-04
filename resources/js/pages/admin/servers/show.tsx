@@ -27,6 +27,7 @@ import type {
     UserOption,
 } from '@/components/admin/server-parts';
 import { Button, buttonVariants } from '@/components/ui/button';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 import { toast } from '@/components/ui/sonner';
 import { Spinner } from '@/components/ui/spinner';
 import { useFlashWarning } from '@/hooks/use-flash-warning';
@@ -43,6 +44,11 @@ import {
     unsuspend,
     update,
 } from '@/routes/admin/servers';
+import {
+    destroy as detachMount,
+    store as attachMount,
+} from '@/routes/admin/servers/mounts';
+import { index as adminMounts } from '@/routes/admin/mounts';
 
 type ServerEvent = {
     id: number;
@@ -60,7 +66,18 @@ type Props = {
     nodes: NodeOption[];
     allocations: AllocationOption[];
     cargo: CargoOption[];
+    mounts: ServerMount[];
     tab: string;
+};
+
+type ServerMount = {
+    id: number;
+    name: string;
+    description: string | null;
+    source: string;
+    target: string;
+    read_only: boolean;
+    attached: boolean;
 };
 
 const TABS = [
@@ -68,6 +85,7 @@ const TABS = [
     { id: 'settings', label: 'Settings' },
     { id: 'allocations', label: 'Allocations' },
     { id: 'startup', label: 'Startup' },
+    { id: 'mounts', label: 'Mounts' },
     { id: 'history', label: 'History' },
     { id: 'transfer', label: 'Transfer' },
     { id: 'danger', label: 'Danger' },
@@ -102,6 +120,129 @@ function StatusPill({ server }: { server: AdminServer }) {
         >
             {statusLabel(server.status)}
         </span>
+    );
+}
+
+function MountsTab({
+    server,
+    mounts,
+}: {
+    server: AdminServer;
+    mounts: ServerMount[];
+}) {
+    const [adding, setAdding] = useState('');
+    const attached = mounts.filter((mount) => mount.attached);
+    const available = mounts.filter((mount) => !mount.attached);
+
+    return (
+        <div className="max-w-3xl space-y-4">
+            <RecordSection
+                title="Attach a mount"
+                description="The server sees the mount from its next start."
+            >
+                {mounts.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                        There are no mounts yet.{' '}
+                        <Link
+                            href={adminMounts.url()}
+                            className="font-medium text-foreground hover:underline"
+                        >
+                            Create one
+                        </Link>{' '}
+                        first.
+                    </p>
+                ) : (
+                    <div className="flex gap-2">
+                        <SearchableSelect
+                            className="flex-1"
+                            options={available.map((mount) => ({
+                                value: String(mount.id),
+                                label: mount.name,
+                                description: `${mount.source} → ${mount.target}`,
+                            }))}
+                            value={adding}
+                            onValueChange={setAdding}
+                            placeholder="Choose a mount"
+                            searchPlaceholder="Search mounts"
+                            emptyMessage="Every mount is already attached."
+                            disabled={available.length === 0}
+                        />
+                        <Button
+                            disabled={!adding}
+                            onClick={() =>
+                                router.post(
+                                    attachMount.url(server.id),
+                                    { mount_id: Number(adding) },
+                                    {
+                                        preserveScroll: true,
+                                        onSuccess: () => setAdding(''),
+                                        onError: showErrors,
+                                    },
+                                )
+                            }
+                        >
+                            Attach
+                        </Button>
+                    </div>
+                )}
+            </RecordSection>
+
+            <RecordSection title={`Attached (${attached.length})`}>
+                {attached.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                        No mounts are attached to this server.
+                    </p>
+                ) : (
+                    <table className="w-full text-sm">
+                        <thead>
+                            <tr className="text-left text-xs text-muted-foreground">
+                                <th className="pb-2 font-medium">Mount</th>
+                                <th className="pb-2 font-medium">Paths</th>
+                                <th className="pb-2 font-medium">Access</th>
+                                <th className="pb-2" />
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border/60">
+                            {attached.map((mount) => (
+                                <tr key={mount.id}>
+                                    <td className="py-2.5 font-medium text-foreground">
+                                        {mount.name}
+                                    </td>
+                                    <td className="py-2.5 font-mono text-xs text-muted-foreground">
+                                        {mount.source} → {mount.target}
+                                    </td>
+                                    <td className="py-2.5 text-xs text-muted-foreground">
+                                        {mount.read_only
+                                            ? 'Read only'
+                                            : 'Read & write'}
+                                    </td>
+                                    <td className="py-2.5 text-right">
+                                        <Button
+                                            variant="ghost"
+                                            size="sm"
+                                            onClick={() =>
+                                                router.delete(
+                                                    detachMount.url({
+                                                        server: server.id,
+                                                        mount: mount.id,
+                                                    }),
+                                                    {
+                                                        preserveScroll: true,
+                                                        onError: showErrors,
+                                                    },
+                                                )
+                                            }
+                                        >
+                                            Detach
+                                        </Button>
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                )}
+            </RecordSection>
+        </div>
     );
 }
 
@@ -216,6 +357,7 @@ export default function ShowServer({
     nodes,
     allocations,
     cargo,
+    mounts,
     tab,
 }: Props) {
     useFlashWarning();
@@ -231,6 +373,8 @@ export default function ShowServer({
         allocation_id: server.allocation?.id ?? '',
         memory_mib: server.memory_mib,
         cpu_limit: server.cpu_limit,
+        cpu_pinning: server.cpu_pinning ?? '',
+        io_weight: server.io_weight,
         disk_mib: server.disk_mib,
         backup_limit: server.backup_limit,
         allocation_limit: server.allocation_limit ?? '',
@@ -598,6 +742,10 @@ export default function ShowServer({
                             }
                             onClose={() => {}}
                         />
+                    )}
+
+                    {active === 'mounts' && (
+                        <MountsTab server={server} mounts={mounts} />
                     )}
 
                     {active === 'history' && <HistoryTab history={history} />}

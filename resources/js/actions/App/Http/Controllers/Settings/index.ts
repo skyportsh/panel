@@ -5,6 +5,7 @@ import PasskeyController from './PasskeyController'
 import ProfileController from './ProfileController'
 import SecurityController from './SecurityController'
 import SessionsController from './SessionsController'
+import SshKeyController from './SshKeyController'
 
 const Settings = {
     ActivityController,
@@ -13,6 +14,7 @@ const Settings = {
     ProfileController,
     SecurityController,
     SessionsController,
+    SshKeyController,
 }
 
 export default Settings

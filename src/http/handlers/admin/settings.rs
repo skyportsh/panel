@@ -40,6 +40,10 @@ pub async fn index() -> laravel::Result<Response> {
                 "theme": settings.theme(),
                 "two_factor_requirement": settings.two_factor_requirement(),
             }),
+            backups => json!({
+                "driver": settings.backup_driver(),
+                "s3": settings.s3_summary(),
+            }),
             themes => settings.available_themes(),
             mail => crate::config::mail::summary(&laravel::config().mail),
         },
@@ -127,6 +131,95 @@ pub async fn update(Valid(input): Valid<UpdateSettings>) -> laravel::Result<Redi
     }
 
     Ok(success("Settings updated."))
+}
+
+/// The backups tab: where new backups are stored, and the S3 storage.
+#[laravel::input]
+#[validate(authenticated)]
+pub struct UpdateBackupSettings {
+    #[validate(required, one_of("local", "s3").message("The selected backup storage is invalid."))]
+    driver: String,
+    #[validate(max_length(255))]
+    endpoint: Option<String>,
+    #[validate(max_length(64))]
+    region: Option<String>,
+    #[validate(max_length(255))]
+    bucket: Option<String>,
+    #[validate(max_length(255))]
+    prefix: Option<String>,
+    #[validate(max_length(255))]
+    access_key: Option<String>,
+    /// Empty keeps the stored secret.
+    #[validate(max_length(1024))]
+    secret_key: Option<String>,
+    #[serde(default)]
+    path_style: bool,
+}
+
+impl UpdateBackupSettings {
+    fn settings(&self) -> app_settings::BackupSettings<'_> {
+        app_settings::BackupSettings {
+            driver: &self.driver,
+            endpoint: self.endpoint.as_deref().unwrap_or_default(),
+            region: self.region.as_deref().unwrap_or_default(),
+            bucket: self.bucket.as_deref().unwrap_or_default(),
+            prefix: self.prefix.as_deref().unwrap_or_default(),
+            access_key: self.access_key.as_deref().unwrap_or_default(),
+            secret_key: self.secret_key.as_deref(),
+            path_style: self.path_style,
+        }
+    }
+}
+
+/// Saves the backups settings. Choosing S3 needs every S3 field filled in, so new backups can't
+/// fail on a half-finished setup.
+pub async fn update_backups(Valid(input): Valid<UpdateBackupSettings>) -> laravel::Result<Redirect> {
+    let current = app_settings::current().await?;
+    if input.driver == "s3" {
+        let has_secret = input.secret_key.as_deref().is_some_and(|secret| !secret.is_empty())
+            || current.s3_summary()["has_secret_key"] == json!(true);
+        for (field, value, label) in [
+            ("endpoint", &input.endpoint, "endpoint"),
+            ("bucket", &input.bucket, "bucket"),
+            ("access_key", &input.access_key, "access key ID"),
+        ] {
+            if value.as_deref().is_none_or(|value| value.trim().is_empty()) {
+                return Err(crate::http::handlers::invalid(
+                    field,
+                    &format!("Enter the S3 {label} to store backups in S3."),
+                ));
+            }
+        }
+        if !has_secret {
+            return Err(crate::http::handlers::invalid(
+                "secret_key",
+                "Enter the S3 secret access key.",
+            ));
+        }
+        if let Some(endpoint) = input.endpoint.as_deref()
+            && !(endpoint.trim().starts_with("https://") || endpoint.trim().starts_with("http://"))
+        {
+            return Err(crate::http::handlers::invalid(
+                "endpoint",
+                "The endpoint must start with https:// or http://.",
+            ));
+        }
+    }
+    app_settings::set_backup_settings(&input.settings()).await?;
+
+    Ok(success("Backup settings updated."))
+}
+
+/// Checks that the saved S3 settings can reach and list the bucket.
+pub async fn test_backups() -> laravel::Result<Redirect> {
+    let Some(config) = app_settings::current().await?.s3_config() else {
+        return Ok(back_with_error("s3", "Save the S3 settings first."));
+    };
+
+    Ok(match config.check().await {
+        Ok(()) => success(format!("Connected to the {} bucket.", config.bucket)),
+        Err(message) => back_with_error("s3", message),
+    })
 }
 
 /// The email the settings page sends to check the mail setup.

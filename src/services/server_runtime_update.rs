@@ -76,11 +76,19 @@ pub async fn record(
                 backup.completed_at
             };
             let size_bytes = update.backup_size_bytes.unwrap_or(backup.size_bytes);
+            // A finished S3 upload no longer needs its multipart ID; a failed one is aborted in
+            // case the node couldn't, so its parts don't linger in the bucket.
+            let finished = matches!(backup_status, "completed" | "failed");
+            if finished && backup_status == "failed" && backup.disk == "s3" {
+                abort_s3_upload(&backup).await;
+            }
+            let upload_id = if finished { None } else { backup.upload_id.clone() };
             update!(backup {
                 status: backup_status,
                 size_bytes: size_bytes,
                 error: update.backup_error.clone(),
                 completed_at: completed_at,
+                upload_id: upload_id,
             })
             .await?;
         }
@@ -122,4 +130,21 @@ pub async fn record(
 
 async fn fresh(server: Server) -> laravel::Result<Server> {
     Ok(server.fresh().await?.unwrap_or(server))
+}
+
+/// Aborts a backup's unfinished S3 multipart upload; failures are only logged.
+async fn abort_s3_upload(backup: &Backup) {
+    let Some(upload_id) = backup.upload_id.as_deref() else {
+        return;
+    };
+    let Ok(settings) = crate::services::app_settings::current().await else {
+        return;
+    };
+    let Some(config) = settings.s3_config() else {
+        return;
+    };
+    let key = settings.s3_object_key(backup.server_id, &backup.uuid.to_string());
+    if let Err(error) = config.abort_multipart_upload(&key, upload_id).await {
+        tracing::warn!(backup = %backup.uuid, %error, "could not abort a failed S3 backup upload");
+    }
 }

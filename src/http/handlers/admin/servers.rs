@@ -133,11 +133,12 @@ async fn form_options() -> laravel::Result<(Vec<Value>, Vec<Value>, Vec<Value>, 
 }
 
 /// The tabs of a server's record page.
-const SERVER_TABS: [&str; 7] = [
+const SERVER_TABS: [&str; 8] = [
     "overview",
     "settings",
     "allocations",
     "startup",
+    "mounts",
     "history",
     "transfer",
     "danger",
@@ -155,6 +156,7 @@ pub async fn show(server: Server, Query(query): Query<super::RecordTab>) -> lara
     let databases = database_counts(&[server.id]).await?;
     let (users, nodes, allocations, cargo) = form_options().await?;
     let history = history(&server).await?;
+    let mounts = mount_options(&server).await?;
     // When the current install started: the latest install report, while still installing.
     let installing_since = if matches!(server.status.as_str(), "installing" | "pending") {
         history
@@ -184,10 +186,40 @@ pub async fn show(server: Server, Query(query): Query<super::RecordTab>) -> lara
             nodes => nodes,
             allocations => allocations,
             cargo => cargo,
+            mounts => mounts,
             tab => super::record_tab(query.tab.as_deref(), &SERVER_TABS),
         },
     )
     .into_response())
+}
+
+/// Every mount, with whether it is attached to `server`.
+async fn mount_options(server: &Server) -> laravel::Result<Vec<Value>> {
+    let attached: Vec<i64> = server
+        .mounts()
+        .query()
+        .get()
+        .await?
+        .into_iter()
+        .map(|mount| mount.id)
+        .collect();
+    Ok(crate::models::Mount::query()
+        .order_by(crate::models::Mount::name.asc())
+        .get()
+        .await?
+        .into_iter()
+        .map(|mount| {
+            json!({
+                "id": mount.id,
+                "name": mount.name,
+                "description": mount.description,
+                "source": mount.source,
+                "target": mount.target,
+                "read_only": mount.read_only,
+                "attached": attached.contains(&mount.id),
+            })
+        })
+        .collect())
 }
 
 /// The server's lifecycle events, newest first, with who caused each.
@@ -391,6 +423,8 @@ fn resource(server: &Server, transfer: Option<&Value>, databases_count: u64) -> 
         "allocations": server_allocations(server),
         "cargo": { "id": cargo.id, "name": cargo.name },
         "cpu_limit": server.cpu_limit,
+        "cpu_pinning": server.cpu_pinning,
+        "io_weight": server.io_weight,
         "created_at": iso8601_opt(server.created_at.as_ref()),
         "disk_mib": server.disk_mib,
         "backup_limit": server.backup_limit,
@@ -476,6 +510,10 @@ pub struct StoreServer {
     #[validate(min_value(0))]
     database_limit: Option<i64>,
     skip_install_script: Option<bool>,
+    #[validate(max_length(255))]
+    cpu_pinning: Option<String>,
+    #[validate(min_value(10).message("The IO weight must be between 10 and 1000."), max_value(1000).message("The IO weight must be between 10 and 1000."))]
+    io_weight: Option<i64>,
     docker_image: Option<String>,
     variables: Option<Value>,
 }
@@ -514,6 +552,18 @@ pub async fn store(user: Authenticated<User>, Valid(input): Valid<StoreServer>) 
     }
 
     let variables = server_variables::overrides(&cargo, &variable_map(input.variables.as_ref()).unwrap_or_default());
+    if let Some(pinning) = input
+        .cpu_pinning
+        .as_deref()
+        .map(str::trim)
+        .filter(|pinning| !pinning.is_empty())
+        && !server_management::is_valid_cpuset(pinning)
+    {
+        return Err(crate::http::handlers::invalid(
+            "cpu_pinning",
+            "Enter CPU numbers and ranges separated by commas, such as 0-3,6.",
+        ));
+    }
     let fields = ServerFields {
         name: input.name,
         user_id: input.user_id,
@@ -527,6 +577,8 @@ pub async fn store(user: Authenticated<User>, Valid(input): Valid<StoreServer>) 
         allocation_limit: input.allocation_limit,
         database_limit: input.database_limit,
         skip_install_script: input.skip_install_script,
+        cpu_pinning: input.cpu_pinning.clone(),
+        io_weight: input.io_weight,
     };
     let (server, synced) = server_management::create(fields, input.docker_image, variables).await?;
     let message = if server.skip_install_script {
@@ -588,6 +640,10 @@ pub struct UpdateServer {
     #[validate(min_value(0))]
     database_limit: Option<i64>,
     skip_install_script: Option<bool>,
+    #[validate(max_length(255))]
+    cpu_pinning: Option<String>,
+    #[validate(min_value(10).message("The IO weight must be between 10 and 1000."), max_value(1000).message("The IO weight must be between 10 and 1000."))]
+    io_weight: Option<i64>,
 }
 
 pub async fn update(server: Server, Valid(input): Valid<UpdateServer>) -> laravel::Result<Redirect> {
@@ -602,6 +658,18 @@ pub async fn update(server: Server, Valid(input): Valid<UpdateServer>) -> larave
         return Err(errors.into());
     }
 
+    if let Some(pinning) = input
+        .cpu_pinning
+        .as_deref()
+        .map(str::trim)
+        .filter(|pinning| !pinning.is_empty())
+        && !server_management::is_valid_cpuset(pinning)
+    {
+        return Err(crate::http::handlers::invalid(
+            "cpu_pinning",
+            "Enter CPU numbers and ranges separated by commas, such as 0-3,6.",
+        ));
+    }
     let fields = ServerFields {
         name: input.name,
         user_id: input.user_id,
@@ -615,6 +683,8 @@ pub async fn update(server: Server, Valid(input): Valid<UpdateServer>) -> larave
         allocation_limit: input.allocation_limit,
         database_limit: input.database_limit,
         skip_install_script: input.skip_install_script,
+        cpu_pinning: input.cpu_pinning.clone(),
+        io_weight: input.io_weight,
     };
     let updated = server_management::update(&server, fields).await?;
     if updated.revoked_subusers > 0 {
