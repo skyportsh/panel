@@ -514,6 +514,13 @@ async fn telemetry_follows_the_stored_setting_without_an_override(app: Applicati
         .acting_as(&admin)
         .await
         .assert_inertia()
+        .equals("settings.telemetry_enabled", false);
+
+    app_settings::set_telemetry_enabled(true).await?;
+    app.get("/admin/settings")
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
         .equals("settings.telemetry_enabled", true);
 
     app_settings::set_telemetry_enabled(false).await?;

@@ -7,7 +7,7 @@ mod api_support;
 mod client_support;
 
 use api_support::*;
-use app::models::{ApiKey, Location, Node, Server, ServerUser, User};
+use app::models::{ApiKey, Location, Node, Passkey, Server, ServerUser, User};
 use app::testing::{DAEMON_TOKEN, admin, daemon_url, enrolled_node, fake_daemon, user};
 use laravel::db;
 use laravel::http::client;
@@ -504,6 +504,11 @@ async fn email_and_password_changes_need_root_manage_passwords(app: Application)
     })
     .await?;
     app::services::user_sessions::rotate_remember_token(victim.id).await?;
+    let victim_id = victim.id;
+    Passkey::factory()
+        .state(move |passkey, _| passkey.user_id(victim_id))
+        .create()
+        .await?;
     let remember_before = User::find_or_fail(victim.id).await?.remember_token;
     insert_session("victim-session-1", victim.id).await?;
     let (_, manager) = application_key(&admin, &["admin.users.*"]).await?;
@@ -563,6 +568,10 @@ async fn email_and_password_changes_need_root_manage_passwords(app: Application)
     let changed = User::find_or_fail(victim.id).await?;
     assert!(app::support::hashing::verify_password("AnotherStrong!Pass9", changed.password.as_str()).await);
     assert_eq!(session_count(victim.id).await?, 0);
+    assert_eq!(
+        Passkey::query().filter(Passkey::user_id.eq(victim.id)).count().await?,
+        0
+    );
 
     // Even root keys can't change an administrator's email or password.
     let (_, full_root) = application_key(
@@ -571,7 +580,7 @@ async fn email_and_password_changes_need_root_manage_passwords(app: Application)
     )
     .await?;
     let target_admin = User::factory().admin().create().await?;
-    let detail = "Administrator email addresses and passwords can only be changed by that administrator from their account settings.";
+    let detail = "Administrator email addresses and passwords, including former administrators', can only be changed by that user from their account settings.";
     app.patch(app_api(&format!("/users/{}", target_admin.id)))
         .token(&full_root)
         .json(json!({ "email": "attacker-admin@example.com" }))
@@ -592,6 +601,30 @@ async fn email_and_password_changes_need_root_manage_passwords(app: Application)
         .assert_forbidden();
     assert_eq!(User::find_or_fail(target_admin.id).await?.email, target_admin.email);
     assert_eq!(User::find_or_fail(admin.id).await?.email, admin.email);
+
+    // Taking the admin rights away first doesn't open the account up.
+    app.patch(app_api(&format!("/users/{}", target_admin.id)))
+        .token(&full_root)
+        .json(json!({ "is_admin": false }))
+        .await
+        .assert_ok()
+        .assert_json_path("attributes.is_admin", false);
+    assert!(User::find_or_fail(target_admin.id).await?.admin_revoked_at.is_some());
+    for (field, body) in [
+        ("email", json!({ "email": "attacker-former@example.com" })),
+        ("password", json!({ "password": "AttackerPass123!x" })),
+    ] {
+        app.patch(app_api(&format!("/users/{}", target_admin.id)))
+            .token(&full_root)
+            .json(body)
+            .await
+            .assert_forbidden()
+            .assert_json_path("errors.0.source.field", field)
+            .assert_json_path("errors.0.detail", detail);
+    }
+    let former = User::find_or_fail(target_admin.id).await?;
+    assert_eq!(former.email, target_admin.email);
+    assert_eq!(former.password.as_str(), target_admin.password.as_str());
 
     Ok(())
 }

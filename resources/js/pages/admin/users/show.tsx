@@ -38,6 +38,7 @@ type AdminUser = User & {
     suspended_at: string | null;
     two_factor_confirmed_at: string | null;
     two_factor_enabled: boolean;
+    credentials_protected: boolean;
 };
 
 type OwnedServer = {
@@ -326,10 +327,12 @@ export default function ShowUser({ user, servers, tab }: Props) {
                                                     name="email"
                                                     type="email"
                                                     defaultValue={user.email}
-                                                    disabled={user.is_admin}
+                                                    disabled={
+                                                        user.credentials_protected
+                                                    }
                                                     required
                                                 />
-                                                {user.is_admin && (
+                                                {user.credentials_protected && (
                                                     <input
                                                         type="hidden"
                                                         name="email"
@@ -339,11 +342,11 @@ export default function ShowUser({ user, servers, tab }: Props) {
                                                 <InputError
                                                     message={errors.email}
                                                 />
-                                                {user.is_admin && (
+                                                {user.credentials_protected && (
                                                     <p className="text-xs text-muted-foreground">
-                                                        Administrators change
-                                                        their own email from
-                                                        their profile.
+                                                        {user.is_admin
+                                                            ? 'Administrators change their own email from their profile.'
+                                                            : 'Former administrators change their own email from their profile.'}
                                                     </p>
                                                 )}
                                             </div>
@@ -363,58 +366,75 @@ export default function ShowUser({ user, servers, tab }: Props) {
 
                             <RecordSection
                                 title="Password"
-                                description="Set a new password. The user is signed out of every device."
+                                description={
+                                    user.credentials_protected
+                                        ? 'Only this user can change their password.'
+                                        : 'Set a new password. The user is signed out of every device and their passkeys are removed.'
+                                }
                             >
-                                <Form
-                                    {...updatePassword.form(user.id)}
-                                    options={{ preserveScroll: true }}
-                                    resetOnSuccess
-                                    onSuccess={() =>
-                                        toast.success('Password updated')
-                                    }
-                                    className="space-y-4"
-                                >
-                                    {({ errors, processing }) => (
-                                        <>
-                                            <div className="grid gap-2">
-                                                <Label htmlFor="password">
-                                                    New password
-                                                </Label>
-                                                <Input
-                                                    id="password"
-                                                    name="password"
-                                                    type="password"
-                                                    autoComplete="new-password"
-                                                    required
-                                                />
-                                                <InputError
-                                                    message={errors.password}
-                                                />
-                                            </div>
-                                            <div className="grid gap-2">
-                                                <Label htmlFor="password_confirmation">
-                                                    Confirm password
-                                                </Label>
-                                                <Input
-                                                    id="password_confirmation"
-                                                    name="password_confirmation"
-                                                    type="password"
-                                                    autoComplete="new-password"
-                                                    required
-                                                />
-                                            </div>
-                                            <div className="flex justify-end">
-                                                <Button
-                                                    type="submit"
-                                                    disabled={processing}
-                                                >
-                                                    {processing && <Spinner />}
-                                                    Set password
-                                                </Button>
-                                            </div>
-                                        </>
-                                    )}
-                                </Form>
+                                {user.credentials_protected ? (
+                                    <p className="text-sm text-muted-foreground">
+                                        {user.is_admin
+                                            ? 'Administrators'
+                                            : 'Former administrators'}{' '}
+                                        change it from their profile.
+                                    </p>
+                                ) : (
+                                    <Form
+                                        {...updatePassword.form(user.id)}
+                                        options={{ preserveScroll: true }}
+                                        resetOnSuccess
+                                        onSuccess={() =>
+                                            toast.success('Password updated')
+                                        }
+                                        className="space-y-4"
+                                    >
+                                        {({ errors, processing }) => (
+                                            <>
+                                                <div className="grid gap-2">
+                                                    <Label htmlFor="password">
+                                                        New password
+                                                    </Label>
+                                                    <Input
+                                                        id="password"
+                                                        name="password"
+                                                        type="password"
+                                                        autoComplete="new-password"
+                                                        required
+                                                    />
+                                                    <InputError
+                                                        message={
+                                                            errors.password
+                                                        }
+                                                    />
+                                                </div>
+                                                <div className="grid gap-2">
+                                                    <Label htmlFor="password_confirmation">
+                                                        Confirm password
+                                                    </Label>
+                                                    <Input
+                                                        id="password_confirmation"
+                                                        name="password_confirmation"
+                                                        type="password"
+                                                        autoComplete="new-password"
+                                                        required
+                                                    />
+                                                </div>
+                                                <div className="flex justify-end">
+                                                    <Button
+                                                        type="submit"
+                                                        disabled={processing}
+                                                    >
+                                                        {processing && (
+                                                            <Spinner />
+                                                        )}
+                                                        Set password
+                                                    </Button>
+                                                </div>
+                                            </>
+                                        )}
+                                    </Form>
+                                )}
                             </RecordSection>
 
                             <RecordSection title="Access">

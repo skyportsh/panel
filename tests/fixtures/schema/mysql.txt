@@ -465,6 +465,7 @@ sessions.user_id bigint(20) unsigned null=YES default=NULL extra= collation=-
 users index PRIMARY unique=1 cols=id
 users index users_email_unique unique=1 cols=email
 users table engine=InnoDB collation=utf8mb4_unicode_ci
+users.admin_revoked_at timestamp null=YES default=NULL extra= collation=-
 users.created_at timestamp null=YES default=NULL extra= collation=-
 users.email varchar(255) null=NO default=NULL extra= collation=utf8mb4_unicode_ci
 users.email_verified_at timestamp null=YES default=NULL extra= collation=-

@@ -202,9 +202,9 @@ impl AppSettings {
     }
 
     /// Whether telemetry is on: `SKYPORT_TELEMETRY_ENABLED` wins when set, then the stored
-    /// setting, which defaults to on.
+    /// setting. Telemetry is opt-in, so it is off until an administrator turns it on.
     pub fn telemetry_enabled(&self, env_override: Option<bool>) -> bool {
-        env_override.unwrap_or_else(|| self.value(TELEMETRY_ENABLED_KEY).is_none_or(|value| value == "1"))
+        env_override.unwrap_or_else(|| self.value(TELEMETRY_ENABLED_KEY) == Some("1"))
     }
 
     /// The URL the depot index is fetched from.
@@ -734,7 +734,7 @@ mod tests {
         assert_eq!(defaults.announcement_type(), "information");
         assert!(!defaults.announcement_dismissable());
         assert_eq!(defaults.announcement_icon(), "megaphone");
-        assert!(defaults.telemetry_enabled(None));
+        assert!(!defaults.telemetry_enabled(None));
         assert!(!defaults.allocations_enabled());
         assert_eq!(defaults.layout(), LAYOUT_SIDEBAR);
         assert_eq!(defaults.allocations_limit(), 0);

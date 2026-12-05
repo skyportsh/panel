@@ -504,6 +504,7 @@ users index UNIQUE btree (email) name=users_email_unique
 users index UNIQUE btree (id) name=users_pkey
 users users_email_unique UNIQUE (email)
 users users_pkey PRIMARY KEY (id)
+users.admin_revoked_at timestamp without time zone null=YES default=NULL
 users.created_at timestamp without time zone null=YES default=NULL
 users.email character varying(255) null=NO default=NULL
 users.email_verified_at timestamp without time zone null=YES default=NULL

@@ -105,6 +105,7 @@ pub async fn show(target: User, Query(query): Query<RecordTab>) -> laravel::Resu
 
     let mut user = admin_user(&target);
     user["two_factor_enabled"] = json!(target.has_enabled_two_factor());
+    user["credentials_protected"] = json!(target.has_protected_credentials());
 
     Ok(inertia::render(
         "admin/users/show",
@@ -180,11 +181,11 @@ pub async fn update(
     let email = input.email.trim().to_owned();
     let email_changed = email != target.email.to_lowercase();
 
-    if target.is_admin && email_changed {
+    if target.has_protected_credentials() && email_changed {
         let message = if target.id == acting.id {
             "Change your own email address from your profile settings."
         } else {
-            "You cannot change another administrator's email address."
+            "You cannot change the email address of another administrator or former administrator."
         };
         return Err(crate::http::handlers::invalid("email", message));
     }
@@ -218,15 +219,33 @@ pub struct UpdateUserPassword {
     password: Password,
 }
 
-/// Sets a new password for the user and signs every one of their sessions out.
-pub async fn update_password(mut target: User, Valid(input): Valid<UpdateUserPassword>) -> laravel::Result<Redirect> {
+/// Sets a new password for the user, signs every one of their sessions out and removes their
+/// passkeys.
+/// An administrator's or former administrator's password can only be changed by that user.
+pub async fn update_password(
+    acting: Authenticated<User>,
+    mut target: User,
+    Valid(input): Valid<UpdateUserPassword>,
+) -> laravel::Result<Redirect> {
+    if target.has_protected_credentials() {
+        let message = if target.id == acting.id {
+            "Change your own password from your profile settings."
+        } else {
+            "You cannot set the password of another administrator or former administrator."
+        };
+        return Err(crate::http::handlers::invalid("password", message));
+    }
+
     update!(target {
         password: input.password
     })
     .await?;
     user_sessions::revoke_all(target.id, None).await?;
+    crate::services::passkeys::remove_all(target.id).await?;
 
-    Ok(success("Password updated. The user has been signed out everywhere."))
+    Ok(success(
+        "Password updated. The user has been signed out everywhere and their passkeys were removed.",
+    ))
 }
 
 #[laravel::input]
@@ -255,6 +274,12 @@ pub async fn update_role(
         is_admin: input.is_admin
     })
     .await?;
+    if !input.is_admin {
+        update!(target {
+            admin_revoked_at: laravel::now().timestamp()
+        })
+        .await?;
+    }
     user_sessions::revoke_all(target.id, None).await?;
 
     Ok(success(if input.is_admin {

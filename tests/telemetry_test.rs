@@ -488,12 +488,24 @@ async fn the_command_respects_the_environment_opt_out_over_the_admin_setting(app
     Ok(())
 }
 
-/// Without `SKYPORT_TELEMETRY_ENABLED` the admin setting decides, and it defaults to on.
+/// Without `SKYPORT_TELEMETRY_ENABLED` the admin setting decides. Telemetry is opt-in: it is off
+/// until an administrator, or the installer through `telemetry:set on`, turns it on.
 #[laravel::test]
 async fn the_admin_setting_decides_without_an_environment_override(app: Application) -> laravel::Result<()> {
     let http = nothing_allowed();
     let telemetry = Telemetry::current().with_endpoint(ENDPOINT);
+    assert!(!telemetry.is_enabled().await, "telemetry is off by default");
+    app.command("telemetry:report --event=install")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Telemetry is disabled — skipping.");
+
+    app.command("telemetry:set on").await.assert_successful();
     assert!(telemetry.is_enabled().await);
+    app.command("telemetry:set off").await.assert_successful();
+    assert!(!telemetry.is_enabled().await);
+    app.command("telemetry:set maybe").await.assert_failed();
+    assert!(!telemetry.is_enabled().await);
 
     app_settings::set_telemetry_enabled(false).await?;
     assert!(!telemetry.is_enabled().await);
