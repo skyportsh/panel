@@ -52,6 +52,56 @@ pub fn overrides(cargo: &Cargo, values: &Map<String, Value>) -> Map<String, Valu
     overrides
 }
 
+/// A definition's flag (`user_viewable`, `user_editable`), stored as a bool or PHP-style.
+fn flag(variable: &Value, key: &str) -> bool {
+    variable
+        .get(key)
+        .is_some_and(crate::services::cargo_definitions::php_bool)
+}
+
+fn text(variable: &Value, key: &str) -> String {
+    variable
+        .get(key)
+        .map(|value| php_string(value).unwrap_or_default())
+        .unwrap_or_default()
+}
+
+/// The variables a server's users may see, with the server's current values: those the cargo
+/// marks `user_viewable`. Editing also needs `user_editable`.
+pub fn for_users(cargo: &Cargo, values: Option<&Value>) -> Vec<Value> {
+    let values = match values {
+        Some(Value::Object(values)) => Some(values),
+        _ => None,
+    };
+    definitions(cargo)
+        .into_iter()
+        .filter(|(_, variable)| flag(variable, "user_viewable"))
+        .map(|(key, variable)| {
+            let default = text(variable, "default_value");
+            let value = values
+                .and_then(|values| values.get(&key))
+                .map(|value| php_string(value).unwrap_or_default())
+                .unwrap_or_else(|| default.clone());
+            serde_json::json!({
+                "env_variable": key,
+                "name": text(variable, "name"),
+                "description": text(variable, "description"),
+                "default_value": default,
+                "value": value,
+                "rules": text(variable, "rules"),
+                "editable": flag(variable, "user_editable"),
+            })
+        })
+        .collect()
+}
+
+/// Whether users may change the variable `key`: the cargo marks it both viewable and editable.
+pub fn user_may_edit(cargo: &Cargo, key: &str) -> bool {
+    definitions(cargo)
+        .into_iter()
+        .any(|(name, variable)| name == key && flag(variable, "user_viewable") && flag(variable, "user_editable"))
+}
+
 /// Validates the submitted `variables` against the cargo's rules, adding failures to `errors`
 /// under `variables.{KEY}` (or `variables` when it isn't an array).
 pub fn validate(cargo: &Cargo, variables: Option<&Value>, errors: &mut laravel::validation::InvalidInput) {

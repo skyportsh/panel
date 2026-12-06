@@ -27,6 +27,7 @@ pub fn permission_for_power_signal(signal: &str) -> Option<&'static str> {
         server_power_state::STOP => Some("control.stop"),
         server_power_state::RESTART => Some("control.restart"),
         server_power_state::KILL => Some("control.kill"),
+        server_power_state::REINSTALL => Some("control.reinstall"),
         _ => None,
     }
 }
@@ -174,31 +175,27 @@ pub async fn may(auth: &ApiAuth, server: &Server, permission: &str) -> laravel::
     has_effective_server_permission(auth, server, permission).await
 }
 
-/// `authorizeClientServerOwnerOrAdmin('control.reinstall')`.
-fn may_reinstall(auth: &ApiAuth, server: &Server) -> bool {
-    (auth.user.is_admin || auth.user.id == server.user_id)
-        && auth.key.allows_server(server.id)
-        && auth.key.has_permission("control.reinstall")
-}
-
-/// `StoreServerPowerRequest::authorize`: a reinstall needs the owner or an admin, a known signal
-/// its permission, and anything else (an invalid signal) any power permission, so a caller who
-/// can't use the server gets a `403` and never a `422`.
+/// `StoreServerPowerRequest::authorize`: a known signal needs its permission (a reinstall
+/// `control.reinstall`), and anything else (an invalid signal) any power permission, so a caller
+/// who can't use the server gets a `403` and never a `422`.
 async fn authorize_power(auth: &ApiAuth, server: &Server, signal: Option<&Value>) -> laravel::Result<bool> {
     let signal = signal.and_then(Value::as_str);
-    if signal == Some(server_power_state::REINSTALL) {
-        return Ok(may_reinstall(auth, server));
-    }
     if let Some(permission) = signal.and_then(permission_for_power_signal) {
         return may(auth, server, permission).await;
     }
-    for permission in ["control.start", "control.stop", "control.restart", "control.kill"] {
+    for permission in [
+        "control.start",
+        "control.stop",
+        "control.restart",
+        "control.kill",
+        "control.reinstall",
+    ] {
         if may(auth, server, permission).await? {
             return Ok(true);
         }
     }
 
-    Ok(may_reinstall(auth, server))
+    Ok(false)
 }
 
 /// `POST /api/v1/client/servers/{server}/power`: sends `signal` to the daemon. A reinstall is
@@ -273,6 +270,7 @@ mod tests {
         assert_eq!(permission_for_power_signal("stop"), Some("control.stop"));
         assert_eq!(permission_for_power_signal("restart"), Some("control.restart"));
         assert_eq!(permission_for_power_signal("kill"), Some("control.kill"));
-        assert_eq!(permission_for_power_signal("reinstall"), None);
+        assert_eq!(permission_for_power_signal("reinstall"), Some("control.reinstall"));
+        assert_eq!(permission_for_power_signal("explode"), None);
     }
 }

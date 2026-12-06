@@ -1,10 +1,20 @@
-import { Head, useForm, usePage } from '@inertiajs/react';
+import { Head, router, useForm, usePage } from '@inertiajs/react';
 import {
     show,
     updateGeneral,
     updateStartup,
 } from '@/actions/App/Http/Controllers/Client/ServerSettingsController';
 import InputError from '@/components/input-error';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import Heading from '@/components/heading';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -28,10 +38,23 @@ import {
 import AppLayout from '@/layouts/app-layout';
 import { hasServerPermission } from '@/lib/server-permissions';
 import { home } from '@/routes';
-import { console as serverConsole } from '@/routes/client/servers';
+import {
+    power as powerServer,
+    console as serverConsole,
+} from '@/routes/client/servers';
 import type { BreadcrumbItem } from '@/types';
 import { Copy } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
+
+type StartupVariable = {
+    env_variable: string;
+    name: string;
+    description: string;
+    default_value: string;
+    value: string;
+    rules: string;
+    editable: boolean;
+};
 
 type DockerImageOption = {
     image: string;
@@ -48,6 +71,7 @@ type Props = {
         docker_image: string | null;
         startup_command: string;
         startup_command_override: string | null;
+        variables: StartupVariable[];
         docker_image_override: string | null;
         effective_docker_image: string | null;
         effective_docker_image_label: string | null;
@@ -67,6 +91,7 @@ type GeneralFormData = {
 
 type StartupFormData = {
     docker_image: string;
+    variables: Record<string, string>;
 };
 
 const pageTabs: Tab[] = [
@@ -74,6 +99,14 @@ const pageTabs: Tab[] = [
     { id: 'startup', label: 'Startup' },
     { id: 'sftp', label: 'SFTP' },
 ];
+
+function csrfToken(): string {
+    return (
+        document
+            .querySelector('meta[name="csrf-token"]')
+            ?.getAttribute('content') ?? ''
+    );
+}
 
 function SettingsPanel({ children }: { children: React.ReactNode }) {
     return (
@@ -92,6 +125,9 @@ export default function ServerSettings({ server }: Props) {
         serverAccess,
         'settings.startup',
     );
+    const canReinstall = hasServerPermission(serverAccess, 'control.reinstall');
+    const [confirmingReinstall, setConfirmingReinstall] = useState(false);
+    const [reinstalling, setReinstalling] = useState(false);
     const [tab, setTab] = useState<Tab['id']>('general');
     const minimumMs = 500;
     const generalSubmitStart = useRef(0);
@@ -104,6 +140,11 @@ export default function ServerSettings({ server }: Props) {
     const startupForm = useForm<StartupFormData>({
         docker_image:
             server.docker_image ?? server.effective_docker_image ?? '',
+        variables: Object.fromEntries(
+            server.variables
+                .filter((variable) => variable.editable)
+                .map((variable) => [variable.env_variable, variable.value]),
+        ),
     });
     const dockerImageOptions = server.cargo.docker_images;
     const selectedDockerImage = useMemo(
@@ -131,8 +172,46 @@ export default function ServerSettings({ server }: Props) {
         server.status === 'offline' ||
         server.status === 'install_failed' ||
         server.status === 'pending'
-            ? 'Choose which Docker image should be used the next time this server starts.'
-            : 'Choose which Docker image should be used the next time this server restarts.';
+            ? 'Changes apply the next time this server starts.'
+            : 'Changes apply the next time this server restarts.';
+
+    const reinstall = async () => {
+        setReinstalling(true);
+
+        try {
+            const response = await fetch(powerServer.url(server.id), {
+                method: 'POST',
+                headers: {
+                    Accept: 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken(),
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: JSON.stringify({ signal: 'reinstall' }),
+            });
+            const payload = (await response.json().catch(() => null)) as {
+                message?: string;
+            } | null;
+
+            if (!response.ok) {
+                throw new Error(
+                    payload?.message || 'The reinstall could not be started.',
+                );
+            }
+
+            setConfirmingReinstall(false);
+            toast.success('Reinstall started.');
+            router.visit(serverConsole(server.id));
+        } catch (error) {
+            toast.error(
+                error instanceof Error
+                    ? error.message
+                    : 'The reinstall could not be started.',
+            );
+        } finally {
+            setReinstalling(false);
+        }
+    };
 
     const submitGeneral = (event: React.FormEvent<HTMLFormElement>) => {
         event.preventDefault();
@@ -264,6 +343,24 @@ export default function ServerSettings({ server }: Props) {
                         </form>
                     ) : null}
 
+                    {tab === 'general' && canReinstall ? (
+                        <SettingsPanel>
+                            <Heading
+                                variant="small"
+                                title="Reinstall server"
+                                description="Stops the server, deletes all of its files and runs the install script again. Take a backup first if you want to keep anything."
+                            />
+                            <div className="mt-6">
+                                <Button
+                                    variant="destructive"
+                                    onClick={() => setConfirmingReinstall(true)}
+                                >
+                                    Reinstall server
+                                </Button>
+                            </div>
+                        </SettingsPanel>
+                    ) : null}
+
                     {tab === 'startup' ? (
                         <form onSubmit={submitStartup}>
                             <SettingsPanel>
@@ -281,7 +378,8 @@ export default function ServerSettings({ server }: Props) {
                                         </code>
                                         {server.startup_command_override && (
                                             <p className="text-xs text-amber-500">
-                                                This command was manually set by an administrator.
+                                                This command was manually set by
+                                                an administrator.
                                             </p>
                                         )}
                                     </div>
@@ -292,8 +390,13 @@ export default function ServerSettings({ server }: Props) {
                                         </Label>
                                         {server.docker_image_override && (
                                             <p className="text-xs text-amber-500">
-                                                The Docker image has been locked by an administrator to:{' '}
-                                                <code className="font-medium">{server.docker_image_override}</code>
+                                                The Docker image has been locked
+                                                by an administrator to:{' '}
+                                                <code className="font-medium">
+                                                    {
+                                                        server.docker_image_override
+                                                    }
+                                                </code>
                                             </p>
                                         )}
                                         <Select
@@ -363,6 +466,75 @@ export default function ServerSettings({ server }: Props) {
                                         />
                                     </div>
 
+                                    {server.variables.map((variable) => (
+                                        <div
+                                            key={variable.env_variable}
+                                            className="grid gap-2"
+                                        >
+                                            <Label
+                                                htmlFor={`variable-${variable.env_variable}`}
+                                            >
+                                                {variable.name ||
+                                                    variable.env_variable}
+                                            </Label>
+                                            <Input
+                                                id={`variable-${variable.env_variable}`}
+                                                value={
+                                                    variable.editable
+                                                        ? (startupForm.data
+                                                              .variables[
+                                                              variable
+                                                                  .env_variable
+                                                          ] ?? '')
+                                                        : variable.value
+                                                }
+                                                onChange={(event) =>
+                                                    startupForm.setData(
+                                                        'variables',
+                                                        {
+                                                            ...startupForm.data
+                                                                .variables,
+                                                            [variable.env_variable]:
+                                                                event.target
+                                                                    .value,
+                                                        },
+                                                    )
+                                                }
+                                                placeholder={
+                                                    variable.default_value
+                                                }
+                                                disabled={
+                                                    !canChangeStartup ||
+                                                    !variable.editable
+                                                }
+                                                className="font-mono"
+                                            />
+                                            <p className="text-xs text-muted-foreground">
+                                                {variable.description
+                                                    ? `${variable.description} `
+                                                    : ''}
+                                                <code>
+                                                    {variable.env_variable}
+                                                </code>
+                                                {variable.editable
+                                                    ? ''
+                                                    : ' · Read only'}
+                                            </p>
+                                            <InputError
+                                                message={
+                                                    (
+                                                        startupForm.errors as Record<
+                                                            string,
+                                                            string | undefined
+                                                        >
+                                                    )[
+                                                        `variables.${variable.env_variable}`
+                                                    ]
+                                                }
+                                            />
+                                        </div>
+                                    ))}
+
                                     {canChangeStartup ? (
                                         <div className="flex items-center gap-4">
                                             <Button
@@ -386,11 +558,44 @@ export default function ServerSettings({ server }: Props) {
                         </form>
                     ) : null}
 
-                    {tab === 'sftp' ? (
-                        <SftpTab server={server} />
-                    ) : null}
+                    {tab === 'sftp' ? <SftpTab server={server} /> : null}
                 </div>
             </div>
+
+            <AlertDialog
+                open={confirmingReinstall}
+                onOpenChange={(open) => {
+                    if (!open && !reinstalling) {
+                        setConfirmingReinstall(false);
+                    }
+                }}
+            >
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>{`Reinstall ${server.name}?`}</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            All of this server's files are deleted and its
+                            install script runs again. This can't be undone, so
+                            take a backup first if you want to keep anything.
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel disabled={reinstalling}>
+                            Cancel
+                        </AlertDialogCancel>
+                        <AlertDialogAction
+                            disabled={reinstalling}
+                            onClick={(event) => {
+                                event.preventDefault();
+                                void reinstall();
+                            }}
+                        >
+                            {reinstalling && <Spinner />}
+                            Reinstall server
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </AppLayout>
     );
 }
@@ -401,13 +606,7 @@ function copyToClipboard(text: string) {
     });
 }
 
-function SftpDetailRow({
-    label,
-    value,
-}: {
-    label: string;
-    value: string;
-}) {
+function SftpDetailRow({ label, value }: { label: string; value: string }) {
     return (
         <div className="flex items-center justify-between rounded-md bg-muted/20 px-4 py-3">
             <div>
@@ -433,11 +632,7 @@ function SftpDetailRow({
     );
 }
 
-function SftpTab({
-    server,
-}: {
-    server: Props['server'];
-}) {
+function SftpTab({ server }: { server: Props['server'] }) {
     const page = usePage();
     const userEmail = (page.props as { auth: { user: { email: string } } }).auth
         .user.email;
@@ -461,9 +656,7 @@ function SftpTab({
             </SettingsPanel>
 
             <div className="flex items-center gap-3">
-                <Button
-                    onClick={() => window.open(sftpUrl, '_self')}
-                >
+                <Button onClick={() => window.open(sftpUrl, '_self')}>
                     Open in SFTP client
                 </Button>
                 <Button

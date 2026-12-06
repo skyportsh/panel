@@ -281,6 +281,12 @@ async fn subusers_need_the_permission_of_each_power_signal(app: Application) -> 
     let admin = app::testing::admin().await?;
     post(&admin, "reinstall").await.assert_ok();
 
+    // Reinstalling is its own permission, which the legacy `power` umbrella never granted.
+    let reinstaller = subuser(&f, &["control.reinstall"]).await?;
+    post(&reinstaller, "reinstall").await.assert_ok();
+    post(&reinstaller, "start").await.assert_status(403);
+    post(&reinstaller, "explode").await.assert_status(422);
+
     Ok(())
 }
 

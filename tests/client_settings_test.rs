@@ -161,7 +161,7 @@ async fn server_owner_can_queue_a_new_docker_image_for_the_next_restart(app: App
         .assert_redirect()
         .assert_session_has(
             "success",
-            "Startup settings updated. The new Docker image is queued for the next restart.",
+            "Startup settings updated. They apply the next time the server starts.",
         );
 
     assert_eq!(
@@ -184,10 +184,7 @@ async fn running_servers_are_told_to_restart_for_a_new_image(app: Application) -
         .acting_as(&f.owner)
         .json(json!({ "docker_image": "ghcr.io/java:21" }))
         .await
-        .assert_session_has(
-            "success",
-            "Startup settings updated. Restart the server to rebuild it with the new Docker image.",
-        );
+        .assert_session_has("success", "Startup settings updated. Restart the server to apply them.");
 
     Ok(())
 }
@@ -213,6 +210,153 @@ async fn startup_settings_reject_docker_images_outside_the_cargo_definition(app:
         .assert_status(422)
         .assert_json_path("errors.docker_image.0", "Please choose a Docker image.");
     http.assert_nothing_sent();
+
+    Ok(())
+}
+
+/// A cargo with one variable of each kind: editable, viewable only, and hidden.
+async fn cargo_with_variables(f: &Fixture) -> laravel::Result<()> {
+    let mut cargo = f.cargo.clone();
+    update!(cargo {
+        variables: Some(json!([
+            {
+                "name": "Server version", "description": "The version to run.",
+                "env_variable": "MC_VERSION", "default_value": "latest",
+                "user_viewable": true, "user_editable": true,
+                "rules": "required|string|max:20", "field_type": "text",
+            },
+            {
+                "name": "Build", "description": "", "env_variable": "BUILD",
+                "default_value": "1", "user_viewable": true, "user_editable": false,
+                "rules": "required|string", "field_type": "text",
+            },
+            {
+                "name": "License key", "description": "", "env_variable": "LICENSE",
+                "default_value": "", "user_viewable": false, "user_editable": true,
+                "rules": "nullable|string", "field_type": "text",
+            },
+        ]))
+    })
+    .await?;
+    let mut server = f.server.clone();
+    update!(server {
+        variables: Some(json!({ "LICENSE": "secret-key" }))
+    })
+    .await?;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn settings_show_only_the_variables_users_may_see(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    cargo_with_variables(&f).await?;
+
+    app.get(url(&f, ""))
+        .acting_as(&f.owner)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals(
+            "server.variables",
+            json!([
+                {
+                    "env_variable": "MC_VERSION", "name": "Server version",
+                    "description": "The version to run.", "default_value": "latest",
+                    "value": "latest", "rules": "required|string|max:20", "editable": true,
+                },
+                {
+                    "env_variable": "BUILD", "name": "Build", "description": "",
+                    "default_value": "1", "value": "1", "rules": "required|string",
+                    "editable": false,
+                },
+            ]),
+        );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn users_can_change_editable_variables_and_keep_the_rest(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    cargo_with_variables(&f).await?;
+    let http = fake_daemon().with(SYNC_URL, ok());
+
+    app.patch(url(&f, "/startup"))
+        .acting_as(&f.owner)
+        .json(json!({ "docker_image": "ghcr.io/java:21", "variables": { "MC_VERSION": "1.21.4" } }))
+        .await
+        .assert_redirect()
+        .assert_session_has(
+            "success",
+            "Startup settings updated. They apply the next time the server starts.",
+        );
+
+    // The hidden value survives, and a value equal to its default isn't stored.
+    let stored = Server::find_or_fail(f.server.id).await?.variables;
+    assert_eq!(stored, Some(json!({ "LICENSE": "secret-key", "MC_VERSION": "1.21.4" })));
+    http.assert_sent(|request| is_sync_of(request, &f.server));
+
+    app.patch(url(&f, "/startup"))
+        .acting_as(&f.owner)
+        .json(json!({ "docker_image": "ghcr.io/java:21", "variables": { "MC_VERSION": "latest" } }))
+        .await
+        .assert_redirect();
+    assert_eq!(
+        Server::find_or_fail(f.server.id).await?.variables,
+        Some(json!({ "LICENSE": "secret-key" }))
+    );
+
+    // Subusers need the startup permission.
+    let renamer = subuser(&f, &["settings.read", "settings.rename"]).await?;
+    app.patch(url(&f, "/startup"))
+        .acting_as(&renamer)
+        .json(json!({ "docker_image": "ghcr.io/java:21", "variables": { "MC_VERSION": "1.20" } }))
+        .await
+        .assert_status(403);
+    let starter = subuser(&f, &["settings.read", "settings.startup"]).await?;
+    app.patch(url(&f, "/startup"))
+        .acting_as(&starter)
+        .json(json!({ "docker_image": "ghcr.io/java:21", "variables": { "MC_VERSION": "1.20" } }))
+        .await
+        .assert_redirect();
+    assert_eq!(
+        Server::find_or_fail(f.server.id).await?.variables,
+        Some(json!({ "LICENSE": "secret-key", "MC_VERSION": "1.20" }))
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn users_cannot_change_locked_hidden_or_invalid_variables(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    cargo_with_variables(&f).await?;
+    let http = fake_daemon();
+    let patch = |variables: serde_json::Value| {
+        app.patch(url(&f, "/startup"))
+            .acting_as(&f.owner)
+            .json(json!({ "docker_image": "ghcr.io/java:21", "variables": variables }))
+    };
+
+    for key in ["BUILD", "LICENSE", "NOT_A_VARIABLE"] {
+        patch(json!({ key: "2" }))
+            .await
+            .assert_status(422)
+            .assert_invalid(&[format!("variables.{key}").as_str()]);
+    }
+    patch(json!({ "MC_VERSION": "this-version-is-far-too-long" }))
+        .await
+        .assert_invalid(&["variables.MC_VERSION"]);
+    patch(json!({ "MC_VERSION": "" }))
+        .await
+        .assert_invalid(&["variables.MC_VERSION"]);
+    patch(json!("MC_VERSION=1")).await.assert_status(422);
+    http.assert_nothing_sent();
+    assert_eq!(
+        Server::find_or_fail(f.server.id).await?.variables,
+        Some(json!({ "LICENSE": "secret-key" }))
+    );
 
     Ok(())
 }
