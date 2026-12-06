@@ -45,6 +45,7 @@ pub const AVAILABLE_PERMISSIONS: &[&str] = &[
     "control.stop",
     "control.restart",
     "control.kill",
+    "control.reinstall",
     "file.read",
     "file.create",
     "file.update",
@@ -170,6 +171,7 @@ impl ServerUser {
                     { "key": "control.stop", "label": "Stop server", "description": "Gracefully stop a running server." },
                     { "key": "control.restart", "label": "Restart server", "description": "Restart the server process." },
                     { "key": "control.kill", "label": "Kill server", "description": "Forcibly terminate the server process." },
+                    { "key": "control.reinstall", "label": "Reinstall server", "description": "Delete all server files and run the install script again." },
                 ],
             },
             {
@@ -251,6 +253,7 @@ impl ServerUser {
             "stop" => Some("control.stop"),
             "restart" => Some("control.restart"),
             "kill" => Some("control.kill"),
+            "reinstall" => Some("control.reinstall"),
             _ => None,
         }
     }

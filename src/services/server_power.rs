@@ -12,7 +12,8 @@ use crate::daemon::{self, DaemonClient, DaemonError};
 use crate::models::{Server, ServerUser};
 use crate::support::time::iso8601;
 
-/// The permission the daemon checks for reinstalls; only owners and admins hold it (as `*`).
+/// The permission the daemon checks for reinstalls. Owners and admins hold it as `*`; a subuser
+/// holds it only when granted.
 pub const PERMISSION_CONTROL_REINSTALL: &str = "control.reinstall";
 
 /// PHP's `rawurlencode`: everything but letters, digits and `-_.~` is encoded.

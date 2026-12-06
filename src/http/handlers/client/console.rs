@@ -64,7 +64,7 @@ pub struct StorePower {
 }
 
 impl ValidatesRequest for StorePower {
-    /// Before validation: a reinstall needs the owner or an admin, a known signal its permission,
+    /// Before validation: a known signal needs its permission (a reinstall `control.reinstall`),
     /// anything else any power permission (so validation can explain the bad signal).
     async fn authorize(request: &Request) -> laravel::Result<bool> {
         let signal = request
@@ -73,13 +73,16 @@ impl ValidatesRequest for StorePower {
             .and_then(|input| input.signal)
             .and_then(|signal| signal.as_str().map(str::to_owned));
 
-        if signal.as_deref() == Some(REINSTALL) {
-            return server_access::request_is_owner_or_admin(request).await;
-        }
         if let Some(permission) = signal.as_deref().and_then(ServerUser::permission_for_power_signal) {
             return server_access::request_has_permission(request, permission).await;
         }
-        for permission in ["control.start", "control.stop", "control.restart", "control.kill"] {
+        for permission in [
+            "control.start",
+            "control.stop",
+            "control.restart",
+            "control.kill",
+            "control.reinstall",
+        ] {
             if server_access::request_has_permission(request, permission).await? {
                 return Ok(true);
             }
@@ -94,18 +97,10 @@ pub async fn power(
     server: Server,
     Valid(input): Valid<StorePower>,
 ) -> laravel::Result<Response> {
-    if input.signal == REINSTALL {
-        server_access::authorize_owner_or_admin(
-            &user,
-            &server,
-            "Only the server owner or an administrator can reinstall a server.",
-        )?;
-    } else {
-        let Some(permission) = ServerUser::permission_for_power_signal(&input.signal) else {
-            return Err(laravel::abort_with(403, "Unknown power signal."));
-        };
-        server_access::authorize(&user, &server, Some(permission)).await?;
-    }
+    let Some(permission) = ServerUser::permission_for_power_signal(&input.signal) else {
+        return Err(laravel::abort_with(403, "Unknown power signal."));
+    };
+    server_access::authorize(&user, &server, Some(permission)).await?;
 
     let mut details = Map::new();
     details.insert("server_id".into(), json!(server.id));

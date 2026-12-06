@@ -582,9 +582,7 @@ async fn websocket_jwt_contains_intersected_granular_key_permissions_and_never_t
 }
 
 #[laravel::test]
-async fn websocket_jwt_never_grants_reinstall_to_a_subuser_even_with_a_full_control_api_key(
-    app: Application,
-) -> laravel::Result<()> {
+async fn websocket_jwt_grants_reinstall_to_a_subuser_only_when_shared(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     let subuser = app::testing::user().await?;
     share(
@@ -702,6 +700,48 @@ async fn client_api_forbids_non_owner_subuser_from_triggering_reinstall(app: App
         .await
         .assert_ok();
     http.assert_sent(|request| request.json::<Value>().unwrap()["signal"] == "start");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn subusers_granted_control_reinstall_may_reinstall(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let http = fake_daemon().with(&server_url(&f, "/power"), json!({ "ok": true }));
+    let subuser = app::testing::user().await?;
+    share(&f.server, &subuser, &["control.console", "control.reinstall"]).await?;
+    let url = format!("/api/v1/client/servers/{}/power", f.server.id);
+
+    // The key must hold the permission too.
+    let narrow = issue(&subuser, &["control.console"], None).await?;
+    app.post(&url)
+        .token(&narrow)
+        .json(json!({ "signal": "reinstall" }))
+        .await
+        .assert_forbidden();
+    http.assert_nothing_sent();
+
+    let key = issue(&subuser, &["*"], None).await?;
+    app.post(&url)
+        .token(&key)
+        .json(json!({ "signal": "reinstall" }))
+        .await
+        .assert_ok();
+    http.assert_sent(|request| request.json::<Value>().unwrap()["signal"] == "reinstall");
+    app.post(&url)
+        .token(&key)
+        .json(json!({ "signal": "start" }))
+        .await
+        .assert_forbidden();
+
+    // The console token carries it, so the daemon accepts the reinstall too.
+    let response = app
+        .get(format!("/api/v1/client/servers/{}/websocket", f.server.id))
+        .token(&key)
+        .await;
+    response.assert_ok();
+    let claims = token_claims(response.json()["attributes"]["token"].as_str().unwrap());
+    assert_eq!(permissions_of(&claims), ["control.console", "control.reinstall"]);
 
     Ok(())
 }
