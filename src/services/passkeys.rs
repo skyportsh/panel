@@ -31,6 +31,17 @@ fn refuse(message: &str) -> laravel::Error {
     crate::http::handlers::invalid("passkey", message)
 }
 
+/// Removes every passkey of the user. Called when someone other than the signed-in user sets
+/// their password (a reset link, an administrator, an API key): whoever had access before may
+/// have registered a passkey of their own.
+pub async fn remove_all(user_id: i64) -> laravel::Result<()> {
+    laravel::db::query!("delete from passkeys where user_id = {user_id}")
+        .statement()
+        .await?;
+
+    Ok(())
+}
+
 /// `Base64Url::encode`: URL-safe base64 without padding.
 pub fn base64url_encode(bytes: &[u8]) -> String {
     general_purpose::URL_SAFE_NO_PAD.encode(bytes)

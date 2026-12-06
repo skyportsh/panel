@@ -151,10 +151,7 @@ pub async fn user_for_reset(email: &str, token: &str) -> laravel::Result<Result<
 /// passkeys are removed, and every session, remember cookie and cached API key is revoked.
 pub async fn complete_reset(user: &User) -> laravel::Result<()> {
     delete_tokens(&user.email).await?;
-    let id = user.id;
-    db::query!("delete from passkeys where user_id = {id}")
-        .statement()
-        .await?;
+    crate::services::passkeys::remove_all(user.id).await?;
     crate::services::user_sessions::revoke_all(user.id, None).await?;
 
     Ok(())

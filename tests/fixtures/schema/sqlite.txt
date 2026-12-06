@@ -419,6 +419,7 @@ user_ssh_keys.public_key text notnull=1 default=NULL pk=0
 user_ssh_keys.updated_at datetime notnull=0 default=NULL pk=0
 user_ssh_keys.user_id integer notnull=1 default=NULL pk=0
 users index users_email_unique unique=1 origin=c cols=email
+users.admin_revoked_at datetime notnull=0 default=NULL pk=0
 users.created_at datetime notnull=0 default=NULL pk=0
 users.email varchar notnull=1 default=NULL pk=0
 users.email_verified_at datetime notnull=0 default=NULL pk=0

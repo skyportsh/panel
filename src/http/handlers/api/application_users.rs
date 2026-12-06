@@ -214,9 +214,9 @@ pub async fn update(auth: ApiAuth, mut request: Request) -> laravel::Result<Resp
             "email",
         ));
     }
-    if user.is_admin && (email_changed || password.is_some()) {
+    if user.has_protected_credentials() && (email_changed || password.is_some()) {
         return Ok(denied(
-            "Administrator email addresses and passwords can only be changed by that administrator from their account settings.",
+            "Administrator email addresses and passwords, including former administrators', can only be changed by that user from their account settings.",
             if email_changed { "email" } else { "password" },
         ));
     }
@@ -240,6 +240,12 @@ pub async fn update(auth: ApiAuth, mut request: Request) -> laravel::Result<Resp
     }
     if let Some(is_admin) = input.is_admin.present() {
         update!(updated { is_admin: *is_admin }).await?;
+        if user.is_admin && !*is_admin {
+            update!(updated {
+                admin_revoked_at: laravel::now().timestamp()
+            })
+            .await?;
+        }
     }
     if email_changed {
         update!(updated {
@@ -251,6 +257,9 @@ pub async fn update(auth: ApiAuth, mut request: Request) -> laravel::Result<Resp
         user_sessions::revoke_all_for_email_change(user.id, None, &user.email).await?;
     } else if password.is_some() {
         user_sessions::revoke_all(user.id, None).await?;
+    }
+    if password.is_some() {
+        crate::services::passkeys::remove_all(user.id).await?;
     }
     api_keys::flush_cache_for_user(user.id).await?;
 

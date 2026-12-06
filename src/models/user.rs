@@ -21,6 +21,8 @@ pub struct User {
     #[serde(skip)]
     pub remember_token: Option<RememberToken>,
     pub suspended_at: Option<Timestamp>,
+    /// When the account last lost its administrator rights.
+    pub admin_revoked_at: Option<Timestamp>,
     pub two_factor_confirmed_at: Option<Timestamp>,
     #[serde(skip)]
     pub two_factor_recovery_codes: Option<String>,
@@ -42,6 +44,12 @@ pub struct User {
 }
 
 impl User {
+    /// An administrator now or before: their email address and password can only be changed by
+    /// themselves, from their account settings.
+    pub fn has_protected_credentials(&self) -> bool {
+        self.is_admin || self.admin_revoked_at.is_some()
+    }
+
     pub fn is_suspended(&self) -> bool {
         self.suspended_at.is_some()
     }

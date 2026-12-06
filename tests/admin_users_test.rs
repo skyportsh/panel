@@ -1,7 +1,7 @@
 //! Ports of `tests/Feature/Admin/UsersTest.php`: the user list, account changes, suspension,
 //! impersonation and deletion (with the owned servers removed from skyportd).
 
-use app::models::{Allocation, Node, Server, ServerUser, User};
+use app::models::{Allocation, Node, Passkey, Server, ServerUser, User};
 use app::services::user_deletion;
 use app::testing::{DAEMON_TOKEN, admin, daemon_url, enrolled_node, fake_daemon, user};
 use laravel::auth::VerificationEmail;
@@ -383,7 +383,7 @@ async fn admin_emails_can_not_be_changed_here(app: Application) -> laravel::Resu
         .assert_redirect_back_with_errors(&["email"])
         .assert_session_has(
             "errors.default.email.0",
-            "You cannot change another administrator's email address.",
+            "You cannot change the email address of another administrator or former administrator.",
         );
     assert_eq!(fresh(&other).await?.email, "root@example.com");
 
@@ -915,6 +915,11 @@ async fn admins_can_set_a_users_password_which_signs_them_out(app: Application) 
     let admin = admin().await?;
     let target = user().await?;
     insert_session("target-session", target.id).await?;
+    let target_id = target.id;
+    Passkey::factory()
+        .state(move |passkey, _| passkey.user_id(target_id))
+        .create()
+        .await?;
 
     app.put(format!("/admin/users/{}/password", target.id))
         .acting_as(&admin)
@@ -924,10 +929,17 @@ async fn admins_can_set_a_users_password_which_signs_them_out(app: Application) 
         ])
         .await
         .assert_redirect()
-        .assert_session_has("success", "Password updated. The user has been signed out everywhere.");
+        .assert_session_has(
+            "success",
+            "Password updated. The user has been signed out everywhere and their passkeys were removed.",
+        );
     let stored = fresh(&target).await?;
     assert!(app::support::hashing::verify_password("AnotherStrong!Pass9", stored.password.as_str()).await);
     assert!(!has_sessions(target.id).await?);
+    assert_eq!(
+        Passkey::query().filter(Passkey::user_id.eq(target.id)).count().await?,
+        0
+    );
 
     for (password, confirmation) in [("AnotherStrong!Pass9", "Different!Pass9"), ("short", "short")] {
         app.put(format!("/admin/users/{}/password", target.id))
@@ -937,6 +949,64 @@ async fn admins_can_set_a_users_password_which_signs_them_out(app: Application) 
             .await
             .assert_redirect_back_with_errors(&["password"]);
     }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admin_and_former_admin_credentials_can_not_be_set_here(app: Application) -> laravel::Result<()> {
+    let admin = admin().await?;
+    let other = User::factory().admin().create().await?;
+    let set_password = |target: &User| {
+        app.put(format!("/admin/users/{}/password", target.id))
+            .acting_as(&admin)
+            .from("/admin/users")
+            .form([
+                ("password", "AnotherStrong!Pass9"),
+                ("password_confirmation", "AnotherStrong!Pass9"),
+            ])
+    };
+
+    set_password(&other)
+        .await
+        .assert_redirect_back_with_errors(&["password"])
+        .assert_session_has(
+            "errors.default.password.0",
+            "You cannot set the password of another administrator or former administrator.",
+        );
+    set_password(&admin).await.assert_session_has(
+        "errors.default.password.0",
+        "Change your own password from your profile settings.",
+    );
+
+    // Demoting first doesn't help: the account stays protected.
+    app.put(format!("/admin/users/{}/role", other.id))
+        .acting_as(&admin)
+        .form([("is_admin", "0")])
+        .await
+        .assert_redirect();
+    let demoted = fresh(&other).await?;
+    assert!(!demoted.is_admin);
+    assert!(demoted.admin_revoked_at.is_some());
+    set_password(&demoted)
+        .await
+        .assert_redirect_back_with_errors(&["password"]);
+    app.patch(format!("/admin/users/{}", other.id))
+        .acting_as(&admin)
+        .from("/admin/users")
+        .form([("name", other.name.as_str()), ("email", "attacker@example.com")])
+        .await
+        .assert_redirect_back_with_errors(&["email"]);
+    let after = fresh(&other).await?;
+    assert_eq!(after.email, other.email);
+    assert_eq!(after.password.as_str(), other.password.as_str());
+
+    app.get(format!("/admin/users/{}", other.id))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("user.credentials_protected", true);
 
     Ok(())
 }

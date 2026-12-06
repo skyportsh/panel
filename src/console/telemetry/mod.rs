@@ -80,6 +80,37 @@ pub async fn telemetry_report(
     })
 }
 
+/// Turn anonymous telemetry on or off (the setting on the admin settings page)
+#[command("telemetry:set")]
+pub async fn telemetry_set(
+    /// `on` or `off`
+    state: String,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let enabled = match state.as_str() {
+        "on" => true,
+        "off" => false,
+        _ => {
+            console.error(format!("Unknown state [{state}]. Use on or off."));
+            return Ok(1);
+        }
+    };
+    crate::services::app_settings::set_telemetry_enabled(enabled).await?;
+    console.info(if enabled {
+        "Telemetry is on."
+    } else {
+        "Telemetry is off."
+    });
+    if crate::config::skyport::Skyport::current()
+        .telemetry_override()
+        .is_some()
+    {
+        console.warn("SKYPORT_TELEMETRY_ENABLED is set in .env and overrides this setting.");
+    }
+
+    Ok(0)
+}
+
 /// The errors in the newest log file under the `daily` channel's directory (`storage/logs`).
 fn recent_errors() -> Vec<ErrorEntry> {
     let config = laravel::config();
