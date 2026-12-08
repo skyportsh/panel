@@ -171,6 +171,7 @@ mod tests {
         assert!(client.contains(&"account.read"));
         assert!(client.contains(&"control.reinstall"));
         assert!(client.contains(&"user.create"));
+        assert!(client.contains(&"activity.read"));
         assert!(!client.contains(&"admin.users.read"));
 
         let application = available_permissions_for_type(ApiKey::TYPE_APPLICATION);

@@ -4,6 +4,9 @@ import { defineRoute, type Arg, type BoundArg, type NoArgs, type WithArgs } from
 /** GET /server/{server}/activity (App\Http\Controllers\Client\ServerActivityController@index) */
 export const index = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['get', 'head']>(['get', 'head'], '/server/{server}/activity', ['server'])
 
-const ServerActivityController = { index }
+/** GET /server/{server}/activity/export (App\Http\Controllers\Client\ServerActivityController@export) */
+export const exportMethod = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['get', 'head']>(['get', 'head'], '/server/{server}/activity/export', ['server'])
+
+const ServerActivityController = { index, exportMethod }
 
 export default ServerActivityController

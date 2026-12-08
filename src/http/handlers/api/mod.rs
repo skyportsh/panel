@@ -15,6 +15,7 @@ pub mod application_servers;
 pub mod application_settings;
 pub mod application_users;
 pub mod client;
+pub mod client_server_activity;
 pub mod client_server_allocations;
 pub mod client_server_backups;
 pub mod client_server_databases;

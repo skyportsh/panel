@@ -10,8 +10,9 @@ use crate::http::handlers::api::{
 };
 use crate::http::handlers::api::{application_cargo, application_database_hosts, application_servers};
 use crate::http::handlers::api::{
-    client_server_allocations, client_server_backups, client_server_databases, client_server_firewall,
-    client_server_interconnects, client_server_settings, client_server_users, client_server_workflows,
+    client_server_activity, client_server_allocations, client_server_backups, client_server_databases,
+    client_server_firewall, client_server_interconnects, client_server_settings, client_server_users,
+    client_server_workflows,
 };
 use crate::http::handlers::daemon;
 use crate::http::middleware::record_api_activity;
@@ -315,6 +316,12 @@ pub fn routes(route: &mut Router) {
                         client_server_settings::update_startup,
                     )
                     .middleware(RequireApiPermission::any(&["settings.startup"]));
+                route
+                    .get("/servers/{server}/activity", client_server_activity::index)
+                    .middleware(RequireApiPermission::any(&["activity.read"]));
+                route
+                    .get("/servers/{server}/activity/export", client_server_activity::export)
+                    .middleware(RequireApiPermission::any(&["activity.read"]));
             });
 
         // The Application API (`/api/v1/application/*`): admin keys, recorded like the Client API.

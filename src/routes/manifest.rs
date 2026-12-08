@@ -1549,6 +1549,14 @@ pub static ROUTES: &[RouteSpec] = &[
         bound: &["server"],
     },
     RouteSpec {
+        area: Area::Client,
+        name: "client.servers.activity.export",
+        methods: &["GET"],
+        uri: "/server/{server}/activity/export",
+        action: "App\\Http\\Controllers\\Client\\ServerActivityController@export",
+        bound: &["server"],
+    },
+    RouteSpec {
         area: Area::Api,
         name: "daemon.enroll",
         methods: &["POST"],
@@ -2602,6 +2610,22 @@ pub static ROUTES: &[RouteSpec] = &[
         methods: &["PATCH"],
         uri: "/api/v1/client/servers/{server}/settings/startup",
         action: "App\\Http\\Controllers\\Api\\V1\\Client\\ServerSettingController@updateStartup",
+        bound: &["server"],
+    },
+    RouteSpec {
+        area: Area::Api,
+        name: "api.v1.client.servers.activity.index",
+        methods: &["GET"],
+        uri: "/api/v1/client/servers/{server}/activity",
+        action: "App\\Http\\Controllers\\Api\\V1\\Client\\ServerActivityController@index",
+        bound: &["server"],
+    },
+    RouteSpec {
+        area: Area::Api,
+        name: "api.v1.client.servers.activity.export",
+        methods: &["GET"],
+        uri: "/api/v1/client/servers/{server}/activity/export",
+        action: "App\\Http\\Controllers\\Api\\V1\\Client\\ServerActivityController@export",
         bound: &["server"],
     },
     RouteSpec {

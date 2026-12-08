@@ -14,6 +14,7 @@ pub fn routes(route: &mut Router) {
     route.middleware(client::redirect_missing_server).group(|route| {
         route.get("/server/{server}/console", console::show);
         route.get("/server/{server}/activity", activity::index);
+        route.get("/server/{server}/activity/export", activity::export);
         route.get("/server/{server}/files", files::show);
         let networking = "/server/{server}/networking/allocations";
         route.get(networking, allocations::index);

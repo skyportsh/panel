@@ -2,6 +2,7 @@
 import AccountApiKeyController from './AccountApiKeyController'
 import AccountController from './AccountController'
 import PermissionController from './PermissionController'
+import ServerActivityController from './ServerActivityController'
 import ServerAllocationController from './ServerAllocationController'
 import ServerBackupController from './ServerBackupController'
 import ServerController from './ServerController'
@@ -17,6 +18,7 @@ const Client = {
     AccountApiKeyController,
     AccountController,
     PermissionController,
+    ServerActivityController,
     ServerAllocationController,
     ServerBackupController,
     ServerController,
