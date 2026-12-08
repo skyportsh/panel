@@ -45,6 +45,21 @@ pub fn resolve(docker_images: Option<&Value>, selected: Option<&str>) -> Option<
     images.into_iter().next().map(|(_, image)| image)
 }
 
+/// The image skyportd is told to run: an admin override as is (it may name an image the cargo
+/// does not list), else the user's choice resolved against the cargo, so a choice the cargo no
+/// longer offers never reaches the daemon.
+pub fn for_daemon(
+    override_image: Option<&str>,
+    docker_images: Option<&Value>,
+    selected: Option<&str>,
+) -> Option<String> {
+    override_image
+        .map(str::trim)
+        .filter(|image| !image.is_empty())
+        .map(str::to_owned)
+        .or_else(|| resolve(docker_images, selected))
+}
+
 /// The label of the image [`resolve`] picks.
 pub fn label_for(docker_images: Option<&Value>, selected: Option<&str>) -> Option<String> {
     let resolved = resolve(docker_images, selected)?;
@@ -88,5 +103,27 @@ mod tests {
         assert_eq!(resolve(None, Some("x")), None);
         assert_eq!(label_for(None, None), None);
         assert_eq!(resolve(Some(&json!({})), None), None);
+    }
+
+    #[test]
+    fn daemon_gets_the_override_else_a_choice_the_cargo_offers() {
+        let images = json!({ "Python 3.11": "py:3.11", "Python 3.12": "py:3.12" });
+        assert_eq!(
+            for_daemon(Some("py:3.11-debian"), Some(&images), Some("py:3.11")).as_deref(),
+            Some("py:3.11-debian")
+        );
+        assert_eq!(
+            for_daemon(Some("  "), Some(&images), Some("py:3.11")).as_deref(),
+            Some("py:3.11")
+        );
+        assert_eq!(
+            for_daemon(None, Some(&images), Some("py:3.11")).as_deref(),
+            Some("py:3.11")
+        );
+        assert_eq!(
+            for_daemon(None, Some(&images), Some("evil:latest")).as_deref(),
+            Some("py:3.11")
+        );
+        assert_eq!(for_daemon(None, None, Some("evil:latest")), None);
     }
 }

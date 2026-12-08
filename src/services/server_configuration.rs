@@ -195,7 +195,11 @@ pub async fn payload(server: &Server) -> laravel::Result<Option<Value>> {
             "variables": resolve_variables(&cargo, server.variables.as_ref()),
         },
         "created_at": server.created_at.as_ref().map_or_else(|| now.clone(), iso8601),
-        "docker_image": server.docker_image_override.clone().or_else(|| server.docker_image.clone()),
+        "docker_image": crate::support::cargo_runtime_image::for_daemon(
+            server.docker_image_override.as_deref(),
+            cargo.docker_images.as_ref(),
+            server.docker_image.as_deref(),
+        ),
         "id": server.id,
         "limits": {
             "cpu_limit": server.cpu_limit,
