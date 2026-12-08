@@ -59,7 +59,11 @@ fn builder() -> ApplicationBuilder {
                 middleware.trust_proxies(proxies);
             }
             // The front end writes these cookies itself.
-            middleware.replace(EncryptCookies::except(["appearance", "sidebar_state"]));
+            middleware.replace(EncryptCookies::except([
+                "appearance",
+                "sidebar_state",
+                "home_server_scope",
+            ]));
             // File contents are saved exactly as typed.
             middleware.replace(TrimStrings::except(["contents"]));
 

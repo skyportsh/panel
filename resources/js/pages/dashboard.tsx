@@ -424,6 +424,7 @@ export default function Home({ auth, filters, servers }: Props) {
                                 onCheckedChange={(checked) => {
                                     const nextScope = checked ? 'all' : 'mine';
                                     persistHomeServerScope(nextScope);
+                                    router.flushAll();
                                     navigate({
                                         scope: nextScope,
                                         search: search || undefined,
