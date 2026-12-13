@@ -23,7 +23,9 @@ pub fn configure() -> ApplicationBuilder {
 /// A test application on the framework's test database (`refresh_database`), whatever
 /// `SKYPORT_TEST_DATABASE` says, for a test that needs it to build the database.
 pub fn configure_pinned() -> ApplicationBuilder {
-    base().refresh_database()
+    base()
+        .with_config(|config, _| unpinned::initialize(config, &["PRAGMA busy_timeout = 30000"]))
+        .refresh_database()
 }
 
 /// A test application whose database connects the way production does (see [`configure_unpinned`]).
