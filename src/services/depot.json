@@ -278,8 +278,15 @@
         },
         {
             "key": "minecraft-paper",
-            "version": 1,
+            "version": 2,
             "changelog": [
+                {
+                    "version": 2,
+                    "date": "2026-12-13",
+                    "changes": [
+                        "Skip versions without a STABLE build when resolving MINECRAFT_VERSION=latest (fixes Paper 26.4 alpha-only installs)."
+                    ]
+                },
                 {
                     "version": 1,
                     "date": "2026-12-04",
@@ -311,7 +318,7 @@
             "config_stop": "stop",
             "install_container": "ghcr.io/skyportsh/installers:debian",
             "install_entrypoint": "bash",
-            "install_script": "#!/bin/bash\nset -eo pipefail\n\napt update\napt install -y curl jq\n\ncd /mnt/server\n\nAPI=\"https://fill.papermc.io/v3/projects/paper\"\n\nif [ -z \"${MINECRAFT_VERSION}\" ] || [ \"${MINECRAFT_VERSION}\" == \"latest\" ]; then\n    # Newest stable version (skip release candidates and pre-releases).\n    MINECRAFT_VERSION=$(curl -fsSL \"${API}\" | jq -r '[.versions[][] | select(test(\"-(rc|pre|snapshot)\") | not)] | .[0]')\nfi\n\nif [ -z \"${BUILD_NUMBER}\" ] || [ \"${BUILD_NUMBER}\" == \"latest\" ]; then\n    # Newest stable build of that version.\n    BUILD_JSON=$(curl -fsSL \"${API}/versions/${MINECRAFT_VERSION}/builds\" | jq -c '[.[] | select(.channel == \"STABLE\")] | .[0]')\nelse\n    BUILD_JSON=$(curl -fsSL \"${API}/versions/${MINECRAFT_VERSION}/builds/${BUILD_NUMBER}\")\nfi\n\nDOWNLOAD_URL=$(echo \"${BUILD_JSON}\" | jq -r '.downloads[\"server:default\"].url')\nEXPECTED_SHA256=$(echo \"${BUILD_JSON}\" | jq -r '.downloads[\"server:default\"].checksums.sha256')\n\nif [ -z \"${DOWNLOAD_URL}\" ] || [ \"${DOWNLOAD_URL}\" == \"null\" ]; then\n    echo \"Could not resolve a Paper download for version ${MINECRAFT_VERSION} (build ${BUILD_NUMBER:-latest}).\"\n    exit 1\nfi\n\ncurl -fsSL -o \"${SERVER_JARFILE}\" \"${DOWNLOAD_URL}\"\n\nif ! echo \"${EXPECTED_SHA256}  ${SERVER_JARFILE}\" | sha256sum -c -; then\n    echo \"Checksum mismatch for the downloaded Paper jar.\"\n    rm -f \"${SERVER_JARFILE}\"\n    exit 1\nfi\n\necho \"eula=true\" > eula.txt",
+            "install_script": "#!/bin/bash\nset -eo pipefail\n\napt update\napt install -y curl jq\n\ncd /mnt/server\n\nAPI=\"https://fill.papermc.io/v3/projects/paper\"\nBUILD_JSON=\"\"\n\nif [ -z \"${MINECRAFT_VERSION}\" ] || [ \"${MINECRAFT_VERSION}\" == \"latest\" ]; then\n    # Newest version that has a stable build (skip RCs, pre-releases, and alpha-only versions).\n    CANDIDATES=$(curl -fsSL \"${API}\" | jq -r '.versions[][] | select(test(\"-(rc|pre|snapshot)\") | not)')\n    if [ -z \"${BUILD_NUMBER}\" ] || [ \"${BUILD_NUMBER}\" == \"latest\" ]; then\n        while IFS= read -r VER; do\n            [ -z \"${VER}\" ] && continue\n            CANDIDATE_BUILD=$(curl -fsSL \"${API}/versions/${VER}/builds\" | jq -c '[.[] | select(.channel == \"STABLE\")] | .[0] // empty')\n            if [ -n \"${CANDIDATE_BUILD}\" ]; then\n                MINECRAFT_VERSION=\"${VER}\"\n                BUILD_JSON=\"${CANDIDATE_BUILD}\"\n                break\n            fi\n        done <<< \"${CANDIDATES}\"\n    else\n        MINECRAFT_VERSION=$(echo \"${CANDIDATES}\" | head -n 1)\n    fi\n    if [ -z \"${MINECRAFT_VERSION}\" ] || [ \"${MINECRAFT_VERSION}\" == \"latest\" ]; then\n        echo \"Could not resolve a stable Paper version.\"\n        exit 1\n    fi\nfi\n\nif [ -z \"${BUILD_JSON}\" ]; then\n    if [ -z \"${BUILD_NUMBER}\" ] || [ \"${BUILD_NUMBER}\" == \"latest\" ]; then\n        # Newest stable build of the requested version.\n        BUILD_JSON=$(curl -fsSL \"${API}/versions/${MINECRAFT_VERSION}/builds\" | jq -c '[.[] | select(.channel == \"STABLE\")] | .[0]')\n    else\n        BUILD_JSON=$(curl -fsSL \"${API}/versions/${MINECRAFT_VERSION}/builds/${BUILD_NUMBER}\")\n    fi\nfi\n\nDOWNLOAD_URL=$(echo \"${BUILD_JSON}\" | jq -r '.downloads[\"server:default\"].url')\nEXPECTED_SHA256=$(echo \"${BUILD_JSON}\" | jq -r '.downloads[\"server:default\"].checksums.sha256')\n\nif [ -z \"${DOWNLOAD_URL}\" ] || [ \"${DOWNLOAD_URL}\" == \"null\" ]; then\n    echo \"Could not resolve a Paper download for version ${MINECRAFT_VERSION} (build ${BUILD_NUMBER:-latest}).\"\n    exit 1\nfi\n\ncurl -fsSL -o \"${SERVER_JARFILE}\" \"${DOWNLOAD_URL}\"\n\nif ! echo \"${EXPECTED_SHA256}  ${SERVER_JARFILE}\" | sha256sum -c -; then\n    echo \"Checksum mismatch for the downloaded Paper jar.\"\n    rm -f \"${SERVER_JARFILE}\"\n    exit 1\nfi\n\necho \"eula=true\" > eula.txt",
             "variables": [
                 {
                     "name": "Server Jar File",

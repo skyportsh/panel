@@ -25,6 +25,16 @@ pub fn rawurlencode(value: &str) -> String {
 
 /// Sends `signal` to the server's daemon and returns the server as stored afterwards.
 pub async fn dispatch(server: &Server, signal: &str) -> laravel::Result<Result<Server, String>> {
+    dispatch_with_options(server, signal, false).await
+}
+
+/// Sends `signal` to the server's daemon with optional reinstall flags and returns the server as
+/// stored afterwards.
+pub async fn dispatch_with_options(
+    server: &Server,
+    signal: &str,
+    keep_files: bool,
+) -> laravel::Result<Result<Server, String>> {
     if server.is_transferring() {
         return Ok(Err(
             "This server is being transferred to another node. Power actions are unavailable until the transfer completes."
@@ -32,7 +42,7 @@ pub async fn dispatch(server: &Server, signal: &str) -> laravel::Result<Result<S
         ));
     }
 
-    match daemon::server::power(server, signal).await {
+    match daemon::server::power_with_options(server, signal, keep_files).await {
         Ok(()) => {}
         Err(DaemonError::NotConfigured) => {
             return Ok(Err("Power controls are not available for this server yet.".into()));

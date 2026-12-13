@@ -877,11 +877,24 @@ pub async fn install_log(server: Server) -> laravel::Result<Response> {
         ))
 }
 
-pub async fn reinstall(user: Authenticated<User>, server: Server) -> laravel::Result<Redirect> {
-    Ok(match daemon::admin::reinstall_server(&server).await? {
+#[laravel::input]
+struct ReinstallOptions {
+    #[serde(default)]
+    keep_files: bool,
+}
+
+pub async fn reinstall(user: Authenticated<User>, server: Server, request: Request) -> laravel::Result<Redirect> {
+    let keep_files = request.parse::<ReinstallOptions>().map(|opts| opts.keep_files).unwrap_or(false);
+
+    Ok(match daemon::admin::reinstall_server(&server, keep_files).await? {
         Ok(()) => {
             server_events::record(server.id, server_events::KIND_REINSTALL_REQUESTED, None, Some(user.id)).await?;
-            success("Server reinstall requested. skyportd will clear the server files and install it again.")
+            let message = if keep_files {
+                "Installer re-run requested. skyportd will keep existing files and run the cargo installer again."
+            } else {
+                "Server reinstall requested. skyportd will clear the server files and install it again."
+            };
+            success(message)
         }
         Err(message) => Redirect::back().with("warning", message),
     })

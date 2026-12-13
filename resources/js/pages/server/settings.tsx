@@ -127,6 +127,8 @@ export default function ServerSettings({ server }: Props) {
     );
     const canReinstall = hasServerPermission(serverAccess, 'control.reinstall');
     const [confirmingReinstall, setConfirmingReinstall] = useState(false);
+    const [confirmingRerunInstaller, setConfirmingRerunInstaller] =
+        useState(false);
     const [reinstalling, setReinstalling] = useState(false);
     const [tab, setTab] = useState<Tab['id']>('general');
     const minimumMs = 500;
@@ -175,7 +177,7 @@ export default function ServerSettings({ server }: Props) {
             ? 'Changes apply the next time this server starts.'
             : 'Changes apply the next time this server restarts.';
 
-    const reinstall = async () => {
+    const reinstall = async (keepFiles = false) => {
         setReinstalling(true);
 
         try {
@@ -187,7 +189,10 @@ export default function ServerSettings({ server }: Props) {
                     'X-CSRF-TOKEN': csrfToken(),
                     'X-Requested-With': 'XMLHttpRequest',
                 },
-                body: JSON.stringify({ signal: 'reinstall' }),
+                body: JSON.stringify({
+                    signal: 'reinstall',
+                    ...(keepFiles ? { keep_files: true } : {}),
+                }),
             });
             const payload = (await response.json().catch(() => null)) as {
                 message?: string;
@@ -195,18 +200,26 @@ export default function ServerSettings({ server }: Props) {
 
             if (!response.ok) {
                 throw new Error(
-                    payload?.message || 'The reinstall could not be started.',
+                    payload?.message ||
+                        (keepFiles
+                            ? 'The installer could not be started.'
+                            : 'The reinstall could not be started.'),
                 );
             }
 
             setConfirmingReinstall(false);
-            toast.success('Reinstall started.');
+            setConfirmingRerunInstaller(false);
+            toast.success(
+                keepFiles ? 'Installer re-run started.' : 'Reinstall started.',
+            );
             router.visit(serverConsole(server.id));
         } catch (error) {
             toast.error(
                 error instanceof Error
                     ? error.message
-                    : 'The reinstall could not be started.',
+                    : keepFiles
+                      ? 'The installer could not be started.'
+                      : 'The reinstall could not be started.',
             );
         } finally {
             setReinstalling(false);
@@ -348,9 +361,17 @@ export default function ServerSettings({ server }: Props) {
                             <Heading
                                 variant="small"
                                 title="Reinstall server"
-                                description="Stops the server, deletes all of its files and runs the install script again. Take a backup first if you want to keep anything."
+                                description="Re-run the install script while keeping your existing files, or wipe all files and reinstall from scratch."
                             />
-                            <div className="mt-6">
+                            <div className="mt-6 flex flex-wrap gap-3">
+                                <Button
+                                    variant="outline"
+                                    onClick={() =>
+                                        setConfirmingRerunInstaller(true)
+                                    }
+                                >
+                                    Re-run installer (keep files)
+                                </Button>
                                 <Button
                                     variant="destructive"
                                     onClick={() => setConfirmingReinstall(true)}
@@ -561,6 +582,41 @@ export default function ServerSettings({ server }: Props) {
                     {tab === 'sftp' ? <SftpTab server={server} /> : null}
                 </div>
             </div>
+
+            <AlertDialog
+                open={confirmingRerunInstaller}
+                onOpenChange={(open) => {
+                    if (!open && !reinstalling) {
+                        setConfirmingRerunInstaller(false);
+                    }
+                }}
+            >
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>{`Re-run installer for ${server.name}?`}</AlertDialogTitle>
+                        <AlertDialogDescription>
+                            Stops the server, keeps your existing files, and
+                            runs the install script again (useful for
+                            re-downloading the server jar).
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel disabled={reinstalling}>
+                            Cancel
+                        </AlertDialogCancel>
+                        <AlertDialogAction
+                            disabled={reinstalling}
+                            onClick={(event) => {
+                                event.preventDefault();
+                                void reinstall(true);
+                            }}
+                        >
+                            {reinstalling && <Spinner />}
+                            Re-run installer
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
 
             <AlertDialog
                 open={confirmingReinstall}

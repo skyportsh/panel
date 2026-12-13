@@ -106,8 +106,9 @@ pub async fn push_server(target: &Server, configuration: Option<&Server>) -> lar
 }
 
 /// Asks the server's daemon to reinstall it, as PHP's `ServerPowerService::dispatch($server,
-/// 'reinstall')`. The error is the message the admin sees.
-pub async fn reinstall_server(server: &Server) -> laravel::Result<Result<(), String>> {
+/// 'reinstall')`. When `keep_files` is true, existing server files are preserved and only the
+/// cargo install script runs again. The error is the message the admin sees.
+pub async fn reinstall_server(server: &Server, keep_files: bool) -> laravel::Result<Result<(), String>> {
     if server.is_transferring() {
         return Ok(Err(
             "This server is being transferred to another node. Power actions are unavailable until the transfer completes."
@@ -130,9 +131,14 @@ pub async fn reinstall_server(server: &Server) -> laravel::Result<Result<(), Str
         Err(DaemonError::InvalidUrl(message)) => return Ok(Err(message.to_owned())),
         Err(_) => return Ok(Err("Failed to contact the daemon for this server.".to_owned())),
     };
+    let payload = if keep_files {
+        json!({ "signal": "reinstall", "keep_files": true })
+    } else {
+        json!({ "signal": "reinstall" })
+    };
     let request = request
         .timeout(POWER_TIMEOUT_SECONDS.seconds())
-        .json(daemon.with_identity(json!({ "signal": "reinstall" })));
+        .json(daemon.with_identity(payload));
 
     Ok(match DaemonClient::send(request).await {
         Ok(_) => Ok(()),

@@ -91,7 +91,7 @@ const TABS = [
     { id: 'danger', label: 'Danger' },
 ];
 
-type Confirming = 'reinstall' | 'suspend' | 'delete' | null;
+type Confirming = 'reinstall' | 'rerun-installer' | 'suspend' | 'delete' | null;
 
 function showErrors(errors: Record<string, string>) {
     Object.values(errors).forEach((message) => toast.error(message));
@@ -382,10 +382,16 @@ export default function ShowServer({
         skip_install_script: server.skip_install_script ?? false,
     });
 
-    const act = (method: 'post' | 'delete', url: string, success?: string) => {
+    const act = (
+        method: 'post' | 'delete',
+        url: string,
+        success?: string,
+        data?: Record<string, boolean | string | number>,
+    ) => {
         setWorking(true);
         router.visit(url, {
             method,
+            data,
             preserveScroll: true,
             onSuccess: (page) => {
                 setConfirming(null);
@@ -459,6 +465,22 @@ export default function ShowServer({
             tab={tab}
             overlays={
                 <>
+                    <ConfirmDeleteDialog
+                        open={confirming === 'rerun-installer'}
+                        onOpenChange={(open) => !open && setConfirming(null)}
+                        title={`Re-run installer for ${server.name}?`}
+                        description="This stops the server, keeps its existing files, and runs the cargo installer again (useful for re-downloading the server jar). The server starts once the installer succeeds."
+                        confirmLabel="Re-run installer"
+                        loading={working}
+                        onConfirm={() =>
+                            act(
+                                'post',
+                                reinstall.url(server.id),
+                                `${server.name} installer re-run requested`,
+                                { keep_files: true },
+                            )
+                        }
+                    />
                     <ConfirmDeleteDialog
                         open={confirming === 'reinstall'}
                         onOpenChange={(open) => !open && setConfirming(null)}
@@ -782,6 +804,20 @@ export default function ShowServer({
                                         onClick={() => setConfirming('suspend')}
                                     >
                                         {isSuspended ? 'Unsuspend' : 'Suspend'}
+                                    </Button>
+                                </ActionRow>
+                                <ActionRow
+                                    title="Re-run installer"
+                                    description="Keep existing files and run the cargo installer again to re-download the server jar."
+                                >
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() =>
+                                            setConfirming('rerun-installer')
+                                        }
+                                    >
+                                        Re-run installer
                                     </Button>
                                 </ActionRow>
                                 <ActionRow

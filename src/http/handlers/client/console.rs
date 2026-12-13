@@ -61,6 +61,8 @@ struct SignalOnly {
 pub struct StorePower {
     #[validate(required, one_of("start", "stop", "restart", "kill", "reinstall"))]
     signal: String,
+    #[serde(default)]
+    keep_files: bool,
 }
 
 impl ValidatesRequest for StorePower {
@@ -108,7 +110,7 @@ pub async fn power(
     details.insert("signal".into(), json!(input.signal));
     AuditContext::put(details, None);
 
-    match server_power::dispatch(&server, &input.signal).await? {
+    match server_power::dispatch_with_options(&server, &input.signal, input.keep_files).await? {
         Ok(server) => {
             if input.signal == REINSTALL {
                 crate::services::server_events::record(
