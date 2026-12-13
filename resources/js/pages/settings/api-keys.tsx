@@ -686,7 +686,7 @@ export default function SettingsApiKeys({
                                     </label>
                                 </div>
                                 {createForm.data.allowed_servers !== null ? (
-                                    <div className="grid max-h-32 gap-1.5 overflow-y-auto pt-1 sm:grid-cols-2">
+                                    <div className="relative grid max-h-32 gap-1.5 overflow-y-auto pt-1 sm:grid-cols-2">
                                         {accessibleServers.map((server) => (
                                             <label
                                                 key={server.id}
@@ -908,7 +908,7 @@ export default function SettingsApiKeys({
                                     </label>
                                 </div>
                                 {editForm.data.allowed_servers !== null ? (
-                                    <div className="grid max-h-32 gap-1.5 overflow-y-auto pt-1 sm:grid-cols-2">
+                                    <div className="relative grid max-h-32 gap-1.5 overflow-y-auto pt-1 sm:grid-cols-2">
                                         {accessibleServers.map((server) => (
                                             <label
                                                 key={server.id}

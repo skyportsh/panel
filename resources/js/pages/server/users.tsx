@@ -150,7 +150,7 @@ function PermissionCheckboxes({
                 </span>
             </div>
 
-            <div className="max-h-80 space-y-4 overflow-y-auto pr-1">
+            <div className="relative max-h-80 space-y-4 overflow-y-auto pr-1">
                 {groups.map((group) => {
                     const groupKeys = group.permissions.map((p) => p.key);
                     const groupAllSelected = groupKeys.every((key) =>

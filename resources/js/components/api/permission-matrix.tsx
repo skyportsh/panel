@@ -199,7 +199,7 @@ export function PermissionMatrix({
                 />
             </div>
 
-            <div className="max-h-80 space-y-3 overflow-y-auto pr-1">
+            <div className="relative max-h-80 space-y-3 overflow-y-auto pr-1">
                 {filteredGroups.map((group) => {
                     const groupKeys = group.permissions.map((p) => p.key);
                     const groupAllSelected = groupKeys.every((key) =>
