@@ -22,6 +22,8 @@ import {
     variableValues,
 } from '@/components/admin/server-variable-fields';
 import InputError from '@/components/input-error';
+import type { ServerSort } from '@/components/server-sort-select';
+import { ServerSortSelect } from '@/components/server-sort-select';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -63,7 +65,7 @@ type Props = {
     nodes: NodeOption[];
     allocations: AllocationOption[];
     cargo: CargoOption[];
-    filters: { search: string };
+    filters: { search: string; sort: ServerSort };
 };
 const breadcrumbs: BreadcrumbItem[] = [
     { title: 'Admin', href: '/admin' },
@@ -231,6 +233,9 @@ export default function Servers({
     useFlashWarning();
 
     const [search, setSearch] = useState(filters.search);
+    const [sort, setSort] = useState<ServerSort>(
+        filters.sort ?? 'created_desc',
+    );
     const [creatingServer, setCreatingServer] = useState(false);
     const [deletingServer, setDeletingServer] = useState<AdminServer | null>(
         null,
@@ -241,6 +246,14 @@ export default function Servers({
         router.reload({ only: ['allocations', 'nodes', 'users', 'cargo'] });
     }, []);
 
+    useEffect(() => {
+        setSearch(filters.search);
+    }, [filters.search]);
+
+    useEffect(() => {
+        setSort(filters.sort ?? 'created_desc');
+    }, [filters.sort]);
+
     const navigate = (params: Record<string, string | undefined>) => {
         router.get(adminServers.url(), params as Record<string, string>, {
             preserveState: true,
@@ -250,7 +263,18 @@ export default function Servers({
 
     const handleSearch = (value: string) => {
         setSearch(value);
-        navigate({ search: value || undefined });
+        navigate({
+            search: value || undefined,
+            sort: sort === 'created_desc' ? undefined : sort,
+        });
+    };
+
+    const handleSort = (nextSort: ServerSort) => {
+        setSort(nextSort);
+        navigate({
+            search: search || undefined,
+            sort: nextSort === 'created_desc' ? undefined : nextSort,
+        });
     };
 
     const hasActiveTransfer = useMemo(
@@ -357,13 +381,19 @@ export default function Servers({
                     entityName="server"
                     emptyMessage="No servers found"
                     actions={
-                        <Button
-                            size="table"
-                            onClick={() => setCreatingServer(true)}
-                        >
-                            <Plus className="h-3.5 w-3.5" />
-                            Create new
-                        </Button>
+                        <>
+                            <ServerSortSelect
+                                value={sort}
+                                onChange={handleSort}
+                            />
+                            <Button
+                                size="table"
+                                onClick={() => setCreatingServer(true)}
+                            >
+                                <Plus className="h-3.5 w-3.5" />
+                                Create new
+                            </Button>
+                        </>
                     }
                 />
             </AdminLayout>

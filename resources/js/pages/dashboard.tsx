@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Column, PaginatedData } from '@/components/admin/data-table';
 import { DataTable } from '@/components/admin/data-table';
 import ServerStatusIndicator from '@/components/server-status-indicator';
+import type { ServerSort } from '@/components/server-sort-select';
+import { ServerSortSelect } from '@/components/server-sort-select';
 import { Switch } from '@/components/ui/switch';
 import { useFlashWarning } from '@/hooks/use-flash-warning';
 import AppLayout from '@/layouts/app-layout';
@@ -24,6 +26,7 @@ type DashboardServer = {
     status: string;
     memory_mib: number;
     cpu_limit: number;
+    created_at?: string | null;
     is_owner?: boolean;
     can_console?: boolean;
     is_suspended?: boolean;
@@ -44,6 +47,7 @@ type Props = {
     filters: {
         scope: 'all' | 'mine';
         search: string;
+        sort: ServerSort;
     };
     servers: PaginatedData<DashboardServer>;
 };
@@ -107,6 +111,7 @@ export default function Home({ auth, filters, servers }: Props) {
     useFlashWarning();
 
     const [search, setSearch] = useState(filters.search);
+    const [sort, setSort] = useState<ServerSort>(filters.sort ?? 'name_asc');
     const [stats, setStats] = useState<Record<number, ServerStats>>({});
     const sockets = useRef<Map<number, WebSocket>>(new Map());
     const reconnectTimeouts = useRef<Map<number, number>>(new Map());
@@ -123,6 +128,10 @@ export default function Home({ auth, filters, servers }: Props) {
     useEffect(() => {
         setSearch(filters.search);
     }, [filters.search]);
+
+    useEffect(() => {
+        setSort(filters.sort ?? 'name_asc');
+    }, [filters.sort]);
 
     // Prefetch server entry pages in the background so clicks feel instant
     useEffect(() => {
@@ -428,6 +437,10 @@ export default function Home({ auth, filters, servers }: Props) {
                                     navigate({
                                         scope: nextScope,
                                         search: search || undefined,
+                                        sort:
+                                            sort === 'name_asc'
+                                                ? undefined
+                                                : sort,
                                     });
                                 }}
                             />
@@ -449,8 +462,28 @@ export default function Home({ auth, filters, servers }: Props) {
                         navigate({
                             scope: filters.scope === 'all' ? 'all' : undefined,
                             search: value || undefined,
+                            sort: sort === 'name_asc' ? undefined : sort,
                         });
                     }}
+                    actions={
+                        <ServerSortSelect
+                            value={sort}
+                            onChange={(nextSort) => {
+                                setSort(nextSort);
+                                navigate({
+                                    scope:
+                                        filters.scope === 'all'
+                                            ? 'all'
+                                            : undefined,
+                                    search: search || undefined,
+                                    sort:
+                                        nextSort === 'name_asc'
+                                            ? undefined
+                                            : nextSort,
+                                });
+                            }}
+                        />
+                    }
                     emptyMessage="No servers found"
                     emptySearchMessage="Try a different server name."
                     entityName="server"

@@ -289,6 +289,79 @@ async fn the_access_and_transfer_props_follow_the_server_in_the_path(_app: Appli
 }
 
 #[laravel::test]
+async fn the_home_page_sorts_servers_by_name_and_creation_date(app: Application) -> laravel::Result<()> {
+    use laravel::time::SignedDuration;
+
+    let user = user().await?;
+    let now = laravel::now().timestamp();
+    let oldest = now - SignedDuration::from_hours(3);
+    let middle = now - SignedDuration::from_hours(2);
+    let newest = now - SignedDuration::from_hours(1);
+
+    let charlie = Server::factory()
+        .state(move |server, _| server.user_id(user.id).name("Charlie").created_at(Some(oldest)))
+        .create()
+        .await?;
+    let alpha = Server::factory()
+        .state(move |server, _| server.user_id(user.id).name("Alpha").created_at(Some(middle)))
+        .create()
+        .await?;
+    let bravo = Server::factory()
+        .state(move |server, _| server.user_id(user.id).name("Bravo").created_at(Some(newest)))
+        .create()
+        .await?;
+
+    // Default sort is name_asc, and unknown sort values fall back to name_asc.
+    for path in ["/home", "/home?sort=name_asc", "/home?sort=unknown"] {
+        app.get(path)
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("filters.sort", "name_asc")
+            .equals("servers.data.0.id", alpha.id)
+            .equals("servers.data.1.id", bravo.id)
+            .equals("servers.data.2.id", charlie.id)
+            .equals(
+                "servers.data.0.created_at",
+                app::support::time::iso8601_opt(alpha.created_at.as_ref()),
+            );
+    }
+
+    app.get("/home?sort=name_desc")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("filters.sort", "name_desc")
+        .equals("servers.data.0.id", charlie.id)
+        .equals("servers.data.1.id", bravo.id)
+        .equals("servers.data.2.id", alpha.id);
+
+    app.get("/home?sort=created_desc")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("filters.sort", "created_desc")
+        .equals("servers.data.0.id", bravo.id)
+        .equals("servers.data.1.id", alpha.id)
+        .equals("servers.data.2.id", charlie.id);
+
+    app.get("/home?sort=created_asc")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("filters.sort", "created_asc")
+        .equals("servers.data.0.id", charlie.id)
+        .equals("servers.data.1.id", alpha.id)
+        .equals("servers.data.2.id", bravo.id);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn the_router_registers_every_manifest_route(app: Application) {
     assert_eq!(app::console::routes::missing_routes(&app), Vec::<String>::new());
 }

@@ -37,6 +37,12 @@ import { Spinner } from "@/components/ui/spinner";
 import AppLayout from "@/layouts/app-layout";
 import { hasServerPermission } from "@/lib/server-permissions";
 import {
+	type NetworkSample,
+	calculateNetworkRateBps,
+	formatNetworkBytes,
+	parseNetworkIoBytes,
+} from "@/lib/server-network-stats";
+import {
 	formatServerAddress,
 	powerActionsForState,
 } from "@/lib/server-runtime";
@@ -106,6 +112,9 @@ type ResourceUsage = {
 	diskPercent: number;
 	memoryMib: number;
 	memoryPercent: number;
+	networkRateBps: number;
+	networkRxBytes: number;
+	networkTxBytes: number;
 	running: boolean;
 };
 
@@ -113,6 +122,7 @@ type ResourceHistoryPoint = {
 	cpu: number;
 	disk: number;
 	memory: number;
+	network: number;
 	time: string;
 };
 
@@ -222,10 +232,13 @@ function buildRuntimeUsage(
 				stats?: {
 					CPUPerc?: string;
 					MemUsage?: string;
+					NetIO?: string;
 				};
 		  }
 		| undefined,
 	server: Props["server"],
+	previousNetwork?: NetworkSample | null,
+	now = Date.now(),
 ): ResourceUsage {
 	const running = Boolean(snapshot?.running);
 	const cpuPercent = running ? parsePercent(snapshot?.stats?.CPUPerc) : 0;
@@ -233,6 +246,12 @@ function buildRuntimeUsage(
 		? parseMemoryUsageToMib(snapshot?.stats?.MemUsage)
 		: 0;
 	const diskMib = bytesToMib(snapshot?.disk_bytes);
+	const { rxBytes, txBytes } = running
+		? parseNetworkIoBytes(snapshot?.stats?.NetIO)
+		: { rxBytes: 0, txBytes: 0 };
+	const networkRateBps = running
+		? calculateNetworkRateBps(rxBytes + txBytes, previousNetwork, now)
+		: 0;
 
 	return {
 		cpuPercent,
@@ -240,6 +259,9 @@ function buildRuntimeUsage(
 		diskPercent: usagePercent(diskMib, server.disk_mib),
 		memoryMib,
 		memoryPercent: usagePercent(memoryMib, server.memory_mib),
+		networkRateBps,
+		networkRxBytes: rxBytes,
+		networkTxBytes: txBytes,
 		running,
 	};
 }
@@ -457,10 +479,12 @@ function ServerMetaItem({
 
 function ResourceChartTooltip({
 	active,
+	formatValue,
 	label,
 	payload,
 }: {
 	active?: boolean;
+	formatValue?: (value: number) => string;
 	label?: string;
 	payload?: Array<{ value?: number }>;
 }) {
@@ -468,10 +492,14 @@ function ResourceChartTooltip({
 		return null;
 	}
 
+	const numericValue = Number(payload[0]?.value ?? 0);
+
 	return (
 		<div className="rounded-md border border-sidebar-accent bg-background px-2.5 py-1.5 shadow-md">
 			<p className="text-xs font-medium text-foreground">
-				{formatPercent(Number(payload[0]?.value ?? 0))} used
+				{formatValue
+					? formatValue(numericValue)
+					: `${formatPercent(numericValue)} used`}
 			</p>
 			<p className="text-xs text-muted-foreground">{label}</p>
 		</div>
@@ -481,19 +509,21 @@ function ResourceChartTooltip({
 function ResourceUsageCard({
 	data,
 	dataKey,
+	formatValue,
 	title,
 	usage,
 	usageLabel,
 }: {
 	data: ResourceHistoryPoint[];
-	dataKey: "cpu" | "disk" | "memory";
+	dataKey: "cpu" | "disk" | "memory" | "network";
+	formatValue?: (value: number) => string;
 	title: string;
 	usage: string;
 	usageLabel: string;
 }) {
 	return (
 		<div className="relative flex h-full flex-col gap-1 rounded-md bg-sidebar p-1">
-			<div className="relative flex aspect-16/7 flex-col justify-between overflow-hidden rounded-md border border-sidebar-accent bg-background p-4">
+			<div className="relative flex aspect-16/7 min-h-32 flex-col justify-between overflow-hidden rounded-md border border-sidebar-accent bg-background p-4">
 				<div className="absolute inset-x-0 bottom-0 z-10 h-1/3 bg-linear-to-t from-background to-transparent" />
 				<div className="absolute inset-x-0 bottom-0 h-2/4">
 					<ResponsiveContainer width="100%" height="100%">
@@ -527,7 +557,7 @@ function ResourceUsageCard({
 								</linearGradient>
 							</defs>
 							<RechartsTooltip
-								content={<ResourceChartTooltip />}
+								content={<ResourceChartTooltip formatValue={formatValue} />}
 								cursor={{
 									stroke: PRIMARY_CHART_COLOR,
 									strokeDasharray: "4 4",
@@ -558,9 +588,14 @@ function ResourceUsageCard({
 					<h2 className="text-md font-semibold tracking-tight text-foreground">
 						{title}
 					</h2>
-					<span className="text-xs text-muted-foreground">{usageLabel}</span>
+					<span className="text-xs tabular-nums text-muted-foreground">
+						{usageLabel}
+					</span>
 				</div>
-				<span className="relative z-20 text-sm font-semibold text-foreground">
+				<span
+					className="relative z-20 truncate text-sm font-semibold tabular-nums text-foreground"
+					title={usage}
+				>
 					{usage}
 				</span>
 			</div>
@@ -593,6 +628,9 @@ export default function ServerConsole({ server }: Props) {
 		diskPercent: 0,
 		memoryMib: 0,
 		memoryPercent: 0,
+		networkRateBps: 0,
+		networkRxBytes: 0,
+		networkTxBytes: 0,
 		running: server.status === "running",
 	});
 	const [resourceHistory, setResourceHistory] = useState<
@@ -625,6 +663,7 @@ export default function ServerConsole({ server }: Props) {
 	const lastMessageAtRef = useRef<number>(Date.now());
 	const heartbeatIntervalRef = useRef<number | null>(null);
 	const socketAuthLifecycleRef = useRef<SocketAuthLifecycle | null>(null);
+	const previousNetworkRef = useRef<NetworkSample | null>(null);
 
 	const effectiveState = useMemo(() => {
 		if (
@@ -671,6 +710,7 @@ export default function ServerConsole({ server }: Props) {
 						cpu: runtimeUsage.cpuPercent,
 						disk: runtimeUsage.diskPercent,
 						memory: runtimeUsage.memoryPercent,
+						network: runtimeUsage.networkRateBps,
 						time: "Now",
 					},
 				];
@@ -680,6 +720,8 @@ export default function ServerConsole({ server }: Props) {
 			: `${formatPercent(runtimeUsage.cpuPercent)} / ${server.cpu_limit}%`;
 	const memoryUsageLabel = `${formatMib(runtimeUsage.memoryMib)} / ${formatMib(server.memory_mib)}`;
 	const diskUsageLabel = `${formatMib(runtimeUsage.diskMib)} / ${formatMib(server.disk_mib)}`;
+	const networkUsageLabel = `${formatNetworkBytes(runtimeUsage.networkRxBytes)} ↓ / ${formatNetworkBytes(runtimeUsage.networkTxBytes)} ↑`;
+	const networkRateLabel = `${formatNetworkBytes(runtimeUsage.networkRateBps)}/s`;
 	const consoleOverlayTitle = socketAuthError
 		? "Console authentication failed"
 		: socketError
@@ -764,12 +806,16 @@ export default function ServerConsole({ server }: Props) {
 					nextConsoleLineIdRef.current = 0;
 					setConsoleLines([]);
 					setResourceHistory([]);
+					previousNetworkRef.current = null;
 					setRuntimeUsage({
 						cpuPercent: 0,
 						diskMib: 0,
 						diskPercent: 0,
 						memoryMib: 0,
 						memoryPercent: 0,
+						networkRateBps: 0,
+						networkRxBytes: 0,
+						networkTxBytes: 0,
 						running: false,
 					});
 					setConsolePhase("requesting-logs");
@@ -808,11 +854,26 @@ export default function ServerConsole({ server }: Props) {
 								stats?: {
 									CPUPerc?: string;
 									MemUsage?: string;
+									NetIO?: string;
 								};
 						  }
 						| undefined;
 
-					const nextUsage = buildRuntimeUsage(snapshot, server);
+					const now = Date.now();
+					const nextUsage = buildRuntimeUsage(
+						snapshot,
+						server,
+						previousNetworkRef.current,
+						now,
+					);
+
+					previousNetworkRef.current = nextUsage.running
+						? {
+								at: now,
+								totalBytes:
+									nextUsage.networkRxBytes + nextUsage.networkTxBytes,
+							}
+						: null;
 
 					setRuntimeUsage(nextUsage);
 					setResourceHistory((currentHistory) =>
@@ -822,6 +883,7 @@ export default function ServerConsole({ server }: Props) {
 								cpu: nextUsage.cpuPercent,
 								disk: nextUsage.diskPercent,
 								memory: nextUsage.memoryPercent,
+								network: nextUsage.networkRateBps,
 								time: resourceHistoryTime(),
 							},
 						].slice(-MAX_RESOURCE_HISTORY_POINTS),
@@ -1343,7 +1405,7 @@ export default function ServerConsole({ server }: Props) {
 					</div>
 				</section>
 
-				<section className="grid auto-rows-min gap-4 lg:grid-cols-3">
+				<section className="grid auto-rows-min gap-4 sm:grid-cols-2 xl:grid-cols-4">
 					<ResourceUsageCard
 						title="Memory"
 						usage={memoryUsageLabel}
@@ -1364,6 +1426,14 @@ export default function ServerConsole({ server }: Props) {
 						usageLabel={`${formatPercent(runtimeUsage.diskPercent)} used`}
 						data={resourceChartData}
 						dataKey="disk"
+					/>
+					<ResourceUsageCard
+						title="Network"
+						usage={networkUsageLabel}
+						usageLabel={networkRateLabel}
+						data={resourceChartData}
+						dataKey="network"
+						formatValue={(value) => `${formatNetworkBytes(value)}/s`}
 					/>
 				</section>
 			</div>

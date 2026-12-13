@@ -220,7 +220,7 @@ function PermissionPillRow({
 const columns: Column<ActivityItem>[] = [
     {
         label: 'User',
-        width: 'w-[25%] shrink-0 pr-4',
+        width: 'hidden sm:block sm:w-[22%] sm:min-w-0 sm:shrink-0 sm:pr-4',
         render: (item) => (
             <>
                 <p className="truncate text-sm font-medium text-foreground">
@@ -234,7 +234,7 @@ const columns: Column<ActivityItem>[] = [
     },
     {
         label: 'Activity',
-        width: 'w-[30%] shrink-0 pr-4',
+        width: 'min-w-0 flex-1 pr-3 sm:w-[30%] sm:flex-none sm:shrink-0 sm:pr-4',
         render: (item) => (
             <>
                 <p className="truncate text-sm font-medium text-foreground">
@@ -243,16 +243,19 @@ const columns: Column<ActivityItem>[] = [
                 <p className="mt-0.5 truncate text-xs text-muted-foreground">
                     {activitySubtitle(item)}
                 </p>
+                <p className="mt-0.5 truncate text-xs text-muted-foreground/80 sm:hidden">
+                    {item.user?.name ?? 'System'}
+                </p>
             </>
         ),
     },
     {
         label: 'Method',
-        width: 'w-[10%] shrink-0',
+        width: 'w-16 shrink-0 pr-2 sm:w-[11%] sm:min-w-[4.5rem] sm:pr-3',
         render: (item) => (
             <span
                 className={cn(
-                    'font-mono text-xs font-medium',
+                    'block whitespace-nowrap font-mono text-xs font-medium',
                     methodColor(item.method),
                 )}
             >
@@ -262,11 +265,11 @@ const columns: Column<ActivityItem>[] = [
     },
     {
         label: 'Status',
-        width: 'w-[10%] shrink-0',
+        width: 'w-10 shrink-0 pr-2 sm:w-[9%] sm:min-w-[3rem] sm:pr-3',
         render: (item) => (
             <span
                 className={cn(
-                    'font-mono text-xs font-medium',
+                    'block whitespace-nowrap font-mono text-xs font-medium',
                     statusColor(item.statusCode),
                 )}
             >
@@ -276,9 +279,9 @@ const columns: Column<ActivityItem>[] = [
     },
     {
         label: 'Time',
-        width: 'flex-1',
+        width: 'w-20 shrink-0 text-right sm:min-w-0 sm:w-auto sm:flex-1 sm:text-left',
         render: (item) => (
-            <p className="text-sm text-muted-foreground">
+            <p className="text-xs text-muted-foreground sm:truncate sm:text-sm">
                 {item.createdAtHuman ?? 'Unknown'}
             </p>
         ),

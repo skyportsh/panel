@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 
 use super::{counted, search_term, success, success_leaving};
 use crate::daemon;
+use crate::http::handlers::home::ServerSort;
 use crate::models::{Allocation, Cargo, Node, Server, ServerDatabase, ServerEvent, ServerTransfer, User};
 use crate::routes::path;
 use crate::services::server_management::{self, PrimaryChange, ServerFields};
@@ -22,12 +23,14 @@ const SYNC_WARNING: &str = "skyportd could not be updated automatically. This se
 #[laravel::query]
 pub struct ServerFilters {
     search: Option<String>,
+    sort: Option<String>,
 }
 
 pub async fn index(Query(filters): Query<ServerFilters>) -> laravel::Result<Response> {
     let search = search_term(filters.search.as_ref());
+    let sort = ServerSort::parse(filters.sort.as_deref(), ServerSort::CreatedDesc);
 
-    let page = Server::query()
+    let servers_query = Server::query()
         .with((Server::allocation, Server::cargo, Server::node, Server::user))
         .with(Server::allocations.with(Allocation::server))
         .filter(search.map(|term| {
@@ -36,12 +39,18 @@ pub async fn index(Query(filters): Query<ServerFilters>) -> laravel::Result<Resp
                 | Server::user.exists_where(User::name.contains(term) | User::email.contains(term))
                 | Server::node.exists_where(Node::name.contains(term))
                 | Server::cargo.exists_where(Cargo::name.contains(term))
-        }))
-        .order_by(Server::updated_at.desc())
-        .order_by(Server::id.desc())
-        .paginate(10)
-        .await?
-        .with_query_string();
+        }));
+    let servers_query = match sort {
+        ServerSort::NameAsc => servers_query.order_by(Server::name.asc()).order_by(Server::id.asc()),
+        ServerSort::NameDesc => servers_query.order_by(Server::name.desc()).order_by(Server::id.desc()),
+        ServerSort::CreatedDesc => servers_query
+            .order_by(Server::created_at.desc())
+            .order_by(Server::id.desc()),
+        ServerSort::CreatedAsc => servers_query
+            .order_by(Server::created_at.asc())
+            .order_by(Server::id.asc()),
+    };
+    let page = servers_query.paginate(10).await?.with_query_string();
 
     let ids: Vec<i64> = page.items().iter().map(|server| server.id).collect();
     let transfers = active_transfers(&ids).await?;
@@ -57,7 +66,10 @@ pub async fn index(Query(filters): Query<ServerFilters>) -> laravel::Result<Resp
         "admin/servers",
         props! {
             servers => servers,
-            filters => json!({ "search": filters.search.clone().unwrap_or_default() }),
+            filters => json!({
+                "search": filters.search.clone().unwrap_or_default(),
+                "sort": sort.as_str(),
+            }),
             users => users,
             nodes => nodes,
             allocations => allocations,

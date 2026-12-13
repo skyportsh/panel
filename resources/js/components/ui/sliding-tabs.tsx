@@ -20,7 +20,11 @@ function SlidingTabs({
     className?: string;
 }) {
     const containerRef = useRef<HTMLDivElement>(null);
-    const [indicator, setIndicator] = useState({ left: 0, width: 0, opacity: 0 });
+    const [indicator, setIndicator] = useState({
+        left: 0,
+        width: 0,
+        opacity: 0,
+    });
     const dragging = useRef(false);
     const startX = useRef(0);
 
@@ -49,6 +53,35 @@ function SlidingTabs({
 
     useEffect(() => {
         updateIndicator();
+
+        const container = containerRef.current;
+        if (!container) {
+            return;
+        }
+
+        if (container.scrollWidth > container.clientWidth) {
+            const activeIndex = tabs.findIndex((t) => t.id === active);
+            const activeEl = container.querySelector<HTMLElement>(
+                `[data-tab-index="${activeIndex}"]`,
+            );
+            activeEl?.scrollIntoView({
+                behavior: 'smooth',
+                block: 'nearest',
+                inline: 'nearest',
+            });
+        }
+    }, [active, tabs, updateIndicator]);
+
+    useEffect(() => {
+        const container = containerRef.current;
+        if (!container || typeof ResizeObserver === 'undefined') {
+            return;
+        }
+
+        const observer = new ResizeObserver(updateIndicator);
+        observer.observe(container);
+
+        return () => observer.disconnect();
     }, [updateIndicator]);
 
     const getTabAtPoint = useCallback(
@@ -76,6 +109,15 @@ function SlidingTabs({
     );
 
     const handlePointerDown = useCallback((e: React.PointerEvent) => {
+        if (e.pointerType !== 'mouse') {
+            return;
+        }
+
+        const container = containerRef.current;
+        if (container && container.scrollWidth > container.clientWidth) {
+            return;
+        }
+
         dragging.current = true;
         startX.current = e.clientX;
     }, []);
@@ -107,7 +149,7 @@ function SlidingTabs({
         <div
             ref={containerRef}
             className={cn(
-                'relative inline-flex select-none overflow-hidden rounded-lg bg-muted/50 py-0.5',
+                'relative inline-flex max-w-full select-none overflow-x-auto overflow-y-hidden rounded-lg bg-muted/50 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
                 className,
             )}
             onPointerMove={handlePointerMove}
@@ -116,7 +158,7 @@ function SlidingTabs({
         >
             <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 z-0 overflow-hidden rounded-lg border border-border/70 bg-background shadow-sm transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                className="pointer-events-none absolute inset-y-0 z-0 overflow-hidden rounded-lg border border-border/70 bg-background shadow-sm transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
                 style={{
                     left: `${indicator.left}px`,
                     width: `${indicator.width}px`,
@@ -136,7 +178,7 @@ function SlidingTabs({
                     onClick={() => onChange(tab.id)}
                     onPointerDown={handlePointerDown}
                     className={cn(
-                        'relative z-10 cursor-pointer rounded-md px-3.5 py-1.5 text-sm font-medium transition-all duration-150 ease-out active:scale-95 active:duration-0',
+                        'relative z-10 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3.5 py-1.5 text-sm font-medium transition-all duration-150 ease-out active:scale-95 active:duration-0',
                         active === tab.id
                             ? 'text-foreground'
                             : 'text-muted-foreground hover:text-foreground',

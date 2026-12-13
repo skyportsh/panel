@@ -1305,3 +1305,77 @@ async fn an_installing_server_shows_when_its_install_started(app: Application) -
 
     Ok(())
 }
+
+#[laravel::test]
+async fn admins_can_sort_servers_by_name_and_creation_date(app: Application) -> laravel::Result<()> {
+    use laravel::time::SignedDuration;
+
+    let admin = admin().await?;
+    let node = online_node().await?;
+    let now = laravel::now().timestamp();
+    let oldest = now - SignedDuration::from_hours(3);
+    let middle = now - SignedDuration::from_hours(2);
+    let newest = now - SignedDuration::from_hours(1);
+
+    let charlie = Server::factory()
+        .state(move |server, _| server.node_id(node.id).name("Charlie").created_at(Some(oldest)))
+        .create()
+        .await?;
+    let alpha = Server::factory()
+        .state(move |server, _| server.node_id(node.id).name("Alpha").created_at(Some(middle)))
+        .create()
+        .await?;
+    let bravo = Server::factory()
+        .state(move |server, _| server.node_id(node.id).name("Bravo").created_at(Some(newest)))
+        .create()
+        .await?;
+
+    // Default sort is created_desc, and unknown sort values fall back to created_desc.
+    for path in [
+        "/admin/servers",
+        "/admin/servers?sort=created_desc",
+        "/admin/servers?sort=unknown",
+    ] {
+        app.get(path)
+            .acting_as(&admin)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("filters.sort", "created_desc")
+            .equals("servers.data.0.id", bravo.id)
+            .equals("servers.data.1.id", alpha.id)
+            .equals("servers.data.2.id", charlie.id);
+    }
+
+    app.get("/admin/servers?sort=created_asc")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("filters.sort", "created_asc")
+        .equals("servers.data.0.id", charlie.id)
+        .equals("servers.data.1.id", alpha.id)
+        .equals("servers.data.2.id", bravo.id);
+
+    app.get("/admin/servers?sort=name_asc")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("filters.sort", "name_asc")
+        .equals("servers.data.0.id", alpha.id)
+        .equals("servers.data.1.id", bravo.id)
+        .equals("servers.data.2.id", charlie.id);
+
+    app.get("/admin/servers?sort=name_desc")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("filters.sort", "name_desc")
+        .equals("servers.data.0.id", charlie.id)
+        .equals("servers.data.1.id", bravo.id)
+        .equals("servers.data.2.id", alpha.id);
+
+    Ok(())
+}

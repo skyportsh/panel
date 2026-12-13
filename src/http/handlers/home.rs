@@ -9,6 +9,36 @@ use serde_json::{Value, json};
 
 use crate::models::{Allocation, Server, ServerUser, User};
 use crate::routes::path;
+use crate::support::time::iso8601_opt;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ServerSort {
+    NameAsc,
+    NameDesc,
+    CreatedDesc,
+    CreatedAsc,
+}
+
+impl ServerSort {
+    pub(crate) fn parse(value: Option<&str>, default: Self) -> Self {
+        match value {
+            Some("name_asc") => Self::NameAsc,
+            Some("name_desc") => Self::NameDesc,
+            Some("created_desc") => Self::CreatedDesc,
+            Some("created_asc") => Self::CreatedAsc,
+            _ => default,
+        }
+    }
+
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::NameAsc => "name_asc",
+            Self::NameDesc => "name_desc",
+            Self::CreatedDesc => "created_desc",
+            Self::CreatedAsc => "created_asc",
+        }
+    }
+}
 
 #[laravel::query]
 pub struct HomeQuery {
@@ -16,12 +46,15 @@ pub struct HomeQuery {
     scope: Option<String>,
     #[serde(default)]
     search: Option<String>,
+    #[serde(default)]
+    sort: Option<String>,
 }
 
 #[laravel::auth::page(home)]
 pub async fn index(user: Authenticated<User>, query: Query<HomeQuery>, request: Request) -> laravel::Result<Response> {
     let scope = query.scope.clone().unwrap_or_default();
     let search = query.search.clone().unwrap_or_default();
+    let sort = ServerSort::parse(query.sort.as_deref(), ServerSort::NameAsc);
     let remembered = request.cookie("home_server_scope");
     let show_all = user.is_admin && (scope == "all" || (scope.is_empty() && remembered.as_deref() == Some("all")));
 
@@ -50,7 +83,13 @@ pub async fn index(user: Authenticated<User>, query: Query<HomeQuery>, request: 
             servers = servers.filter(Server::name.contains(search.as_str()));
         }
     }
-    let page = servers.order_by(Server::name).paginate(10).await?.with_query_string();
+    let servers = match sort {
+        ServerSort::NameAsc => servers.order_by(Server::name.asc()).order_by(Server::id.asc()),
+        ServerSort::NameDesc => servers.order_by(Server::name.desc()).order_by(Server::id.desc()),
+        ServerSort::CreatedDesc => servers.order_by(Server::created_at.desc()).order_by(Server::id.desc()),
+        ServerSort::CreatedAsc => servers.order_by(Server::created_at.asc()).order_by(Server::id.asc()),
+    };
+    let page = servers.paginate(10).await?.with_query_string();
 
     let ids: Vec<i64> = page.items().iter().map(|server| server.id).collect();
     let allocation_ids: Vec<i64> = page.items().iter().filter_map(|server| server.allocation_id).collect();
@@ -91,6 +130,7 @@ pub async fn index(user: Authenticated<User>, query: Query<HomeQuery>, request: 
             })),
             "can_console": !closed && (full_access || subuser.is_some_and(|subuser| subuser.has_permission("control.console"))),
             "cpu_limit": server.cpu_limit,
+            "created_at": iso8601_opt(server.created_at.as_ref()),
             "entry_url": entry_url(server.id, full_access, subuser),
             "id": server.id,
             "is_owner": is_owner,
@@ -105,7 +145,11 @@ pub async fn index(user: Authenticated<User>, query: Query<HomeQuery>, request: 
     Ok(inertia::render(
         "dashboard",
         props! {
-            filters => json!({ "scope": if show_all { "all" } else { "mine" }, "search": search }),
+            filters => json!({
+                "scope": if show_all { "all" } else { "mine" },
+                "search": search,
+                "sort": sort.as_str(),
+            }),
             servers => page,
         },
     )
@@ -134,4 +178,49 @@ pub fn entry_url(server_id: i64, full_access: bool, subuser: Option<&ServerUser>
             || path("client.servers.console", &[&server_id]),
             |(_, name)| path(name, &[&server_id]),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ServerSort;
+
+    #[test]
+    fn server_sort_parses_known_values_and_falls_back_to_default() {
+        assert_eq!(
+            ServerSort::parse(Some("name_asc"), ServerSort::CreatedDesc),
+            ServerSort::NameAsc
+        );
+        assert_eq!(
+            ServerSort::parse(Some("name_desc"), ServerSort::NameAsc),
+            ServerSort::NameDesc
+        );
+        assert_eq!(
+            ServerSort::parse(Some("created_desc"), ServerSort::NameAsc),
+            ServerSort::CreatedDesc
+        );
+        assert_eq!(
+            ServerSort::parse(Some("created_asc"), ServerSort::NameAsc),
+            ServerSort::CreatedAsc
+        );
+        assert_eq!(
+            ServerSort::parse(Some("invalid"), ServerSort::NameAsc),
+            ServerSort::NameAsc
+        );
+        assert_eq!(
+            ServerSort::parse(None, ServerSort::CreatedDesc),
+            ServerSort::CreatedDesc
+        );
+    }
+
+    #[test]
+    fn server_sort_round_trips_strings() {
+        for sort in [
+            ServerSort::NameAsc,
+            ServerSort::NameDesc,
+            ServerSort::CreatedDesc,
+            ServerSort::CreatedAsc,
+        ] {
+            assert_eq!(ServerSort::parse(Some(sort.as_str()), ServerSort::NameAsc), sort);
+        }
+    }
 }

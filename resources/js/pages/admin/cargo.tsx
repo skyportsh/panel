@@ -363,7 +363,7 @@ export default function Cargo({
     const columns: Column<AdminCargo>[] = [
         {
             label: 'Cargo',
-            width: 'w-[32%]',
+            width: 'min-w-0 flex-1 pr-3 sm:w-[34%] sm:flex-none sm:shrink-0 sm:pr-4',
             render: (item) => (
                 <div className="min-w-0">
                     <p className="truncate text-sm font-medium text-foreground">
@@ -372,16 +372,34 @@ export default function Cargo({
                     <p className="truncate text-xs text-muted-foreground">
                         {item.author}
                     </p>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 sm:hidden">
+                        <span
+                            className={cn(
+                                'inline-flex shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium',
+                                item.source_type === 'pterodactyl'
+                                    ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400'
+                                    : 'bg-brand/12 text-brand dark:text-[#ff8a6b]',
+                            )}
+                        >
+                            {sourceLabel(item.source_type)}
+                        </span>
+                        {item.cargo_bay_id !== null &&
+                        bayNames.has(item.cargo_bay_id) ? (
+                            <span className="truncate text-[11px] text-muted-foreground">
+                                {bayNames.get(item.cargo_bay_id)}
+                            </span>
+                        ) : null}
+                    </div>
                 </div>
             ),
         },
         {
             label: 'Source',
-            width: 'w-[16%]',
+            width: 'hidden sm:flex sm:w-[20%] sm:min-w-[7.5rem] sm:shrink-0 sm:items-center sm:pr-4',
             render: (item) => (
                 <span
                     className={cn(
-                        'inline-flex rounded-full px-2 py-1 text-xs font-medium',
+                        'inline-flex shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium',
                         item.source_type === 'pterodactyl'
                             ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400'
                             : 'bg-brand/12 text-brand dark:text-[#ff8a6b]',
@@ -393,24 +411,24 @@ export default function Cargo({
         },
         {
             label: 'Bay',
-            width: 'w-[16%]',
+            width: 'hidden md:block md:w-[18%] md:min-w-0 md:shrink-0 md:pr-4',
             render: (item) =>
                 item.cargo_bay_id !== null &&
                 bayNames.has(item.cargo_bay_id) ? (
-                    <span className="truncate text-sm text-foreground">
+                    <span className="block truncate text-sm text-foreground">
                         {bayNames.get(item.cargo_bay_id)}
                     </span>
                 ) : (
-                    <span className="text-xs text-muted-foreground">
+                    <span className="block truncate text-xs text-muted-foreground">
                         Not in a bay
                     </span>
                 ),
         },
         {
             label: 'Contents',
-            width: 'w-[14%]',
+            width: 'shrink-0 pr-2 text-right sm:w-[14%] sm:min-w-[4.5rem] sm:pr-0 sm:text-left',
             render: (item) => (
-                <div className="text-xs text-muted-foreground">
+                <div className="whitespace-nowrap text-xs text-muted-foreground">
                     <p>{item.variables_count} vars</p>
                     <p>{item.docker_images_count} images</p>
                 </div>
