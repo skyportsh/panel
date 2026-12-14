@@ -14,8 +14,33 @@ const PAPER: usize = 4;
 const VANILLA: usize = 6;
 const PAPER_STARTUP: &str = "java -Xms128M -XX:+UseG1GC -jar {{SERVER_JARFILE}}";
 
-/// The built-in catalog as the depot would publish it, with Paper and Vanilla at version 2 and a
-/// build of the Java 21 image.
+fn built_in_version(key: &str) -> i64 {
+    let index: Value = serde_json::from_str(BUILT_IN).unwrap();
+    index["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["key"] == key)
+        .unwrap()["version"]
+        .as_i64()
+        .unwrap()
+}
+
+fn built_in_latest_change(key: &str) -> String {
+    let index: Value = serde_json::from_str(BUILT_IN).unwrap();
+    index["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["key"] == key)
+        .unwrap()["changelog"][0]["changes"][0]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// The built-in catalog as the depot would publish it, with Paper and Vanilla bumped by one
+/// version and a build of the Java 21 image.
 fn published_index() -> Value {
     let mut index: Value = serde_json::from_str(BUILT_IN).unwrap();
     index["commit"] = json!("0123456789abcdef0123456789abcdef01234567");
@@ -27,10 +52,11 @@ fn published_index() -> Value {
             .iter_mut()
             .find(|item| item["key"] == key)
             .unwrap();
-        item["version"] = json!(2);
+        let next_version = item["version"].as_i64().unwrap() + 1;
+        item["version"] = json!(next_version);
         item["changelog"].as_array_mut().unwrap().insert(
             0,
-            json!({ "version": 2, "date": "2026-12-20", "changes": ["Use G1GC"] }),
+            json!({ "version": next_version, "date": "2026-12-20", "changes": ["Use G1GC"] }),
         );
         if key == "minecraft-paper" {
             item["startup"] = json!(PAPER_STARTUP);
@@ -72,6 +98,8 @@ async fn install(app: &Application, admin: &app::models::User, key: &str) -> lar
 #[laravel::test]
 async fn admins_browse_the_built_in_catalog(app: Application) -> laravel::Result<()> {
     let admin = admin().await?;
+    let paper_version = built_in_version("minecraft-paper");
+    let paper_latest_change = built_in_latest_change("minecraft-paper");
 
     app.get("/admin/depot")
         .acting_as(&admin)
@@ -86,9 +114,9 @@ async fn admins_browse_the_built_in_catalog(app: Application) -> laravel::Result
         .has_count("categories", 4)
         .has_count("items", 20)
         .equals("items.4.key", "minecraft-paper")
-        .equals("items.4.version", 1)
+        .equals("items.4.version", paper_version)
         .equals("items.4.update_available", false)
-        .equals("items.4.changelog.0.changes.0", "Added to the depot.")
+        .equals("items.4.changelog.0.changes.0", paper_latest_change)
         .has_count("history", 0);
 
     let response = app.get("/admin/depot?tab=images").acting_as(&admin).await;
@@ -114,9 +142,10 @@ async fn admins_browse_the_built_in_catalog(app: Application) -> laravel::Result
 #[laravel::test]
 async fn installs_are_tracked_with_their_version(app: Application) -> laravel::Result<()> {
     let admin = admin().await?;
+    let paper_version = built_in_version("minecraft-paper");
 
     let cargo = install(&app, &admin, "minecraft-paper").await?;
-    assert_eq!(cargo.depot_version, Some(1));
+    assert_eq!(cargo.depot_version, Some(paper_version));
     let bay = CargoBay::find_or_fail(cargo.cargo_bay_id.expect("a bay")).await?;
     assert_eq!(bay.depot_category.as_deref(), Some("minecraft"));
 
@@ -125,12 +154,12 @@ async fn installs_are_tracked_with_their_version(app: Application) -> laravel::R
         .await
         .assert_inertia()
         .equals("items.4.installed.id", cargo.id)
-        .equals("items.4.installed.version", 1)
+        .equals("items.4.installed.version", paper_version)
         .has_count("history", 1)
         .equals("history.0.action", "installed")
         .equals("history.0.cargo_id", cargo.id)
         .equals("history.0.cargo_name", "Minecraft: Paper")
-        .equals("history.0.to_version", 1)
+        .equals("history.0.to_version", paper_version)
         .equals("history.0.from_version", Value::Null)
         .equals("history.0.user.id", admin.id);
 
@@ -151,6 +180,7 @@ async fn installs_are_tracked_with_their_version(app: Application) -> laravel::R
 #[laravel::test]
 async fn checking_fetches_the_index_and_shows_updates(app: Application) -> laravel::Result<()> {
     let admin = admin().await?;
+    let paper_version = built_in_version("minecraft-paper");
     let cargo = install(&app, &admin, "minecraft-paper").await?;
     let http = serve(published_index());
 
@@ -168,7 +198,7 @@ async fn checking_fetches_the_index_and_shows_updates(app: Application) -> larav
         .equals("source.generated_at", "2026-12-20T10:00:00+00:00")
         .equals("source.error", Value::Null)
         .equals("items.4.installed.id", cargo.id)
-        .equals("items.4.version", 2)
+        .equals("items.4.version", paper_version + 1)
         .equals("items.4.update_available", true)
         .has_count("items.4.pending_changes", 1)
         .equals("items.4.pending_changes.0.changes.0", "Use G1GC")
@@ -203,6 +233,7 @@ async fn checking_fetches_the_index_and_shows_updates(app: Application) -> larav
 #[laravel::test]
 async fn updates_keep_the_name_bay_and_privileged_setting(app: Application) -> laravel::Result<()> {
     let admin = admin().await?;
+    let paper_version = built_in_version("minecraft-paper");
     let mut cargo = install(&app, &admin, "minecraft-paper").await?;
     let bay = CargoBay::factory().create().await?;
     update!(cargo {
@@ -221,7 +252,10 @@ async fn updates_keep_the_name_bay_and_privileged_setting(app: Application) -> l
         .acting_as(&admin)
         .from("/admin/depot")
         .await
-        .assert_session_has("success", "Our Paper updated to version 2.");
+        .assert_session_has(
+            "success",
+            format!("Our Paper updated to version {}.", paper_version + 1),
+        );
 
     let updated = Cargo::find_or_fail(cargo.id).await?;
     assert_eq!(updated.startup_command.as_deref(), Some(PAPER_STARTUP));
@@ -229,7 +263,7 @@ async fn updates_keep_the_name_bay_and_privileged_setting(app: Application) -> l
     assert_eq!(updated.slug, "minecraft-paper");
     assert!(updated.requires_privileged);
     assert_eq!(updated.cargo_bay_id, Some(bay.id));
-    assert_eq!(updated.depot_version, Some(2));
+    assert_eq!(updated.depot_version, Some(paper_version + 1));
     assert_eq!(updated.definition["name"], "Our Paper");
 
     let history = DepotUpdate::query()
@@ -238,8 +272,8 @@ async fn updates_keep_the_name_bay_and_privileged_setting(app: Application) -> l
         .await?
         .unwrap();
     assert_eq!(history.action, "updated");
-    assert_eq!(history.from_version, Some(1));
-    assert_eq!(history.to_version, 2);
+    assert_eq!(history.from_version, Some(paper_version));
+    assert_eq!(history.to_version, paper_version + 1);
     assert_eq!(history.user_id, Some(admin.id));
     assert_eq!(history.changes[0]["changes"], json!(["Use G1GC"]));
 
@@ -285,7 +319,11 @@ async fn every_outdated_cargo_updates_at_once(app: Application) -> laravel::Resu
         .await
         .assert_session_has("success", "Updated 2 cargo.");
 
-    for (cargo, version) in [(paper, 2), (vanilla, 2), (rust, 1)] {
+    for (cargo, version) in [
+        (paper, built_in_version("minecraft-paper") + 1),
+        (vanilla, built_in_version("minecraft-vanilla") + 1),
+        (rust, built_in_version("game-rust")),
+    ] {
         assert_eq!(Cargo::find_or_fail(cargo.id).await?.depot_version, Some(version));
     }
     app.get("/admin/depot")
@@ -352,7 +390,8 @@ async fn a_failed_check_keeps_the_catalog_and_says_why(app: Application) -> lara
     }
     let response = app.get("/admin/depot").acting_as(&admin).await;
     let page = response.assert_inertia();
-    page.equals("source.kind", "fetched").equals("items.4.version", 2);
+    page.equals("source.kind", "fetched")
+        .equals("items.4.version", built_in_version("minecraft-paper") + 1);
     assert!(
         page.prop("source.error")
             .and_then(Value::as_str)

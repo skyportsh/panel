@@ -38,11 +38,7 @@ pub async fn power(server: &Server, signal: &str) -> Result<(), DaemonError> {
 
 /// Sends a power signal to the server's daemon. When `signal` is `reinstall` and `keep_files` is
 /// true, existing server files are preserved and only the cargo install script runs again.
-pub async fn power_with_options(
-    server: &Server,
-    signal: &str,
-    keep_files: bool,
-) -> Result<(), DaemonError> {
+pub async fn power_with_options(server: &Server, signal: &str, keep_files: bool) -> Result<(), DaemonError> {
     let daemon = DaemonClient::for_server(server).await?;
     let body = if signal == "reinstall" && keep_files {
         json!({ "signal": signal, "keep_files": true })

@@ -884,7 +884,10 @@ struct ReinstallOptions {
 }
 
 pub async fn reinstall(user: Authenticated<User>, server: Server, request: Request) -> laravel::Result<Redirect> {
-    let keep_files = request.parse::<ReinstallOptions>().map(|opts| opts.keep_files).unwrap_or(false);
+    let keep_files = request
+        .parse::<ReinstallOptions>()
+        .map(|opts| opts.keep_files)
+        .unwrap_or(false);
 
     Ok(match daemon::admin::reinstall_server(&server, keep_files).await? {
         Ok(()) => {
