@@ -85,7 +85,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test
-        run: cargo test --locked
+        run: cargo test --locked -- --test-threads=1
 
   coverage:
     name: line coverage >= 90%
@@ -105,7 +105,7 @@ jobs:
       - name: Coverage
         run: |
           cargo llvm-cov --locked --ignore-filename-regex "$COVERAGE_IGNORE" \
-            --lcov --output-path lcov.info
+            --lcov --output-path lcov.info -- --test-threads=1
           cargo llvm-cov report --ignore-filename-regex "$COVERAGE_IGNORE" --summary-only \
             | tee coverage.txt
           cargo llvm-cov report --ignore-filename-regex "$COVERAGE_IGNORE" --fail-under-lines 90 > /dev/null
