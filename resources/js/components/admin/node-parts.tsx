@@ -1,5 +1,5 @@
-import { router, useForm } from '@inertiajs/react';
-import { Copy, Plus, Trash2 } from 'lucide-react';
+import { Link, router, useForm } from '@inertiajs/react';
+import { Copy, ExternalLink, Plus, Server as ServerIcon, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import {
     bulkDestroy as bulkDestroyAllocations,
@@ -40,6 +40,12 @@ import {
 } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
+import {
+    Tooltip,
+    TooltipContent,
+    TooltipProvider,
+    TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { formatDate } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
@@ -49,12 +55,33 @@ export type LocationOption = {
     country: string;
 };
 
+export type AllocationServer = {
+    id: number;
+    name: string;
+    status: string;
+    suspended: boolean;
+    memory_mib: number;
+    disk_mib: number;
+    cpu_limit: number;
+    is_primary: boolean;
+    owner?: {
+        id: number;
+        name: string;
+        email: string;
+    } | null;
+    cargo?: {
+        id: number;
+        name: string;
+    } | null;
+};
+
 export type NodeAllocation = {
     id: number;
     bind_ip: string;
     port: number;
     ip_alias: string | null;
     is_assigned: boolean;
+    server?: AllocationServer | null;
 };
 
 export type AdminNode = {
@@ -896,49 +923,138 @@ export function NodeAllocations({ node }: { node: AdminNode }) {
                         <span className="w-7" />
                     </div>
                     <div className="rounded-lg border border-border/70 bg-background p-1">
-                        {node.allocations.map((allocation) => (
-                            <div
-                                key={allocation.id}
-                                className="group flex items-center gap-4 rounded-md px-3 py-2 transition-colors hover:bg-muted/40"
-                            >
-                                <Checkbox
-                                    checked={selected.has(allocation.id)}
-                                    onCheckedChange={() =>
-                                        toggle(allocation.id)
-                                    }
-                                    disabled={allocation.is_assigned}
-                                    aria-label={`Select ${allocation.bind_ip}:${allocation.port}`}
-                                />
-                                <span className="w-45 font-mono text-xs text-foreground">
-                                    {allocation.bind_ip}:{allocation.port}
-                                </span>
-                                <span className="min-w-0 flex-1 truncate text-sm text-foreground">
-                                    {allocation.ip_alias || node.fqdn}
-                                </span>
-                                <span
-                                    className={cn(
-                                        'w-28 text-xs',
-                                        allocation.is_assigned
-                                            ? 'text-foreground'
-                                            : 'text-muted-foreground',
-                                    )}
-                                >
-                                    {allocation.is_assigned
-                                        ? 'Assigned'
-                                        : 'Available'}
-                                </span>
-                                <Button
-                                    size="icon"
-                                    variant="ghost"
-                                    className="h-7 w-7 opacity-0 transition-opacity group-hover:opacity-100 disabled:opacity-0"
-                                    disabled={allocation.is_assigned}
-                                    onClick={() => setDeleting(allocation)}
-                                    aria-label="Delete allocation"
-                                >
-                                    <Trash2 className="h-3.5 w-3.5 text-muted-foreground" />
-                                </Button>
-                            </div>
-                        ))}
+                        <TooltipProvider delayDuration={150}>
+                            {node.allocations.map((allocation) => {
+                                const row = (
+                                    <div
+                                        key={allocation.id}
+                                        className="group flex items-center gap-4 rounded-md px-3 py-2 transition-colors hover:bg-muted/40"
+                                    >
+                                        <Checkbox
+                                            checked={selected.has(allocation.id)}
+                                            onCheckedChange={() =>
+                                                toggle(allocation.id)
+                                            }
+                                            disabled={allocation.is_assigned}
+                                            aria-label={`Select ${allocation.bind_ip}:${allocation.port}`}
+                                        />
+                                        <span className="w-45 font-mono text-xs text-foreground">
+                                            {allocation.bind_ip}:{allocation.port}
+                                        </span>
+                                        <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+                                            {allocation.ip_alias || node.fqdn}
+                                        </span>
+                                        <span
+                                            className={cn(
+                                                'w-28 text-xs',
+                                                allocation.is_assigned
+                                                    ? 'text-foreground'
+                                                    : 'text-muted-foreground',
+                                            )}
+                                        >
+                                            {allocation.is_assigned
+                                                ? 'Assigned'
+                                                : 'Available'}
+                                        </span>
+                                        <Button
+                                            size="icon"
+                                            variant="ghost"
+                                            className="h-7 w-7 opacity-0 transition-opacity group-hover:opacity-100 disabled:opacity-0"
+                                            disabled={allocation.is_assigned}
+                                            onClick={() => setDeleting(allocation)}
+                                            aria-label="Delete allocation"
+                                        >
+                                            <Trash2 className="h-3.5 w-3.5 text-muted-foreground" />
+                                        </Button>
+                                    </div>
+                                );
+
+                                if (!allocation.server) {
+                                    return row;
+                                }
+
+                                const srv = allocation.server;
+                                const formatMib = (value: number) =>
+                                    value >= 1024
+                                        ? `${(value / 1024).toFixed(value % 1024 === 0 ? 0 : 1)} GiB`
+                                        : `${value} MiB`;
+
+                                return (
+                                    <Tooltip key={allocation.id}>
+                                        <TooltipTrigger asChild>{row}</TooltipTrigger>
+                                        <TooltipContent
+                                            side="top"
+                                            align="start"
+                                            hideArrow
+                                            className="w-76 rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-lg"
+                                        >
+                                            <div className="space-y-2.5">
+                                                <div className="flex items-start justify-between gap-2">
+                                                    <div className="min-w-0">
+                                                        <Link
+                                                            href={`/admin/servers/${srv.id}`}
+                                                            className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground hover:underline"
+                                                        >
+                                                            <ServerIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                                                            <span className="truncate">{srv.name}</span>
+                                                            <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                                        </Link>
+                                                        <p className="text-[11px] text-muted-foreground">
+                                                            Server #{srv.id} · {srv.is_primary ? 'Primary' : 'Secondary'} allocation
+                                                        </p>
+                                                    </div>
+                                                    <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium capitalize text-foreground">
+                                                        {srv.suspended ? 'Suspended' : srv.status}
+                                                    </span>
+                                                </div>
+
+                                                <div className="grid grid-cols-3 gap-2 rounded-md border border-border/60 bg-muted/40 p-2 text-[11px]">
+                                                    <div>
+                                                        <span className="block text-muted-foreground">RAM</span>
+                                                        <span className="font-mono font-medium text-foreground">
+                                                            {formatMib(srv.memory_mib)}
+                                                        </span>
+                                                    </div>
+                                                    <div>
+                                                        <span className="block text-muted-foreground">Disk</span>
+                                                        <span className="font-mono font-medium text-foreground">
+                                                            {formatMib(srv.disk_mib)}
+                                                        </span>
+                                                    </div>
+                                                    <div>
+                                                        <span className="block text-muted-foreground">CPU</span>
+                                                        <span className="font-mono font-medium text-foreground">
+                                                            {srv.cpu_limit === 0 ? 'Unlimited' : `${srv.cpu_limit}%`}
+                                                        </span>
+                                                    </div>
+                                                </div>
+
+                                                {(srv.owner || srv.cargo) && (
+                                                    <div className="space-y-1 border-t border-border/60 pt-2 text-[11px]">
+                                                        {srv.owner && (
+                                                            <div className="flex items-center justify-between gap-2">
+                                                                <span className="text-muted-foreground">Owner</span>
+                                                                <span className="truncate font-medium text-foreground">
+                                                                    {srv.owner.name} ({srv.owner.email})
+                                                                </span>
+                                                            </div>
+                                                        )}
+                                                        {srv.cargo && (
+                                                            <div className="flex items-center justify-between gap-2">
+                                                                <span className="text-muted-foreground">Cargo</span>
+                                                                <span className="truncate font-medium text-foreground">
+                                                                    {srv.cargo.name}
+                                                                </span>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </TooltipContent>
+                                    </Tooltip>
+                                );
+                            })}
+                        </TooltipProvider>
                     </div>
                 </div>
             ) : (

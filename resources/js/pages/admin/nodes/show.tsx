@@ -542,13 +542,32 @@ export default function ShowNode({
                                     </thead>
                                     <tbody className="divide-y divide-border/60">
                                         {servers.map((server) => (
-                                            <tr key={server.id}>
+                                            <tr
+                                                key={server.id}
+                                                onClick={() =>
+                                                    router.visit(
+                                                        `/admin/servers/${server.id}`,
+                                                    )
+                                                }
+                                                className="cursor-pointer transition-colors hover:bg-muted/40"
+                                            >
                                                 <td className="py-2.5 font-medium text-foreground">
-                                                    {server.name}
+                                                    <Link
+                                                        href={`/admin/servers/${server.id}`}
+                                                        onClick={(e) =>
+                                                            e.stopPropagation()
+                                                        }
+                                                        className="hover:underline"
+                                                    >
+                                                        {server.name}
+                                                    </Link>
                                                 </td>
                                                 <td className="py-2.5">
                                                     <Link
                                                         href={`/admin/users/${server.owner.id}`}
+                                                        onClick={(e) =>
+                                                            e.stopPropagation()
+                                                        }
                                                         className="text-muted-foreground hover:text-foreground"
                                                     >
                                                         {server.owner.name}

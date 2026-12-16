@@ -27,7 +27,11 @@ pub async fn index(Query(filters): Query<NodeFilters>) -> laravel::Result<Respon
 
     let nodes = Node::query()
         .with(Node::location)
-        .with(Node::allocations.with(Allocation::server))
+        .with(
+            Node::allocations
+                .with(Allocation::server.with(Server::user).with(Server::cargo))
+                .with(Allocation::assigned_server.with(Server::user).with(Server::cargo)),
+        )
         .filter(search.map(|term| {
             Node::name.contains(term)
                 | Node::fqdn.contains(term)
@@ -82,12 +86,36 @@ fn resource(node: &Node) -> Value {
     let allocations: Vec<Value> = allocations
         .into_iter()
         .map(|allocation| {
+            let primary_server = allocation.server.as_ref();
+            let assigned_server = primary_server.or(allocation.assigned_server.as_ref());
+            let server = assigned_server.map(|server| {
+                json!({
+                    "id": server.id,
+                    "name": server.name,
+                    "status": server.status,
+                    "suspended": server.suspended_at.is_some(),
+                    "memory_mib": server.memory_mib,
+                    "disk_mib": server.disk_mib,
+                    "cpu_limit": server.cpu_limit,
+                    "is_primary": primary_server.is_some(),
+                    "owner": (server.user.id > 0).then(|| json!({
+                        "id": server.user.id,
+                        "name": server.user.name,
+                        "email": server.user.email,
+                    })),
+                    "cargo": (server.cargo.id > 0).then(|| json!({
+                        "id": server.cargo.id,
+                        "name": server.cargo.name,
+                    })),
+                })
+            });
             json!({
                 "bind_ip": allocation.bind_ip,
                 "id": allocation.id,
                 "ip_alias": allocation.ip_alias,
-                "is_assigned": allocation.server.is_some() || allocation.server_id.is_some(),
+                "is_assigned": assigned_server.is_some() || allocation.server_id.is_some(),
                 "port": allocation.port,
+                "server": server,
             })
         })
         .collect();
@@ -134,7 +162,11 @@ const NODE_TABS: [&str; 6] = [
 pub async fn show(node: Node, Query(query): Query<super::RecordTab>) -> laravel::Result<Response> {
     let node = Node::query()
         .with(Node::location)
-        .with(Node::allocations.with(Allocation::server))
+        .with(
+            Node::allocations
+                .with(Allocation::server.with(Server::user).with(Server::cargo))
+                .with(Allocation::assigned_server.with(Server::user).with(Server::cargo)),
+        )
         .filter(Node::id.eq(node.id))
         .first_or_fail()
         .await?;
