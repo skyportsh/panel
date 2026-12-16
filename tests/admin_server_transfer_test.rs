@@ -215,6 +215,22 @@ async fn transfers_to_an_offline_node_are_refused(app: Application) -> laravel::
         .assert_unprocessable()
         .assert_json_path("message", "The target node is not online.");
 
+    let show_path = format!("/admin/servers/{}?tab=transfer", f.server.id);
+    app.post(transfer_path(&f.server, ""))
+        .acting_as(&admin)
+        .from(&show_path)
+        .header("x-inertia", "true")
+        .form(form(&node, &allocation))
+        .await
+        .assert_redirect_to(&show_path)
+        .assert_invalid(&["transfer"]);
+
+    app.get(transfer_path(&f.server, ""))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_json_path("transfer", serde_json::Value::Null);
+
     assert_eq!(ServerTransfer::query().count().await?, 0);
     assert_eq!(Server::find_or_fail(f.server.id).await?.status, "offline");
     http.assert_nothing_sent();

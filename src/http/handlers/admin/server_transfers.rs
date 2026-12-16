@@ -18,10 +18,17 @@ pub struct StartTransfer {
     target_allocation_id: i64,
 }
 
-/// `POST /admin/servers/{server}/transfer`: a refusal is a `422` with the reason; a transfer the
-/// source daemon wouldn't start comes back with its error as a warning.
+/// `POST /admin/servers/{server}/transfer`: a refusal redirects back with a validation error (or
+/// answers `422` to JSON requests); a transfer the source daemon wouldn't start comes back with its
+/// error as a warning.
 pub async fn transfer(server: Server, Valid(input): Valid<StartTransfer>) -> laravel::Result<Redirect> {
-    let transfer = server_transfer::initiate(&server, input.target_node_id, input.target_allocation_id).await?;
+    let transfer = match server_transfer::initiate(&server, input.target_node_id, input.target_allocation_id).await {
+        Ok(transfer) => transfer,
+        Err(error) if error.status() == StatusCode::UNPROCESSABLE_ENTITY => {
+            return Err(crate::http::handlers::invalid("transfer", &error.to_string()));
+        }
+        Err(error) => return Err(error),
+    };
 
     if transfer.status == "failed" {
         let message = transfer
