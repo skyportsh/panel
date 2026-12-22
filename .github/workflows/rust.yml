@@ -56,6 +56,8 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: '0'
   RUST_BACKTRACE: short
+  # Serialize test threads in every job (including cargo-mutants) to avoid SQLite lock contention.
+  RUST_TEST_THREADS: '1'
   # `.cargo/config.toml` points the build directory at ~/.cargo/build, which rust-cache doesn't
   # know; keep it under target/ on CI so it's cached and cleaned with the rest.
   CARGO_BUILD_BUILD_DIR: ${{ github.workspace }}/target/build-dir
