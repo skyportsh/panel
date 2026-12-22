@@ -23,7 +23,10 @@ import {
 } from '@/components/admin/server-variable-fields';
 import InputError from '@/components/input-error';
 import type { ServerSort } from '@/components/server-sort-select';
-import { ServerSortSelect } from '@/components/server-sort-select';
+import {
+    persistServerSort,
+    ServerSortSelect,
+} from '@/components/server-sort-select';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -71,6 +74,7 @@ const breadcrumbs: BreadcrumbItem[] = [
     { title: 'Admin', href: '/admin' },
     { title: 'Servers', href: adminServers.url() },
 ];
+const adminServerSortCookieName = 'admin_server_sort';
 function CreateServerModal({
     users,
     nodes,
@@ -251,7 +255,9 @@ export default function Servers({
     }, [filters.search]);
 
     useEffect(() => {
-        setSort(filters.sort ?? 'created_desc');
+        const nextSort = filters.sort ?? 'created_desc';
+        setSort(nextSort);
+        persistServerSort(adminServerSortCookieName, nextSort);
     }, [filters.sort]);
 
     const navigate = (params: Record<string, string | undefined>) => {
@@ -271,6 +277,8 @@ export default function Servers({
 
     const handleSort = (nextSort: ServerSort) => {
         setSort(nextSort);
+        persistServerSort(adminServerSortCookieName, nextSort);
+        router.flushAll();
         navigate({
             search: search || undefined,
             sort: nextSort === 'created_desc' ? undefined : nextSort,

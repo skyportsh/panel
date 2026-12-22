@@ -26,9 +26,14 @@ pub struct ServerFilters {
     sort: Option<String>,
 }
 
-pub async fn index(Query(filters): Query<ServerFilters>) -> laravel::Result<Response> {
+pub async fn index(Query(filters): Query<ServerFilters>, request: Request) -> laravel::Result<Response> {
     let search = search_term(filters.search.as_ref());
-    let sort = ServerSort::parse(filters.sort.as_deref(), ServerSort::CreatedDesc);
+    let remembered_sort = request.cookie("admin_server_sort");
+    let sort = ServerSort::resolve(
+        filters.sort.as_deref(),
+        remembered_sort.as_deref(),
+        ServerSort::CreatedDesc,
+    );
 
     let servers_query = Server::query()
         .with((Server::allocation, Server::cargo, Server::node, Server::user))

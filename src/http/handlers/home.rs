@@ -30,6 +30,11 @@ impl ServerSort {
         }
     }
 
+    pub(crate) fn resolve(query: Option<&str>, cookie: Option<&str>, default: Self) -> Self {
+        let raw = query.filter(|value| !value.is_empty()).or(cookie);
+        Self::parse(raw, default)
+    }
+
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::NameAsc => "name_asc",
@@ -54,7 +59,8 @@ pub struct HomeQuery {
 pub async fn index(user: Authenticated<User>, query: Query<HomeQuery>, request: Request) -> laravel::Result<Response> {
     let scope = query.scope.clone().unwrap_or_default();
     let search = query.search.clone().unwrap_or_default();
-    let sort = ServerSort::parse(query.sort.as_deref(), ServerSort::NameAsc);
+    let remembered_sort = request.cookie("home_server_sort");
+    let sort = ServerSort::resolve(query.sort.as_deref(), remembered_sort.as_deref(), ServerSort::NameAsc);
     let remembered = request.cookie("home_server_scope");
     let show_all = user.is_admin && (scope == "all" || (scope.is_empty() && remembered.as_deref() == Some("all")));
 
@@ -222,5 +228,33 @@ mod tests {
         ] {
             assert_eq!(ServerSort::parse(Some(sort.as_str()), ServerSort::NameAsc), sort);
         }
+    }
+
+    #[test]
+    fn server_sort_resolves_query_before_cookie_and_default() {
+        assert_eq!(
+            ServerSort::resolve(Some("name_desc"), Some("created_desc"), ServerSort::NameAsc),
+            ServerSort::NameDesc
+        );
+        assert_eq!(
+            ServerSort::resolve(None, Some("created_desc"), ServerSort::NameAsc),
+            ServerSort::CreatedDesc
+        );
+        assert_eq!(
+            ServerSort::resolve(Some(""), Some("created_asc"), ServerSort::NameAsc),
+            ServerSort::CreatedAsc
+        );
+        assert_eq!(
+            ServerSort::resolve(Some("invalid"), Some("created_desc"), ServerSort::NameAsc),
+            ServerSort::NameAsc
+        );
+        assert_eq!(
+            ServerSort::resolve(None, Some("invalid"), ServerSort::CreatedDesc),
+            ServerSort::CreatedDesc
+        );
+        assert_eq!(
+            ServerSort::resolve(None, None, ServerSort::CreatedDesc),
+            ServerSort::CreatedDesc
+        );
     }
 }

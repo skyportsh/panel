@@ -63,6 +63,8 @@ fn builder() -> ApplicationBuilder {
                 "appearance",
                 "sidebar_state",
                 "home_server_scope",
+                "home_server_sort",
+                "admin_server_sort",
             ]));
             // File contents are saved exactly as typed.
             middleware.replace(TrimStrings::except(["contents"]));

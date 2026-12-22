@@ -5,7 +5,10 @@ import type { Column, PaginatedData } from '@/components/admin/data-table';
 import { DataTable } from '@/components/admin/data-table';
 import ServerStatusIndicator from '@/components/server-status-indicator';
 import type { ServerSort } from '@/components/server-sort-select';
-import { ServerSortSelect } from '@/components/server-sort-select';
+import {
+    persistServerSort,
+    ServerSortSelect,
+} from '@/components/server-sort-select';
 import { Switch } from '@/components/ui/switch';
 import { useFlashWarning } from '@/hooks/use-flash-warning';
 import AppLayout from '@/layouts/app-layout';
@@ -74,6 +77,7 @@ const defaultStats: ServerStats = {
 };
 
 const homeServerScopeCookieName = 'home_server_scope';
+const homeServerSortCookieName = 'home_server_sort';
 
 function persistHomeServerScope(scope: 'all' | 'mine'): void {
     if (typeof document === 'undefined') {
@@ -130,7 +134,9 @@ export default function Home({ auth, filters, servers }: Props) {
     }, [filters.search]);
 
     useEffect(() => {
-        setSort(filters.sort ?? 'name_asc');
+        const nextSort = filters.sort ?? 'name_asc';
+        setSort(nextSort);
+        persistServerSort(homeServerSortCookieName, nextSort);
     }, [filters.sort]);
 
     // Prefetch server entry pages in the background so clicks feel instant
@@ -470,6 +476,11 @@ export default function Home({ auth, filters, servers }: Props) {
                             value={sort}
                             onChange={(nextSort) => {
                                 setSort(nextSort);
+                                persistServerSort(
+                                    homeServerSortCookieName,
+                                    nextSort,
+                                );
+                                router.flushAll();
                                 navigate({
                                     scope:
                                         filters.scope === 'all'

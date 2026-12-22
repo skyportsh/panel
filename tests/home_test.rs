@@ -358,6 +358,37 @@ async fn the_home_page_sorts_servers_by_name_and_creation_date(app: Application)
         .equals("servers.data.1.id", alpha.id)
         .equals("servers.data.2.id", bravo.id);
 
+    // Remembered sort cookie applies when no query param is given, and query param overrides it.
+    app.get("/home")
+        .acting_as(&user)
+        .cookie("home_server_sort", "created_desc")
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("filters.sort", "created_desc")
+        .equals("servers.data.0.id", bravo.id)
+        .equals("servers.data.1.id", alpha.id)
+        .equals("servers.data.2.id", charlie.id);
+
+    app.get("/home?sort=name_desc")
+        .acting_as(&user)
+        .cookie("home_server_sort", "created_desc")
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("filters.sort", "name_desc")
+        .equals("servers.data.0.id", charlie.id)
+        .equals("servers.data.1.id", bravo.id)
+        .equals("servers.data.2.id", alpha.id);
+
+    app.get("/home")
+        .acting_as(&user)
+        .cookie("home_server_sort", "unknown")
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("filters.sort", "name_asc");
+
     Ok(())
 }
 

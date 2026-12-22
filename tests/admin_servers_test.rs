@@ -1377,5 +1377,36 @@ async fn admins_can_sort_servers_by_name_and_creation_date(app: Application) -> 
         .equals("servers.data.1.id", bravo.id)
         .equals("servers.data.2.id", alpha.id);
 
+    // Remembered sort cookie applies when no query param is given, and query param overrides it.
+    app.get("/admin/servers")
+        .acting_as(&admin)
+        .cookie("admin_server_sort", "name_asc")
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("filters.sort", "name_asc")
+        .equals("servers.data.0.id", alpha.id)
+        .equals("servers.data.1.id", bravo.id)
+        .equals("servers.data.2.id", charlie.id);
+
+    app.get("/admin/servers?sort=created_asc")
+        .acting_as(&admin)
+        .cookie("admin_server_sort", "name_asc")
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("filters.sort", "created_asc")
+        .equals("servers.data.0.id", charlie.id)
+        .equals("servers.data.1.id", alpha.id)
+        .equals("servers.data.2.id", bravo.id);
+
+    app.get("/admin/servers")
+        .acting_as(&admin)
+        .cookie("admin_server_sort", "unknown")
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("filters.sort", "created_desc");
+
     Ok(())
 }
