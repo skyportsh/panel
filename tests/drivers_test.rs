@@ -1,18 +1,23 @@
-//! The session and cache drivers over the PHP panel's tables.
+//! The session, cache, and queue drivers over the PHP panel's tables.
 
 use std::time::Duration;
 
-use app::drivers::{PhpCacheStore, PhpSessionStore};
+use app::drivers::{PhpCacheStore, PhpDatabaseQueue, PhpSessionStore};
 use app::models::User;
 use laravel::cache::Store;
 use laravel::db;
+use laravel::queue::{Driver, Failed, LEASE, Reservation, ReservedJob};
 use laravel::session::{Identity, SessionStore, Write};
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 
 fn app_with_database_drivers() -> Application {
     app::testing::configure()
-        .with_envs([("SESSION_DRIVER", "database"), ("CACHE_STORE", "database")])
+        .with_envs([
+            ("SESSION_DRIVER", "database"),
+            ("CACHE_STORE", "database"),
+            ("QUEUE_CONNECTION", "database"),
+        ])
         .create()
 }
 
@@ -196,6 +201,108 @@ async fn destroying_other_sessions_keeps_the_current_one(app: Application) -> la
     app.assert_database_missing("sessions", json!({ "id": "old" })).await;
     app.assert_database_has("sessions", json!({ "id": "someone-else" }))
         .await;
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_database_drivers)]
+async fn queue_rows_use_unix_timestamps_and_work_with_php_schema(app: Application) -> laravel::Result<()> {
+    let driver = PhpDatabaseQueue::new("database", None, "jobs");
+    let before = laravel::now().timestamp().as_second();
+
+    driver
+        .push(
+            "default",
+            r#"{"id":"01950000-0000-7000-8000-000000000001"}"#.into(),
+            Duration::ZERO,
+        )
+        .await?;
+    driver
+        .push(
+            "default",
+            r#"{"id":"01950000-0000-7000-8000-000000000002"}"#.into(),
+            Duration::from_millis(1500),
+        )
+        .await?;
+
+    let (available_at, created_at): (i64, i64) = db::default_connection()?
+        .table("jobs")
+        .select(["available_at", "created_at"])
+        .order_by("id")
+        .first()
+        .await?
+        .expect("first job row");
+    assert!((before..=before + 1).contains(&available_at));
+    assert!((before..=before + 1).contains(&created_at));
+    assert!(u32::try_from(available_at).is_ok(), "fits INT(10) UNSIGNED");
+
+    let sizes = driver.sizes("default").await?.expect("sizes");
+    assert_eq!((sizes.pending, sizes.delayed, sizes.reserved), (1, 1, 0));
+    assert_eq!(sizes.oldest_pending.map(|ts| ts.as_second()), Some(created_at));
+
+    let queues = vec!["default".to_owned()];
+    let job = driver.reserve(&queues).await?.expect("pending job");
+    assert_eq!(job.attempts(), 1);
+    assert!(driver.reserve(&queues).await?.is_none());
+
+    assert_eq!(job.renew().await?, Reservation::Held);
+    let sizes = driver.sizes("default").await?.expect("sizes");
+    assert_eq!((sizes.pending, sizes.delayed, sizes.reserved), (0, 1, 1));
+
+    // Once the lease lapses, another worker can reclaim the job.
+    app.travel((LEASE.as_secs() as i64 + 1).seconds());
+    let reclaimed = driver.reserve(&queues).await?.expect("reclaimed job");
+    assert_eq!(reclaimed.attempts(), 2);
+    assert_eq!(job.renew().await?, Reservation::Lost);
+    assert_eq!(job.delete().await?, Reservation::Lost);
+
+    assert_eq!(reclaimed.release(Duration::from_secs(10)).await?, Reservation::Held);
+    app.travel(11.seconds());
+    let retried = driver.reserve(&queues).await?.expect("released job");
+    assert_eq!(retried.attempts(), 3);
+    assert_eq!(retried.fail(&laravel::Error::msg("boom")).await?, Failed::Kept);
+    app.assert_database_has(
+        "failed_jobs",
+        json!({
+            "uuid": "01950000-0000-7000-8000-000000000001",
+            "connection": "database",
+            "queue": "default",
+            "exception": "boom",
+        }),
+    )
+    .await;
+
+    // A duplicate failure UUID makes the insert fail. The deletion must roll back.
+    driver
+        .push("duplicate", retried.payload().to_owned(), Duration::ZERO)
+        .await?;
+    let duplicate = driver.reserve(&["duplicate".into()]).await?.expect("duplicate job");
+    assert!(duplicate.fail(&laravel::Error::msg("duplicate")).await.is_err());
+    assert_eq!(duplicate.delete().await?, Reservation::Held);
+
+    let delayed = driver.reserve(&queues).await?.expect("delayed job");
+    assert_eq!(delayed.delete().await?, Reservation::Held);
+    driver.bulk("default", vec!["{}".into(), "{}".into()]).await?;
+    assert_eq!(driver.clear("default").await?, 2);
+
+    Ok(())
+}
+
+#[laravel::test(app = app_with_database_drivers)]
+async fn registered_database_queue_driver_dispatches_integer_timestamps(_app: Application) -> laravel::Result<()> {
+    app::services::server_transfer::CleanupTransferSource { transfer_id: 42 }
+        .dispatch()
+        .await?;
+
+    let (queue, available_at, created_at): (String, i64, i64) = db::default_connection()?
+        .table("jobs")
+        .select(["queue", "available_at", "created_at"])
+        .first()
+        .await?
+        .expect("dispatched job");
+    assert_eq!(queue, "default");
+    assert!(u32::try_from(available_at).is_ok());
+    assert!(u32::try_from(created_at).is_ok());
 
     Ok(())
 }

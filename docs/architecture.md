@@ -107,7 +107,7 @@ src/
   config/                Config sections: database (PHP's DB_* variables), mail (MAIL_*), cors, skyport
                          (panel settings); php_env translates PHP's .env values before the framework reads them
   console/               Console commands and the schedule (see "Console commands")
-  drivers/               Session and cache stores over the PHP panel's tables; smtp and sendmail mail transports
+  drivers/               Session, cache, and queue stores over the PHP panel's tables; smtp and sendmail mail transports
   http/
     handlers/            One module per PHP controller area: auth/*, settings/*, home
     middleware/          Ports of app/Http/Middleware, plus throttling and access guards
@@ -279,6 +279,14 @@ fake the HTTP client and refuse stray requests. Differences from PHP: `php_versi
 PHP's Monolog file or the Rust panel's `daily` channel (text or JSON lines; Rust writes log files
 when `LOG_CHANNEL` includes `daily`, `single` or a `stack` of them, as PHP's default does).
 
+**Queue worker**: `QUEUE_CONNECTION=database` dispatches jobs such as `CleanupTransferSource` and
+verification/reset emails into the `jobs` table (`drivers::PhpDatabaseQueue`). Run a worker
+alongside the panel in production:
+
+```sh
+./target/release/skyport-panel queue:work --sleep=3
+```
+
 **Schedule**: `src/console/mod.rs` schedules `telemetry:report --event=heartbeat` daily, without
 overlapping (PHP's `routes/console.php`). As with PHP, run the scheduler from cron every minute:
 
@@ -327,8 +335,11 @@ PHP's `mailgun`, `postmark` and `roundrobin` aren't supported. `MAIL_FROM_ADDRES
 
 So the PHP default (`stack` of `single`) keeps writing to `storage/logs`, where `telemetry:report`
 finds recent errors. `LOG_LEVEL` takes PHP's levels (`notice`, `warning`, `critical`, `alert`,
-`emergency` map to the nearest); `RUST_LOG` wins over it. `LOG_DEPRECATIONS_CHANNEL` is ignored:
-the Rust panel logs no PHP deprecations. An unset `LOG_CHANNEL` means `stderr` (PHP: `stack`).
+`emergency` map to the nearest); `RUST_LOG` wins over it. `.env.example` ships `LOG_LEVEL=warn`
+for production so `sqlx::query` debug statements do not fill the disk; set `LOG_DAILY_DAYS=14`
+(default `14`, `0` to keep all) to bound retention, or pair with `logrotate` if forwarding logs
+externally. `LOG_DEPRECATIONS_CHANNEL` is ignored: the Rust panel logs no PHP deprecations. An
+unset `LOG_CHANNEL` means `stderr` (PHP: `stack`).
 
 **Drivers**. `CACHE_STORE=array` is `memory` and `file` is `database` (no file store);
 `SESSION_DRIVER=array` is `memory`; `QUEUE_CONNECTION=deferred` or `background` is `sync`;

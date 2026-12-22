@@ -1,5 +1,6 @@
-//! Mirrors `0001_01_01_000002_create_jobs_table.php`. The Rust panel runs no queued jobs
-//! (`QUEUE_CONNECTION=sync`); the tables exist so the schema matches the PHP panel's.
+//! Mirrors `0001_01_01_000002_create_jobs_table.php` (`INT UNSIGNED` Unix timestamps in `jobs`,
+//! `uuid`/`exception` in `failed_jobs`). `drivers::PhpDatabaseQueue` works directly on this
+//! schema so existing PHP panel databases migrate without altering `jobs`.
 use laravel::db::{AnyTransaction, Driver};
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {

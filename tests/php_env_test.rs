@@ -52,7 +52,7 @@ async fn the_php_env_example_boots(app: Application) {
     // LOG_CHANNEL=stack with LOG_STACK=single writes storage/logs/laravel.<date>.log.
     assert_eq!(config.logging.channels, [LogChannel::daily()]);
     assert_eq!(config.logging.path, PathBuf::from("storage/logs"));
-    assert_eq!(config.logging.level.as_str(), "debug");
+    assert_eq!(config.logging.level.as_str(), "warn");
 
     // MAIL_MAILER=smtp with the example's relay, port and credentials.
     assert_eq!(config.mail.default, "smtp");

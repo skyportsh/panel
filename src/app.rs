@@ -4,7 +4,7 @@ use laravel::{Application, inertia, model};
 
 use laravel::config::cache::StoreConfig;
 
-use crate::drivers::{PhpCacheStore, PhpSessionStore};
+use crate::drivers::{PhpCacheStore, PhpDatabaseQueue, PhpSessionStore};
 use laravel::cookie::EncryptCookies;
 use laravel::http::middleware::TrimStrings;
 use laravel::validation::PasswordRule;
@@ -81,8 +81,8 @@ fn builder() -> ApplicationBuilder {
         })
 }
 
-/// Replaces the framework's `database` session and cache drivers with ones over the PHP panel's
-/// tables, and adds the PHP panel's mail transports (see `crate::drivers`).
+/// Replaces the framework's `database` session, cache, and queue drivers with ones over the PHP
+/// panel's tables, and adds the PHP panel's mail transports (see `crate::drivers`).
 fn register_drivers(app: &mut laravel::container::Registrar) {
     crate::drivers::mail::register(app);
 
@@ -99,6 +99,16 @@ fn register_drivers(app: &mut laravel::container::Registrar) {
                 config.lock_table.clone(),
             )),
             _ => Ok(PhpCacheStore::new(None, "cache", "cache_locks")),
+        });
+
+    app.queue()
+        .extend("database", async |_app, definition| match definition.config() {
+            laravel::config::queue::ConnectionConfig::Database(config) => Ok(PhpDatabaseQueue::new(
+                definition.name().to_owned(),
+                config.connection.clone(),
+                config.table.clone(),
+            )),
+            _ => Ok(PhpDatabaseQueue::new(definition.name().to_owned(), None, "jobs")),
         });
 }
 
