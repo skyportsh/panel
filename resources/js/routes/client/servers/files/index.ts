@@ -16,6 +16,9 @@ export const archive = defineRoute<WithArgs<{ server: BoundArg } | [server: Boun
 /** GET /api/client/servers/{server}/files/contents (App\Http\Controllers\Client\ServerFilesController@contents) */
 export const contents = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['get', 'head']>(['get', 'head'], '/api/client/servers/{server}/files/contents', ['server'])
 
+/** GET /api/client/servers/{server}/files/download (App\Http\Controllers\Client\ServerFilesController@download) */
+export const download = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['get', 'head']>(['get', 'head'], '/api/client/servers/{server}/files/download', ['server'])
+
 /** POST /api/client/servers/{server}/files/copy (App\Http\Controllers\Client\ServerFilesController@copy) */
 export const copy = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['post']>(['post'], '/api/client/servers/{server}/files/copy', ['server'])
 
@@ -39,6 +42,7 @@ const files = {
     store: store,
     archive: archive,
     contents: Object.assign(contents, contentsRoutes),
+    download: download,
     copy: copy,
     extract: extract,
     move: move,

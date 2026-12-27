@@ -4,6 +4,7 @@ import {
     contents as fileContents,
     copy,
     destroy,
+    download,
     extract,
     move,
     pull,
@@ -58,6 +59,7 @@ import {
     Braces,
     CheckCircle2,
     Copy as CopyIcon,
+    Download,
     Ellipsis,
     FileArchive,
     FileAudio2,
@@ -1675,7 +1677,8 @@ export default function ServerFiles({
                             <DropdownMenuTrigger asChild>
                                 <button
                                     type="button"
-                                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-all duration-150 ease-out hover:bg-muted hover:text-foreground group-hover:opacity-100 data-[state=open]:opacity-100"
+                                    aria-label={`Actions for ${entry.name}`}
+                                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-0 transition-all duration-150 ease-out hover:bg-muted hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 pointer-coarse:opacity-100"
                                 >
                                     <Ellipsis className="h-4 w-4" />
                                 </button>
@@ -1692,6 +1695,21 @@ export default function ServerFiles({
                                           ? 'Edit'
                                           : 'View'}
                                 </DropdownMenuItem>
+                                {entry.kind === 'file' ? (
+                                    <DropdownMenuItem
+                                        asChild
+                                        className="cursor-pointer"
+                                    >
+                                        <a
+                                            href={download.url(server.id, {
+                                                query: { path: entry.path },
+                                            })}
+                                        >
+                                            <Download className="mr-2 h-4 w-4" />
+                                            Download
+                                        </a>
+                                    </DropdownMenuItem>
+                                ) : null}
                                 {canUpdate ? (
                                     <DropdownMenuItem
                                         className="cursor-pointer"

@@ -161,6 +161,87 @@ async fn server_owner_can_open_and_save_a_file(app: Application) -> laravel::Res
 }
 
 #[laravel::test]
+async fn file_readers_can_download_an_attachment_with_its_original_name(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let reader = subuser(&f, &["file.read"]).await?;
+    let http = fake_daemon().with(
+        &server_url(&f, "/files/download*"),
+        client::response().header("content-length", "6").body("PK\x03\x04\0\0"),
+    );
+    let response = app
+        .get(format!(
+            "/api/client/servers/{}/files/download?path=logs%2Fa%20%2B%20b.zip",
+            f.server.id
+        ))
+        .acting_as(&reader)
+        .await;
+    response
+        .assert_ok()
+        .assert_download("a + b.zip")
+        .assert_header("content-type", "application/octet-stream")
+        .assert_header("content-length", "6")
+        .assert_header("x-content-type-options", "nosniff")
+        .assert_header("cache-control", "private, no-store");
+    assert_eq!(response.text(), "PK\x03\x04\0\0");
+    http.assert_sent(|request| {
+        request.method() == Method::GET
+            && request.url().contains("path=logs%2Fa+%2B+b.zip")
+            && request.url().contains(&format!("uuid={NODE_UUID}"))
+    });
+    Ok(())
+}
+
+#[laravel::test]
+async fn downloads_require_read_access_and_a_file_path_before_contacting_the_daemon(
+    app: Application,
+) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let creator = subuser(&f, &["file.create"]).await?;
+    let http = fake_daemon();
+    let url = format!("/api/client/servers/{}/files/download", f.server.id);
+    app.get(format!("{url}?path=archive.zip"))
+        .acting_as(&creator)
+        .await
+        .assert_forbidden();
+    for path in [String::new(), "a".repeat(4097)] {
+        app.get(format!("{url}?path={path}"))
+            .acting_as(&f.owner)
+            .header("accept", "application/json")
+            .await
+            .assert_status(422)
+            .assert_invalid(&["path"]);
+    }
+    http.assert_nothing_sent();
+    Ok(())
+}
+
+#[laravel::test]
+async fn failed_file_downloads_return_to_the_file_manager_with_a_warning(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let _http = fake_daemon().with(
+        &server_url(&f, "/files/download*"),
+        client::sequence()
+            .push(client::response().status(404))
+            .push(client::failed_connection()),
+    );
+    for warning in [
+        "Could not download the file from the daemon.",
+        "Could not connect to the daemon.",
+    ] {
+        app.get(format!(
+            "/api/client/servers/{}/files/download?path=archive.zip",
+            f.server.id
+        ))
+        .acting_as(&f.owner)
+        .from(&format!("/server/{}/files", f.server.id))
+        .await
+        .assert_redirect_back()
+        .assert_session_has("warning", warning);
+    }
+    Ok(())
+}
+
+#[laravel::test]
 async fn server_owner_can_create_files_and_directories(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     let http = fake_daemon()

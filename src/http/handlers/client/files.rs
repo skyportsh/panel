@@ -2,7 +2,7 @@
 //! `422` responses with the message the file manager shows.
 
 use laravel::auth::Authenticated;
-use laravel::http::UploadedFile;
+use laravel::http::{Download, UploadedFile};
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
 use serde_json::{Map, Value, json};
@@ -75,8 +75,12 @@ pub async fn contents(
     if !server_access::has_permission(&user, &server, "file.read").await? {
         return Err(laravel::abort_with(403, "This action is unauthorized."));
     }
-    let path = query.path.clone().filter(|path| !path.is_empty());
-    let Some(path) = path else {
+    let path = file_path(&query)?;
+    Ok(respond(files::read_file(&server, path).await?, StatusCode::OK))
+}
+
+fn file_path(query: &ContentsQuery) -> laravel::Result<&str> {
+    let Some(path) = query.path.as_deref().filter(|path| !path.is_empty()) else {
         return Err(invalid("path", "Please choose a file to open."));
     };
     if path.chars().count() > 4096 {
@@ -86,7 +90,33 @@ pub async fn contents(
         ));
     }
 
-    Ok(respond(files::read_file(&server, &path).await?, StatusCode::OK))
+    Ok(path)
+}
+
+pub async fn download(
+    user: Authenticated<User>,
+    server: Server,
+    query: Query<ContentsQuery>,
+) -> laravel::Result<Response> {
+    server_access::authorize(&user, &server, Some("file.read")).await?;
+    let path = file_path(&query)?;
+    let stream = match files::download(&server, path).await? {
+        Ok(stream) => stream,
+        Err(message) => return Ok(Redirect::back().with("warning", message).into_response()),
+    };
+
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let length = stream
+        .header("content-length")
+        .and_then(|value| value.parse::<u64>().ok());
+    let mut download = Download::try_stream(name, stream.chunks())
+        .content_type("application/octet-stream")
+        .with_header("x-content-type-options", "nosniff")
+        .with_header("cache-control", "private, no-store");
+    if let Some(length) = length {
+        download = download.with_header("content-length", length.to_string());
+    }
+    Ok(download.into_response())
 }
 
 #[laravel::input]

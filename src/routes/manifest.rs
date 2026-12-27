@@ -1150,6 +1150,14 @@ pub static ROUTES: &[RouteSpec] = &[
     },
     RouteSpec {
         area: Area::Client,
+        name: "client.servers.files.download",
+        methods: &["GET"],
+        uri: "/api/client/servers/{server}/files/download",
+        action: "App\\Http\\Controllers\\Client\\ServerFilesController@download",
+        bound: &["server"],
+    },
+    RouteSpec {
+        area: Area::Client,
         name: "client.servers.files.contents.update",
         methods: &["PUT"],
         uri: "/api/client/servers/{server}/files/contents",

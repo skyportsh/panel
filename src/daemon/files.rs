@@ -1,8 +1,8 @@
-//! The server filesystem on skyportd (PHP's `ServerFilesystemService`). Every call returns the
-//! daemon's JSON object, or the message the file manager shows.
+//! The server filesystem on skyportd. Downloads stream raw bytes, other calls return JSON.
 
 use laravel::http::Method;
 use laravel::http::UploadedFile;
+use laravel::http::client::StreamedResponse;
 use laravel::time::ToSpan;
 use serde_json::{Map, Value, json};
 
@@ -66,6 +66,31 @@ pub async fn list_directory(server: &Server, path: &str) -> FilesResult {
 
 pub async fn read_file(server: &Server, path: &str) -> FilesResult {
     call(server, Method::GET, "/files/contents", json!({ "path": path })).await
+}
+
+/// Open the original bytes, including files too large or unsuitable for the text editor.
+pub async fn download(server: &Server, path: &str) -> laravel::Result<Result<StreamedResponse, String>> {
+    let daemon = match daemon_for(server).await? {
+        Ok(daemon) => daemon,
+        Err(message) => return Ok(Err(message)),
+    };
+    let request = match daemon.request(Method::GET, &path_for(server, "/files/download")) {
+        Ok(request) => request,
+        Err(error) => return Ok(Err(error.to_string())),
+    };
+    let result = request
+        .timeout(60.seconds())
+        .query(daemon.with_identity(json!({ "path": path })))
+        .stream()
+        .await;
+
+    Ok(match result {
+        Ok(response) if response.status() == 200 => Ok(response),
+        Ok(_) | Err(laravel::http::client::Error::Status(_)) => {
+            Err("Could not download the file from the daemon.".to_owned())
+        }
+        Err(_) => Err("Could not connect to the daemon.".to_owned()),
+    })
 }
 
 pub async fn write_file(server: &Server, path: &str, contents: &str) -> FilesResult {

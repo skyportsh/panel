@@ -81,6 +81,7 @@ pub fn routes(route: &mut Router) {
 
         let api = "/api/client/servers/{server}/files";
         route.get(&format!("{api}/contents"), files::contents);
+        route.get(&format!("{api}/download"), files::download);
         route
             .put(&format!("{api}/contents"), files::update_contents)
             .middleware(LimitBody::megabytes(16));

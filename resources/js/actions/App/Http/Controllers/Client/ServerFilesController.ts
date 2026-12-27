@@ -13,6 +13,9 @@ export const archive = defineRoute<WithArgs<{ server: BoundArg } | [server: Boun
 /** GET /api/client/servers/{server}/files/contents (App\Http\Controllers\Client\ServerFilesController@contents) */
 export const contents = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['get', 'head']>(['get', 'head'], '/api/client/servers/{server}/files/contents', ['server'])
 
+/** GET /api/client/servers/{server}/files/download (App\Http\Controllers\Client\ServerFilesController@download) */
+export const download = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['get', 'head']>(['get', 'head'], '/api/client/servers/{server}/files/download', ['server'])
+
 /** PUT /api/client/servers/{server}/files/contents (App\Http\Controllers\Client\ServerFilesController@updateContents) */
 export const updateContents = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['put']>(['put'], '/api/client/servers/{server}/files/contents', ['server'])
 
@@ -43,6 +46,6 @@ export const upload = defineRoute<WithArgs<{ server: BoundArg } | [server: Bound
 /** GET /server/{server}/files (App\Http\Controllers\Client\ServerFilesController@show) */
 export const show = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['get', 'head']>(['get', 'head'], '/server/{server}/files', ['server'])
 
-const ServerFilesController = { destroy, storeFile, archive, contents, updateContents, copy, storeDirectory, extract, move, updatePermissions, pull, rename, upload, show }
+const ServerFilesController = { destroy, storeFile, archive, contents, download, updateContents, copy, storeDirectory, extract, move, updatePermissions, pull, rename, upload, show }
 
 export default ServerFilesController
