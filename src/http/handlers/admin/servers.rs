@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 
 use laravel::inertia::{self, props};
-use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::InvalidInput;
 use serde_json::{Map, Value, json};
@@ -15,7 +14,7 @@ use crate::http::handlers::home::ServerSort;
 use crate::models::{Allocation, Cargo, Node, Server, ServerDatabase, ServerEvent, ServerTransfer, User};
 use crate::routes::path;
 use crate::services::server_management::{self, PrimaryChange, ServerFields};
-use crate::services::{server_events, server_power, server_variables};
+use crate::services::{server_events, server_variables};
 use crate::support::time::iso8601_opt;
 
 const SYNC_WARNING: &str = "skyportd could not be updated automatically. This server will need to be synced later.";
@@ -266,28 +265,14 @@ async fn history(server: &Server) -> laravel::Result<Vec<Value>> {
 /// Suspends the server: its owner and subusers lose access (web, API, SFTP and console) until it's
 /// unsuspended. skyportd is told it's suspended, so the node itself won't start it again, and to
 /// stop it.
-pub async fn suspend(user: Authenticated<User>, mut server: Server) -> laravel::Result<Redirect> {
+pub async fn suspend(user: Authenticated<User>, server: Server) -> laravel::Result<Redirect> {
     if server.is_suspended() {
         return Ok(success(format!("{} is already suspended.", server.name)));
     }
-    update!(server {
-        suspended_at: laravel::now()
-    })
-    .await?;
-    server_events::record(server.id, server_events::KIND_SUSPENDED, None, Some(user.id)).await?;
-
-    let synced = daemon::server::push(&server, None).await?;
-    let stopped = match server_power::dispatch(&server, "kill").await {
-        Ok(Ok(_)) => true,
-        Ok(Err(_)) => false,
-        Err(error) => {
-            tracing::warn!(server_id = server.id, %error, "could not stop a suspended server");
-            false
-        }
-    };
+    let result = server_management::set_suspended(server.id, user.id, true).await?;
     let response = success(format!("{} has been suspended.", server.name));
-    if stopped {
-        return Ok(if synced {
+    if !result.stop_failed {
+        return Ok(if result.synced {
             response
         } else {
             response.with("warning", SYNC_WARNING)
@@ -302,18 +287,10 @@ pub async fn suspend(user: Authenticated<User>, mut server: Server) -> laravel::
 
 /// Gives the server back to its users. It stays stopped until someone starts it; skyportd is told
 /// so it allows starting it again.
-pub async fn unsuspend(user: Authenticated<User>, mut server: Server) -> laravel::Result<Redirect> {
-    let was_suspended = server.is_suspended();
-    update!(server {
-        suspended_at: None::<laravel::time::Timestamp>
-    })
-    .await?;
-    if was_suspended {
-        server_events::record(server.id, server_events::KIND_UNSUSPENDED, None, Some(user.id)).await?;
-    }
-
+pub async fn unsuspend(user: Authenticated<User>, server: Server) -> laravel::Result<Redirect> {
+    let result = server_management::set_suspended(server.id, user.id, false).await?;
     let message = format!("{} has been unsuspended.", server.name);
-    if daemon::server::push(&server, None).await? {
+    if result.synced {
         return Ok(success(message));
     }
 

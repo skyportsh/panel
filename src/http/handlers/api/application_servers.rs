@@ -435,6 +435,37 @@ pub async fn reinstall(_auth: ApiAuth, server: Server) -> laravel::Result<Respon
     }
 }
 
+pub async fn suspend(auth: ApiAuth, server: Server) -> laravel::Result<Response> {
+    change_suspension(auth, server, true).await
+}
+
+pub async fn unsuspend(auth: ApiAuth, server: Server) -> laravel::Result<Response> {
+    change_suspension(auth, server, false).await
+}
+
+async fn change_suspension(auth: ApiAuth, server: Server, suspend: bool) -> laravel::Result<Response> {
+    let result = server_management::set_suspended(server.id, auth.user.id, suspend).await?;
+    if result.stop_failed || !result.synced {
+        return Ok(error_response(
+            "DaemonSuspensionError",
+            StatusCode::BAD_GATEWAY,
+            if result.stop_failed {
+                "The server is suspended in the panel but skyportd did not confirm the stop request. Retry suspension."
+            } else {
+                "The panel saved the change but skyportd did not confirm the configuration. Retry the request."
+            },
+            None,
+        ));
+    }
+    // A key allowed to suspend may lack read access to the server's environment.
+    Ok(resource(
+        "server",
+        json!({ "id": server.id, "suspended": suspend }),
+        StatusCode::OK,
+        Some(json!({ "daemon_synced": true, "changed": result.changed })),
+    ))
+}
+
 /// `GET /api/v1/application/servers/{server}/install-log`: the log from skyportd as a download,
 /// or `502 InstallLogUnavailable`.
 pub async fn install_log(_auth: ApiAuth, server: Server) -> laravel::Result<Response> {

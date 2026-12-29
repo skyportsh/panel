@@ -25,6 +25,12 @@ export const installLog = defineRoute<WithArgs<{ server: BoundArg } | [server: B
 /** POST /api/v1/application/servers/{server}/reinstall (App\Http\Controllers\Api\V1\Application\ServerController@reinstall) */
 export const reinstall = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['post']>(['post'], '/api/v1/application/servers/{server}/reinstall', ['server'])
 
+/** POST /api/v1/application/servers/{server}/suspend (App\Http\Controllers\Api\V1\Application\ServerController@suspend) */
+export const suspend = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['post']>(['post'], '/api/v1/application/servers/{server}/suspend', ['server'])
+
+/** POST /api/v1/application/servers/{server}/unsuspend (App\Http\Controllers\Api\V1\Application\ServerController@unsuspend) */
+export const unsuspend = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['post']>(['post'], '/api/v1/application/servers/{server}/unsuspend', ['server'])
+
 /** PATCH /api/v1/application/servers/{server}/startup (App\Http\Controllers\Api\V1\Application\ServerController@updateStartup) */
 export const updateStartup = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['patch']>(['patch'], '/api/v1/application/servers/{server}/startup', ['server'])
 
@@ -34,6 +40,6 @@ export const transfer = defineRoute<WithArgs<{ server: BoundArg } | [server: Bou
 /** POST /api/v1/application/servers/{server}/transfer/cancel (App\Http\Controllers\Api\V1\Application\ServerController@cancelTransfer) */
 export const cancelTransfer = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['post']>(['post'], '/api/v1/application/servers/{server}/transfer/cancel', ['server'])
 
-const ServerController = { index, store, bulkDestroy, destroy, show, update, installLog, reinstall, updateStartup, transfer, cancelTransfer }
+const ServerController = { index, store, bulkDestroy, destroy, show, update, installLog, reinstall, suspend, unsuspend, updateStartup, transfer, cancelTransfer }
 
 export default ServerController

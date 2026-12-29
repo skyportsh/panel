@@ -8,7 +8,52 @@ use serde_json::{Map, Value};
 
 use crate::daemon;
 use crate::models::{Allocation, Interconnect, Node, Server, ServerTransfer, ServerUser};
-use crate::services::{database_provisioner, node_capacity, server_configuration};
+use crate::services::{database_provisioner, node_capacity, server_configuration, server_events, server_power};
+
+pub struct Suspension {
+    pub changed: bool,
+    pub synced: bool,
+    pub stop_failed: bool,
+}
+
+/// Save each transition once. A retry still pushes the configuration and requests a stop
+/// because a previous attempt may have committed while skyportd was unreachable.
+pub async fn set_suspended(id: i64, actor: i64, suspend: bool) -> laravel::Result<Suspension> {
+    let (server, changed) = db::transaction(async |_tx| {
+        let mut server = lock_server(id).await?;
+        let changed = server.is_suspended() != suspend;
+        if changed {
+            update!(server {
+                suspended_at: suspend.then(|| laravel::now().timestamp())
+            })
+            .await?;
+            let kind = if suspend {
+                server_events::KIND_SUSPENDED
+            } else {
+                server_events::KIND_UNSUSPENDED
+            };
+            server_events::record(id, kind, None, Some(actor)).await?;
+        }
+        Ok((server, changed))
+    })
+    .await?;
+
+    let synced = daemon::server::push(&server, None).await?;
+    let stop_failed = suspend
+        && match server_power::dispatch(&server, "kill").await {
+            Ok(Ok(_)) => false,
+            Ok(Err(_)) => true,
+            Err(error) => {
+                tracing::warn!(server_id = id, %error, "could not stop a suspended server");
+                true
+            }
+        };
+    Ok(Suspension {
+        changed,
+        synced,
+        stop_failed,
+    })
+}
 
 /// The fields an admin sets on a server.
 #[derive(Debug, Clone)]

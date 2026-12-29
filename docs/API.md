@@ -420,6 +420,8 @@ Every authenticated response includes `X-RateLimit-Limit` and `X-RateLimit-Remai
 | `PATCH` | `/servers/{server}/allocations/primary` | `admin.servers.update` | Switch primary allocation (`allocation_id`) & sync to `skyportd` |
 | `DELETE` | `/servers/{server}/allocations/{allocation}` | `admin.servers.update` | Release non-primary allocation & sync to `skyportd` |
 | `POST` | `/servers/{server}/reinstall` | `admin.servers.reinstall` | Reinstall server on `skyportd` |
+| `POST` | `/servers/{server}/suspend` | `admin.servers.suspend` | Block access to this server and stop it through `skyportd` |
+| `POST` | `/servers/{server}/unsuspend` | `admin.servers.unsuspend` | Restore access without starting the server |
 | `GET` | `/servers/{server}/install-log` | `admin.servers.install_log` | Fetch server installation output |
 | `POST` | `/servers/{server}/transfer` | `admin.servers.transfer` | Start node-to-node transfer |
 | `POST` | `/servers/{server}/transfer/cancel` | `admin.servers.transfer` | Cancel active server transfer |
@@ -442,6 +444,18 @@ Every authenticated response includes `X-RateLimit-Limit` and `X-RateLimit-Remai
 | `DELETE` | `/api-keys/{apiKey}` | `admin.api_keys.delete` | Delete Application API key and cascade descendants |
 
 ---
+
+### Server suspension
+
+Both operations accept an empty body. A successful response includes `attributes.id`,
+`attributes.suspended`, `meta.daemon_synced` and `meta.changed`. The latter is false when
+the requested state was already set. The server list and detail endpoints also expose
+`suspended` and `suspended_at` separately from the runtime `status`.
+
+If the panel saved the change but the daemon did not confirm synchronization or the stop
+request, the API returns `502 DaemonSuspensionError`. Retry the same POST to contact the
+daemon again. Repeating the request preserves the original suspension time and records
+no duplicate event.
 
 ## Quickstart `curl` Examples
 

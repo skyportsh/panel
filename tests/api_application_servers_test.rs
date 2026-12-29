@@ -6,7 +6,9 @@ mod api_support;
 mod client_support;
 
 use api_support::*;
-use app::models::{Allocation, Cargo, Node, NodeCredential, Server, ServerTransfer, ServerUser, User, UserActivity};
+use app::models::{
+    Allocation, Cargo, Node, NodeCredential, Server, ServerEvent, ServerTransfer, ServerUser, User, UserActivity,
+};
 use app::testing::{DAEMON_TOKEN, admin, fake_daemon, user};
 use client_support::*;
 use laravel::http::Method;
@@ -167,6 +169,16 @@ async fn server_endpoints_need_their_permission_and_an_admin_application_key(app
 
     let refusals = [
         (Method::POST, servers(""), "admin.servers.create"),
+        (
+            Method::POST,
+            server_path(&f.server, "/suspend"),
+            "admin.servers.suspend",
+        ),
+        (
+            Method::POST,
+            server_path(&f.server, "/unsuspend"),
+            "admin.servers.unsuspend",
+        ),
         (Method::PATCH, server_path(&f.server, ""), "admin.servers.update"),
         (
             Method::PATCH,
@@ -530,6 +542,106 @@ async fn startup_overrides_and_variables_are_updated(app: Application) -> larave
         .assert_unprocessable()
         .assert_json_path("errors.0.source.field", "startup_command_override");
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn suspension_is_scoped_to_one_server_and_retries_reach_the_daemon(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let (admin, token) = full_key().await?;
+    let (_, limited) = application_key(&admin, &["admin.servers.suspend"]).await?;
+    let power = server_url(&f, "/power");
+    let path = server_path(&f.server, "/suspend");
+    let restore = server_path(&f.server, "/unsuspend");
+    let http = fake_daemon().with(SYNC_URL, ok()).with(&power, ok());
+
+    app.post(&path).await.assert_unauthorized();
+    app.post(servers("/999999/suspend"))
+        .token(&token)
+        .await
+        .assert_not_found();
+    app.post(&path)
+        .token(&limited)
+        .await
+        .assert_ok()
+        .assert_json_path("attributes.id", f.server.id)
+        .assert_json_path("attributes.suspended", true)
+        .assert_json_missing_path("attributes.variables")
+        .assert_json_path("meta.daemon_synced", true)
+        .assert_json_path("meta.changed", true);
+    http.assert_sent(|req| is_sync_of(req, &f.server) && req.data()["server"]["suspended"] == true);
+    http.assert_sent(|req| req.url().ends_with(&power) && req.data()["signal"] == "kill");
+    app.post(&restore).token(&limited).await.assert_forbidden();
+    let stored = Server::find_or_fail(f.server.id).await?;
+    assert!(stored.is_suspended());
+    assert!(!User::find_or_fail(f.owner.id).await?.is_suspended());
+    app.get(servers(""))
+        .token(&token)
+        .await
+        .assert_ok()
+        .assert_json_path("data.0.attributes.suspended", true);
+    app.get(server_path(&f.server, ""))
+        .token(&token)
+        .await
+        .assert_ok()
+        .assert_json_path("attributes.suspended", true)
+        .assert_json_path("attributes.status", f.server.status.as_str());
+
+    app.post(&path)
+        .token(&limited)
+        .await
+        .assert_ok()
+        .assert_json_path("meta.changed", false);
+    assert_eq!(
+        Server::find_or_fail(f.server.id).await?.suspended_at,
+        stored.suspended_at
+    );
+    http.assert_sent_count(4);
+    for changed in [true, false] {
+        app.post(&restore)
+            .token(&token)
+            .await
+            .assert_ok()
+            .assert_json_path("attributes.suspended", false)
+            .assert_json_path("meta.changed", changed);
+    }
+    http.assert_sent_count(6);
+    http.assert_sent(|req| is_sync_of(req, &f.server) && req.data()["server"]["suspended"] == false);
+    assert!(!Server::find_or_fail(f.server.id).await?.is_suspended());
+    let events = ServerEvent::query()
+        .filter(ServerEvent::server_id.eq(f.server.id))
+        .order_by(ServerEvent::id.asc())
+        .get()
+        .await?;
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].kind, "suspended");
+    assert_eq!(events[0].user_id, Some(admin.id));
+    assert_eq!(events[1].kind, "unsuspended");
+    Ok(())
+}
+
+#[laravel::test]
+async fn suspension_reports_daemon_failures_and_can_be_retried(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let (_, token) = full_key().await?;
+    let power = server_url(&f, "/power");
+    let path = server_path(&f.server, "/suspend");
+    let _http = fake_daemon().with(SYNC_URL, ok()).with(&power, 500);
+    app.post(&path)
+        .token(&token)
+        .await
+        .assert_status(502)
+        .assert_json_path("errors.0.code", "DaemonSuspensionError");
+    assert!(Server::find_or_fail(f.server.id).await?.is_suspended());
+    let _http = fake_daemon().with(SYNC_URL, 500).with(&power, ok());
+    app.post(&path).token(&token).await.assert_status(502);
+    let http = fake_daemon().with(SYNC_URL, ok()).with(&power, ok());
+    app.post(&path)
+        .token(&token)
+        .await
+        .assert_ok()
+        .assert_json_path("meta.changed", false);
+    http.assert_sent_count(2);
     Ok(())
 }
 

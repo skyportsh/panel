@@ -27,6 +27,12 @@ export const installLog = defineRoute<WithArgs<{ server: BoundArg } | [server: B
 /** POST /api/v1/application/servers/{server}/reinstall (App\Http\Controllers\Api\V1\Application\ServerController@reinstall) */
 export const reinstall = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['post']>(['post'], '/api/v1/application/servers/{server}/reinstall', ['server'])
 
+/** POST /api/v1/application/servers/{server}/suspend (App\Http\Controllers\Api\V1\Application\ServerController@suspend) */
+export const suspend = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['post']>(['post'], '/api/v1/application/servers/{server}/suspend', ['server'])
+
+/** POST /api/v1/application/servers/{server}/unsuspend (App\Http\Controllers\Api\V1\Application\ServerController@unsuspend) */
+export const unsuspend = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['post']>(['post'], '/api/v1/application/servers/{server}/unsuspend', ['server'])
+
 /** PATCH /api/v1/application/servers/{server}/startup (App\Http\Controllers\Api\V1\Application\ServerController@updateStartup) */
 export const updateStartup = defineRoute<WithArgs<{ server: BoundArg } | [server: BoundArg] | BoundArg>, ['patch']>(['patch'], '/api/v1/application/servers/{server}/startup', ['server'])
 
@@ -42,6 +48,8 @@ const servers = {
     update: update,
     installLog: installLog,
     reinstall: reinstall,
+    suspend: suspend,
+    unsuspend: unsuspend,
     updateStartup: updateStartup,
     transfer: Object.assign(transfer, transferRoutes),
     allocations: allocationsRoutes,

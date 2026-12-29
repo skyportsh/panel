@@ -488,6 +488,12 @@ pub fn routes(route: &mut Router) {
                     .post("/servers/{server}/reinstall", application_servers::reinstall)
                     .middleware(RequireApiPermission::any(&["admin.servers.reinstall"]));
                 route
+                    .post("/servers/{server}/suspend", application_servers::suspend)
+                    .middleware(RequireApiPermission::any(&["admin.servers.suspend"]));
+                route
+                    .post("/servers/{server}/unsuspend", application_servers::unsuspend)
+                    .middleware(RequireApiPermission::any(&["admin.servers.unsuspend"]));
+                route
                     .get("/servers/{server}/install-log", application_servers::install_log)
                     .middleware(RequireApiPermission::any(&["admin.servers.install_log"]));
                 route

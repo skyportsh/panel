@@ -2062,6 +2062,22 @@ pub static ROUTES: &[RouteSpec] = &[
     },
     RouteSpec {
         area: Area::Api,
+        name: "api.v1.application.servers.suspend",
+        methods: &["POST"],
+        uri: "/api/v1/application/servers/{server}/suspend",
+        action: "App\\Http\\Controllers\\Api\\V1\\Application\\ServerController@suspend",
+        bound: &["server"],
+    },
+    RouteSpec {
+        area: Area::Api,
+        name: "api.v1.application.servers.unsuspend",
+        methods: &["POST"],
+        uri: "/api/v1/application/servers/{server}/unsuspend",
+        action: "App\\Http\\Controllers\\Api\\V1\\Application\\ServerController@unsuspend",
+        bound: &["server"],
+    },
+    RouteSpec {
+        area: Area::Api,
         name: "api.v1.application.servers.update-startup",
         methods: &["PATCH"],
         uri: "/api/v1/application/servers/{server}/startup",

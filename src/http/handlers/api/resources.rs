@@ -349,6 +349,8 @@ pub fn application_server_attributes(server: &Server, extras: ServerExtras<'_>) 
         "id": server.id,
         "name": server.name,
         "status": server.status,
+        "suspended": server.is_suspended(),
+        "suspended_at": iso8601_opt(server.suspended_at.as_ref()),
         "user_id": server.user_id,
         "node_id": server.node_id,
         "cargo_id": server.cargo_id,
